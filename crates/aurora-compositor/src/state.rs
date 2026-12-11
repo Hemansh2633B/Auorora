@@ -452,6 +452,9 @@ impl AppState {
     fn sync_focus(&mut self, previous: Option<WindowId>, serial: Serial) {
         let current = self.windows.focused();
         if previous != current {
+            if let Some(out) = current.and_then(|w| self.windows.output(w).ok().flatten()) {
+                let _ = self.topology.select(out);
+            }
             self.layout_dirty = true;
             self.cancel_popup_grab();
             self.input_token = None;
@@ -562,7 +565,7 @@ impl AppState {
             self.roles.remove(&id);
             if surface.is_alive() {
                 if let Some(o) = out.and_then(|i| self.monitors.get(&i)) {
-                    o.output.leave(surface);
+                    outputs::leave_tree(&o.output, surface);
                 }
             }
             self.sync_focus(previous, SERIAL_COUNTER.next_serial());
@@ -707,7 +710,7 @@ impl CompositorHandler for AppState {
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
                 if let Some(o) = out.and_then(|i| self.monitors.get(&i)) {
-                    o.output.leave(surface);
+                    outputs::leave_tree(&o.output, surface);
                 }
                 self.dismiss_descendants(surface);
                 self.cancel_drag(id);

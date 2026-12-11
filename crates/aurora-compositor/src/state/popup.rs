@@ -146,7 +146,7 @@ impl AppState {
             } else if self.mapped_popups.contains(s) {
                 self.mapped_popups.retain(|p| p != s);
                 for m in self.monitors.values() {
-                    m.output.leave(s)
+                    outputs::leave_tree(&m.output, s)
                 }
                 let kind = PopupKind::Xdg(p);
                 if let Ok(root) = find_popup_root_surface(&kind) {

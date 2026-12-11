@@ -251,7 +251,12 @@ impl Shell {
             ),
             Kind::Panel => (
                 Layer::Top,
-                Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+                (if self.settings.panel_edge == aurora_core::config::PanelEdge::Top {
+                    Anchor::TOP
+                } else {
+                    Anchor::BOTTOM
+                }) | Anchor::LEFT
+                    | Anchor::RIGHT,
                 (0, self.settings.panel_height as u32),
                 KeyboardInteractivity::None,
                 self.settings.panel_height as i32,
@@ -328,18 +333,30 @@ impl Shell {
             if !pane.dirty || w == 0 || h == 0 {
                 continue;
             }
-            if w > 16384 || h > 16384 || u64::from(w) * u64::from(h) > 16_777_216 {
+            let scale = self
+                .output_state
+                .info(&pane.out)
+                .map_or(1, |i| i.scale_factor.clamp(1, 4));
+            if w > 16384
+                || h > 16384
+                || u64::from(w) * u64::from(h) * (scale as u64).pow(2) > 16_777_216
+                || self.pool.len() > 128 * 1024 * 1024
+            {
                 return Err("shell surface exceeds SHM budget".into());
             }
             let w = w as i32;
             let h = h as i32;
-            let (buffer, buf) = self
-                .pool
-                .create_buffer(w, h, w * 4, wl_shm::Format::Xrgb8888)?;
+            let (buffer, buf) = self.pool.create_buffer(
+                w * scale,
+                h * scale,
+                w * scale * 4,
+                wl_shm::Format::Xrgb8888,
+            )?;
             let mut c = Canvas {
                 buf,
-                w,
-                h,
+                scale,
+                w: w * scale,
+                h: h * scale,
                 font: self.font.as_ref(),
             };
             let accent = self.settings.accent;
@@ -411,7 +428,10 @@ impl Shell {
                     }
                 }
             }
-            pane.role.wl_surface().damage_buffer(0, 0, w, h);
+            pane.role.wl_surface().set_buffer_scale(scale);
+            pane.role
+                .wl_surface()
+                .damage_buffer(0, 0, w * scale, h * scale);
             buffer.attach_to(pane.role.wl_surface())?;
             pane.role.commit();
             pane.dirty = false;
@@ -427,7 +447,6 @@ impl CompositorHandler for Shell {
         _surface: &wl_surface::WlSurface,
         _new_factor: i32,
     ) {
-        // Not needed for this example.
     }
 
     fn transform_changed(
@@ -437,7 +456,6 @@ impl CompositorHandler for Shell {
         _surface: &wl_surface::WlSurface,
         _new_transform: wl_output::Transform,
     ) {
-        // Not needed for this example.
     }
 
     fn frame(
@@ -456,7 +474,6 @@ impl CompositorHandler for Shell {
         _surface: &wl_surface::WlSurface,
         _output: &wl_output::WlOutput,
     ) {
-        // Not needed for this example.
     }
 
     fn surface_leave(
@@ -466,7 +483,6 @@ impl CompositorHandler for Shell {
         _surface: &wl_surface::WlSurface,
         _output: &wl_output::WlOutput,
     ) {
-        // Not needed for this example.
     }
 }
 
@@ -484,8 +500,11 @@ impl OutputHandler for Shell {
         &mut self,
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
-        _output: wl_output::WlOutput,
+        output: wl_output::WlOutput,
     ) {
+        for p in &mut self.panes {
+            p.dirty |= p.out == output;
+        }
     }
 
     fn output_destroyed(

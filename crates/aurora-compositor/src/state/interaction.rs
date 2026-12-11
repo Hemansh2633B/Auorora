@@ -344,10 +344,9 @@ impl PointerGrab<AppState> for WindowGrab {
             return;
         };
         let area = m.work;
-        let output = (m.bounds.width as i32, m.bounds.height as i32);
         let next = self
             .session
-            .update((delta.x, delta.y), output, (min.w, min.h), (max.w, max.h));
+            .update_in((delta.x, delta.y), area, (min.w, min.h), (max.w, max.h));
         if self.session.kind == Drag::Move {
             data.windows.set_geometry(self.id, area.fit(next)).unwrap();
             data.reactive_popups(role.top.wl_surface());

@@ -77,7 +77,7 @@ impl WlrLayerShellHandler for AppState {
     fn layer_destroyed(&mut self, role: LayerSurface) {
         self.dismiss_descendants(role.wl_surface());
         if let Some(l) = self.layers.iter().find(|l| l.role == role) {
-            self.monitors[&l.output].output.leave(role.wl_surface());
+            outputs::leave_tree(&self.monitors[&l.output].output, role.wl_surface());
         }
         self.layers.retain(|l| l.role != role);
         self.arrange_layers();
@@ -108,7 +108,7 @@ impl AppState {
         if leave {
             l.acked = false;
             l.initial = None;
-            self.monitors[&output].output.leave(s);
+            outputs::leave_tree(&self.monitors[&output].output, s);
             self.dismiss_descendants(s);
         }
         if enter {

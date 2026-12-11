@@ -26,6 +26,7 @@ pub fn font() -> Option<FontArc> {
     None
 }
 pub struct Canvas<'a> {
+    pub scale: i32,
     pub buf: &'a mut [u8],
     pub w: i32,
     pub h: i32,
@@ -38,6 +39,12 @@ impl Canvas<'_> {
         }
     }
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        let (x, y, w, h) = (
+            x * self.scale,
+            y * self.scale,
+            w * self.scale,
+            h * self.scale,
+        );
         for yy in y.max(0)..(y + h).min(self.h) {
             for xx in x.max(0)..(x + w).min(self.w) {
                 self.dot(xx, yy, color, 1.);
@@ -60,6 +67,7 @@ impl Canvas<'_> {
         p.copy_from_slice(&v.to_ne_bytes());
     }
     pub fn text(&mut self, x: i32, y: i32, size: f32, text: &str, color: u32) {
+        let (x, y, size) = (x * self.scale, y * self.scale, size * self.scale as f32);
         let mut xx = x as f32;
         for c in text.chars().take(100) {
             if xx >= self.w as f32 {
@@ -82,11 +90,17 @@ impl Canvas<'_> {
                 for (row, bits) in glyph.iter().enumerate() {
                     for bit in 0..8 {
                         if bits & (1 << bit) != 0 {
-                            self.dot(xx as i32 + bit, y + row as i32 + 3, color, 1.)
+                            self.rect(
+                                xx as i32 / self.scale + bit,
+                                y / self.scale + row as i32 + 3,
+                                1,
+                                1,
+                                color,
+                            )
                         }
                     }
                 }
-                xx += 9.;
+                xx += 9. * self.scale as f32;
             }
         }
     }

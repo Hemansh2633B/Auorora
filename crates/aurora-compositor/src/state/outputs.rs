@@ -6,6 +6,7 @@ pub(crate) struct Published {
 }
 impl AppState {
     fn publish(&mut self, id: OutputId) {
+        let _ = self.topology.orient(id, self.config.outputs.orientation);
         let m = self.topology.get(id).unwrap();
         let output = Output::new(
             m.name.clone(),
@@ -30,7 +31,12 @@ impl AppState {
         let old = o.current_mode();
         o.change_current_state(
             Some(mode),
-            Some(Transform::Normal),
+            Some(match m.orientation {
+                aurora_core::output::Orientation::Normal => Transform::Normal,
+                aurora_core::output::Orientation::Left => Transform::_270,
+                aurora_core::output::Orientation::Right => Transform::_90,
+                aurora_core::output::Orientation::Inverted => Transform::_180,
+            }),
             Some(Scale::Integer(m.scale.into())),
             Some((m.bounds.x, m.bounds.y).into()),
         );
@@ -74,13 +80,23 @@ impl AppState {
                 }
                 self.mode(*id);
             } else {
-                match self
-                    .topology
-                    .register(format!("aurora-{i}"), r, self.config.outputs.scale)
-                {
+                match self.topology.register(
+                    if i == 0 {
+                        self.config.outputs.primary_name.clone()
+                    } else {
+                        self.config.outputs.secondary_name.clone()
+                    },
+                    r,
+                    self.config.outputs.scale,
+                ) {
                     Ok(id) => self.publish(id),
                     Err(e) => warn!(%e,"output registration rejected"),
                 }
+            }
+        }
+        if let Some(out) = self.topology.active {
+            for w in self.windows.members_on(None) {
+                self.move_to(w, Some(out));
             }
         }
         self.arrange_layers();
@@ -104,12 +120,7 @@ impl AppState {
                 true
             }
         });
-        let ids = self
-            .roles
-            .keys()
-            .copied()
-            .filter(|w| self.windows.output(*w) == Ok(Some(id)))
-            .collect::<Vec<_>>();
+        let ids = self.windows.members_on(Some(id));
         for w in ids {
             self.move_to(w, fallback);
         }
@@ -134,7 +145,7 @@ impl AppState {
         self.cancel_drag(w);
         for s in &surfaces {
             if let Some(o) = old.and_then(|i| self.monitors.get(&i)) {
-                o.output.leave(s);
+                leave_tree(&o.output, s);
             }
         }
         let area = to
@@ -158,14 +169,14 @@ impl AppState {
     }
     pub(super) fn enter_output(&self, id: OutputId, s: &WlSurface) {
         if let Some(o) = self.monitors.get(&id) {
-            o.output.enter(s);
-            with_states(s, |d| {
+            smithay::desktop::utils::with_surfaces_surface_tree(s, |surface, d| {
+                o.output.enter(surface);
                 smithay::wayland::compositor::send_surface_state(
-                    s,
+                    surface,
                     d,
                     o.output.current_scale().integer_scale(),
-                    Transform::Normal,
-                )
+                    o.output.current_transform(),
+                );
             });
         }
     }
@@ -192,4 +203,8 @@ impl AppState {
     pub(super) fn monitor(&self, id: WindowId) -> Option<&aurora_core::output::Monitor> {
         self.topology.get(self.windows.output(id).ok()??).ok()
     }
+}
+
+pub(super) fn leave_tree(o: &Output, s: &WlSurface) {
+    smithay::desktop::utils::with_surfaces_surface_tree(s, |surface, _| o.leave(surface));
 }

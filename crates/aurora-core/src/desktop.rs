@@ -274,7 +274,9 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .find(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+            .find(|w| {
+                w.output.is_some() && w.workspace == self.active && w.state == WindowState::Mapped
+            })
             .map(|w| w.id)
     }
 
@@ -471,6 +473,26 @@ impl WindowManager {
             },
         )
     }
+    pub fn focused_on(&self, output: OutputId) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.output == Some(output)
+                    && w.workspace == self.active
+                    && w.state == WindowState::Mapped
+            })
+            .map(|w| w.id)
+    }
+    /// Include inactive and unmapped roles in migration; a disconnected final
+    /// output parks its members rather than closing their client resources.
+    pub fn members_on(&self, output: Option<OutputId>) -> Vec<WindowId> {
+        self.windows
+            .iter()
+            .filter(|w| w.output == output)
+            .map(|w| w.id)
+            .collect()
+    }
     pub fn output(&self, id: WindowId) -> Result<Option<OutputId>, WindowError> {
         Ok(self.windows[self.index(id)?].output)
     }
@@ -490,7 +512,15 @@ impl WindowManager {
             w.placement.set_restore(work.fit(r));
         }
         if w.placement.committed.floating() {
-            w.geometry = work.fit(w.geometry);
+            if let Some(slot) = w.slot {
+                w.geometry.x = slot.x;
+                w.geometry.y = slot.y;
+            } else {
+                w.geometry = work.fit(w.geometry);
+            }
+        } else if !w.placement.committed.fullscreen {
+            w.geometry.x = work.x;
+            w.geometry.y = work.y;
         }
         Ok(())
     }
@@ -768,6 +798,51 @@ mod workspace_tests {
         w.reflow(size);
         w.cycle_layout();
         assert_eq!(w.reflow(size), vec![(id, original)]);
+    }
+    #[test]
+    fn outputs_partition_and_retire_without_losing_members() {
+        use crate::output::Topology;
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 480,
+        };
+        let mut t = Topology::default();
+        let a = t.register("left".into(), area, 1).unwrap();
+        let b = t
+            .register("right".into(), Rect { x: 640, ..area }, 1)
+            .unwrap();
+        let mut w = WindowManager::new(4);
+        let first = add(&mut w);
+        let second = add(&mut w);
+        w.assign(second, Some(b), area).unwrap();
+        w.cycle_layout();
+        let reserved = Rect {
+            y: 30,
+            height: 450,
+            ..area
+        };
+        w.reflow_output(a, area);
+        w.reflow_output(b, reserved);
+        assert_eq!(w.focused_on(a), Some(first));
+        assert_eq!(
+            w.slot(first).unwrap().unwrap().width,
+            w.slot(second).unwrap().unwrap().width
+        );
+        assert_eq!(w.slot(second).unwrap().unwrap().y, 42);
+        w.transfer(second, WorkspaceId(2), false).unwrap();
+        let fallback = t.remove(b).unwrap();
+        for id in w.members_on(Some(b)) {
+            w.assign(id, fallback, area).unwrap();
+        }
+        assert_eq!(w.owner(second).unwrap(), WorkspaceId(2));
+        let fallback = t.remove(a).unwrap();
+        for id in w.members_on(Some(a)) {
+            w.assign(id, fallback, area).unwrap();
+        }
+        assert_eq!(w.focused(), None);
+        assert_eq!(w.members_on(None).len(), 2);
     }
     #[test]
     fn stable_tiles_and_floating_restore() {

@@ -38,12 +38,18 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
+    pub orientation: crate::output::Orientation,
+    pub primary_name: String,
+    pub secondary_name: String,
     pub virtual_pair: bool,
     pub scale: u8,
 }
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
+            orientation: Default::default(),
+            primary_name: "aurora-0".into(),
+            secondary_name: "aurora-1".into(),
             virtual_pair: false,
             scale: 1,
         }
@@ -52,13 +58,21 @@ impl Default for OutputConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
+    pub panel_edge: PanelEdge,
     pub panel_height: u16,
     pub background: u32,
     pub accent: u32,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelEdge {
+    Top,
+    Bottom,
+}
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
+            panel_edge: PanelEdge::Top,
             panel_height: 36,
             background: 0x182b37,
             accent: 0x85e0bd,
@@ -91,6 +105,15 @@ impl Config {
         {
             return Err(ConfigError::InvalidValue(
                 "scale 1..4, panel_height 24..64, colors 0..0xffffff",
+            ));
+        }
+        if [&self.outputs.primary_name, &self.outputs.secondary_name]
+            .iter()
+            .any(|n| !crate::output::valid_name(n))
+            || self.outputs.primary_name == self.outputs.secondary_name
+        {
+            return Err(ConfigError::InvalidValue(
+                "output names must be distinct, 1..32 ASCII letters, digits or hyphens",
             ));
         }
         self.keybindings.compile().map_err(ConfigError::Binding)?;

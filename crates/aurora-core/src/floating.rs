@@ -130,6 +130,32 @@ impl DragSession {
         self.proposal = self.kind.apply(self.start, delta, output, min, max);
         self.proposal
     }
+    pub fn update_in(
+        &mut self,
+        delta: (i32, i32),
+        area: Rect,
+        min: (i32, i32),
+        max: (i32, i32),
+    ) -> Rect {
+        let local = Rect {
+            x: self.start.x - area.x,
+            y: self.start.y - area.y,
+            ..self.start
+        };
+        let r = self.kind.apply(
+            local,
+            delta,
+            (area.width as i32, area.height as i32),
+            min,
+            max,
+        );
+        self.proposal = Rect {
+            x: r.x + area.x,
+            y: r.y + area.y,
+            ..r
+        };
+        self.proposal
+    }
     pub fn finish(self, released: bool) -> Rect {
         if released {
             self.proposal

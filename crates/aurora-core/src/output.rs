@@ -16,21 +16,36 @@ pub enum OutputError {
     #[error("output limit reached")]
     Limit,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Orientation {
+    #[default]
+    Normal,
+    Right,
+    Inverted,
+    Left,
+}
 #[derive(Clone, Debug)]
 pub struct Monitor {
     pub name: String,
     pub bounds: Rect,
     pub work: Rect,
     pub scale: u8,
+    pub orientation: Orientation,
     pub enabled: bool,
     pub pointer: (f64, f64),
 }
 impl Monitor {
     pub fn mode(&self) -> (i32, i32) {
-        (
+        let (w, h) = (
             (self.bounds.width * u32::from(self.scale)) as i32,
             (self.bounds.height * u32::from(self.scale)) as i32,
-        )
+        );
+        if matches!(self.orientation, Orientation::Left | Orientation::Right) {
+            (h, w)
+        } else {
+            (w, h)
+        }
     }
     pub fn local(&self) -> Rect {
         Rect {
@@ -54,12 +69,25 @@ impl Rect {
             && y < self.y as f64 + self.height as f64
     }
     pub fn fit(&self, mut r: Rect) -> Rect {
-        r.x =
-            r.x.clamp(self.x, self.x + self.width.saturating_sub(r.width) as i32);
-        r.y =
-            r.y.clamp(self.y, self.y + self.height.saturating_sub(r.height) as i32);
+        r.x = r.x.clamp(
+            self.x,
+            self.x.saturating_add(
+                i32::try_from(self.width.saturating_sub(r.width)).unwrap_or(i32::MAX),
+            ),
+        );
+        r.y = r.y.clamp(
+            self.y,
+            self.y.saturating_add(
+                i32::try_from(self.height.saturating_sub(r.height)).unwrap_or(i32::MAX),
+            ),
+        );
         r
     }
+}
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 impl Topology {
     pub fn iter(&self) -> impl Iterator<Item = (OutputId, &Monitor)> {
@@ -95,10 +123,7 @@ impl Topology {
     }
     pub fn register(&mut self, name: String, r: Rect, scale: u8) -> Result<OutputId, OutputError> {
         self.validate(None, r, scale)?;
-        if name.is_empty()
-            || name.len() > 32
-            || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-        {
+        if !valid_name(&name) {
             return Err(OutputError::Invalid);
         }
         if self.items.values().any(|m| m.name == name) {
@@ -116,6 +141,7 @@ impl Topology {
                 bounds: r,
                 work: Rect { x: 0, y: 0, ..r },
                 scale,
+                orientation: Orientation::Normal,
                 enabled: true,
                 pointer: (0., 0.),
             },
@@ -130,6 +156,13 @@ impl Topology {
         m.bounds = r;
         m.work = m.local();
         m.scale = scale;
+        Ok(())
+    }
+    pub fn orient(&mut self, id: OutputId, value: Orientation) -> Result<(), OutputError> {
+        self.items
+            .get_mut(&id)
+            .ok_or(OutputError::Unknown)?
+            .orientation = value;
         Ok(())
     }
     pub fn set_work(&mut self, id: OutputId, r: Rect) -> Result<bool, OutputError> {
