@@ -16,7 +16,7 @@ use smithay::{
             },
             gles::GlesRenderer,
             utils::draw_render_elements,
-            Color32F, Renderer,
+            Color32F, Frame, ImportMemWl, Renderer,
         },
         winit::{self, WinitEvent},
     },

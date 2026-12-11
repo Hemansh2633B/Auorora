@@ -1,13 +1,17 @@
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::AtomicBool,
     Arc,
 };
 
 use aurora_core::{config::Config, desktop::Rect};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::{
-    backend::input::{
-        AbsolutePositionEvent, Event, InputEvent, KeyState, KeyboardKeyEvent, PointerButtonEvent,
+    backend::{
+        input::{
+            AbsolutePositionEvent, Event, InputEvent, KeyState, KeyboardKeyEvent,
+            PointerButtonEvent,
+        },
+        renderer::utils::on_commit_buffer_handler,
     },
     delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
     input::{
@@ -24,9 +28,7 @@ use smithay::{
     utils::{Serial, Transform},
     wayland::{
         buffer::BufferHandler,
-        compositor::{
-            on_commit_buffer_handler, CompositorClientState, CompositorHandler, CompositorState,
-        },
+        compositor::{CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
@@ -107,7 +109,7 @@ impl AppState {
         output.set_preferred(mode);
 
         let mut seat_state = SeatState::new();
-        let seat = seat_state.new_wl_seat(&display_handle, "aurora-seat0");
+        let mut seat = seat_state.new_wl_seat(&display_handle, "aurora-seat0");
         let keyboard = seat
             .add_keyboard(Default::default(), 200, 200)
             .expect("Smithay failed to initialize the virtual keyboard");
@@ -322,7 +324,6 @@ impl XdgShellHandler for AppState {
             return;
         }
 
-        let index = surfaces.len();
         let size = self.output.current_mode().map_or(
             (self.config.window_width, self.config.window_height),
             |mode| {
