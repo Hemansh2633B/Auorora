@@ -172,6 +172,11 @@ impl AppState {
         self.keyboard.clone().set_focus(self, focus, serial);
         self.dirty = true;
     }
+    pub fn popup_timeout(&self) -> Option<std::time::Duration> {
+        let (g, since) = self.popup_grab.as_ref()?;
+        (!g.current_grab().as_ref().is_some_and(mapped))
+            .then(|| std::time::Duration::from_secs(1).saturating_sub(since.elapsed()))
+    }
     pub(super) fn popup_maintenance(&mut self) {
         self.popups.cleanup();
         let Some((grab, since)) = &self.popup_grab else {

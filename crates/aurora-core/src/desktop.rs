@@ -407,6 +407,17 @@ impl WindowManager {
             let _ = self.focus(other);
         }
     }
+    /// Once a floating restore configure has reached a content commit, that
+    /// content is the next floating snapshot. Older commits must not consume it.
+    pub fn finish_restore(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        let w = &mut self.windows[i];
+        if w.slot.is_none() && w.placement.committed.floating() && w.placement.requested.floating()
+        {
+            w.floating = None;
+        }
+        Ok(())
+    }
     pub fn slot(&self, id: WindowId) -> Result<Option<Rect>, WindowError> {
         Ok(self.windows[self.index(id)?].slot)
     }
@@ -455,10 +466,10 @@ impl WindowManager {
             };
             w.hidden = mono && !w.exception && Some(w.id) != front;
             if slot != w.slot {
-                if w.slot.is_none() {
+                if w.floating.is_none() {
                     w.floating = Some(w.placement.saved().unwrap_or(w.geometry));
                 }
-                let r = slot.unwrap_or_else(|| w.floating.take().unwrap_or(w.geometry));
+                let r = slot.unwrap_or_else(|| w.floating.unwrap_or(w.geometry));
                 w.slot = slot;
                 if w.placement.committed.floating() {
                     w.geometry.x = r.x;

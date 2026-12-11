@@ -77,8 +77,27 @@ impl AppState {
             let placement = self.windows.placement_mut(id).unwrap();
             if placement.requested.floating() {
                 let top = &self.roles[&id].top;
-                top.with_pending_state(|s| s.size = Some((r.width as i32, r.height as i32).into()));
-                self.roles.get_mut(&id).unwrap().layout_serial = top.send_pending_configure();
+                let size = with_states(top.wl_surface(), |s| {
+                    let mut cached = s.cached_state.get::<SurfaceCachedState>();
+                    let s = cached.current();
+                    let dimension = |cell: u32, min: i32, max: i32| {
+                        let lo = min.max(1);
+                        let hi = if max > 0 { max.max(lo) } else { i32::MAX };
+                        (cell as i32).clamp(lo, hi)
+                    };
+                    (
+                        dimension(r.width, s.min_size.w, s.max_size.w),
+                        dimension(r.height, s.min_size.h, s.max_size.h),
+                    )
+                });
+                top.with_pending_state(|s| s.size = Some(size.into()));
+                let serial = top.send_pending_configure();
+                let role = self.roles.get_mut(&id).unwrap();
+                if serial.is_some() {
+                    role.layout_serial = serial;
+                } else if role.layout_serial.is_none() {
+                    self.windows.finish_restore(id).unwrap();
+                }
             } else {
                 placement.set_restore(r);
             }

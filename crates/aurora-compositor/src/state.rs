@@ -348,7 +348,7 @@ impl AppState {
             })
     }
 
-    fn output_size(&self) -> (i32, i32) {
+    pub fn output_size(&self) -> (i32, i32) {
         let size = self.output.current_mode().unwrap().size;
         (size.w, size.h)
     }
@@ -608,6 +608,7 @@ impl CompositorHandler for AppState {
                     interaction::committed_serial(&role.top).is_some_and(|v| v.is_no_older_than(&s))
                 }) {
                     role.layout_serial = None;
+                    self.windows.finish_restore(id).unwrap();
                 }
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
