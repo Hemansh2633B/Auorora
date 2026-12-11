@@ -34,3 +34,5 @@ Binaries and supervisors go under `/usr/bin`; samples go under `/usr/share/auror
 ## Seat setup
 
 A typical Fedora login uses systemd-logind. Use a local, active graphical-capable seat and an unused VT; the nested session is the correct choice inside a running desktop. libseat selects the available backend; `LIBSEAT_BACKEND=logind` can explicitly select logind for diagnosis. A system **already configured** to authorize the user through seatd may use `LIBSEAT_BACKEND=seatd` from its local VT. A missing daemon, inactive/remote session, occupied seat or unsupported renderer is a failed precondition, not a reason to chmod device nodes, run the compositor as root or grant broad group membership.
+
+Successful Fedora workflow runs publish the **unsigned experimental binary RPM** as `experimental-fedora-rpm` for seven days. Check the exact commit/run before trying it. This is not a signed Fedora repository or a hardware-support certification.

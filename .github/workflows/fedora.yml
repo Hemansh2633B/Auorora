@@ -20,3 +20,14 @@ jobs:
             detail=$(tail -c 3800 /tmp/rpm.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          /usr/bin/aurora-compositor --backend drm --diagnose
+          test -e /usr/share/aurora/staging/aurora-experimental.desktop
+          test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          if-no-files-found: error
+          retention-days: 7
