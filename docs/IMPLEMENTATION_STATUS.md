@@ -4,6 +4,8 @@
 
 The three-process-role preview (compositor, shell, ordinary clients) passed the [native-client and framebuffer suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48773730006) at `2dac23f`. Evidence includes two independent work areas, output enter/leave, layer popup and remap, workspace switching, actual desktop-entry activation and shell restart. See [performance](PERFORMANCE.md) for sample conditions. Not a physical-output or login-manager milestone.
 
+The [extended run at `e338c64`](https://github.com/Hemansh2633B/Auorora/actions/runs/48774934374) additionally verified maximize/fullscreen transfer and restore, two scale-two outputs stacked vertically after reconnect, the public supervisor's private socket selection/teardown and a 125-second idle interval. `nested-framebuffer` on that run contains `two-outputs.png` and `launcher.png`. Raw measurements and baseline comparison are in [Performance](PERFORMANCE.md).
+
 ## Historical milestone: Aurora 0.0.4
 
 **Verified 2026-12-11:** [PR CI run 48769902489](https://github.com/Hemansh2633B/Auorora/actions/runs/48769902489) passed at implementation revision `d89124f`: formatting, Clippy, workspace check, unit tests, rustdoc, two rounds of floating/popup regressions and a ten-client workspace scenario with host framebuffer checks. Tests ran on Ubuntu 24.04 with Xvfb and Mesa llvmpipe.
