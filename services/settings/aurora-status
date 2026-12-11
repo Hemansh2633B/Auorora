@@ -1,0 +1,73 @@
+#!/usr/bin/python3
+"""Four bytes, no identity/content/commands. Only writes to the shell's inherited stream."""
+import os
+import signal
+import gi
+
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib
+from audio import Mixer
+
+
+class Status:
+    def __init__(self):
+        self.values = [255, 255, 0, 255]  # NM state, battery %, charging, output %/muted
+        self.last = None
+        self.proxies = []
+        for name, path, iface, cb in [
+                ('org.freedesktop.NetworkManager', '/org/freedesktop/NetworkManager', 'org.freedesktop.NetworkManager', self.net),
+                ('org.freedesktop.UPower', '/org/freedesktop/UPower/devices/DisplayDevice', 'org.freedesktop.UPower.Device', self.battery)]:
+            def ready(_, result, cb=cb):
+                try:
+                    proxy = Gio.DBusProxy.new_for_bus_finish(result)
+                except GLib.Error:
+                    return
+                self.proxies.append(proxy)
+                proxy.connect('g-properties-changed', lambda p,*_: cb(p))
+                proxy.connect('notify::g-name-owner', lambda p,*_: cb(p))
+                cb(proxy)
+            Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.DO_NOT_AUTO_START, None,
+                                      name, path, iface, None, ready)
+        outer = self
+        class Meter(Mixer):
+            compact = True
+            def render(self, rows, _):
+                out = next((r for r in rows or [] if r[0] == 'sink' and r[-1]), None)
+                outer.values[3] = (254 if out[5] else min(100,max(0,out[4]))) if out and out[4] is not None else 255
+                outer.publish()
+                return False
+        self.meter = Meter(None)
+        self.publish()
+
+    @staticmethod
+    def prop(proxy, key):
+        v = proxy.get_cached_property(key) if proxy.get_name_owner() else None
+        return v.unpack() if v is not None else None
+
+    def net(self, p):
+        state = self.prop(p, 'State')
+        self.values[0] = state if state in (10,20,30,40,50,60,70) else 255
+        self.publish()
+
+    def battery(self, p):
+        pct = self.prop(p, 'Percentage')
+        self.values[1] = round(pct) if self.prop(p, 'IsPresent') and isinstance(pct,(float,int)) and 0<=pct<=100 else 255
+        self.values[2] = int(self.prop(p, 'State') == 1)
+        self.publish()
+
+    def publish(self):
+        data = bytes(self.values)
+        if data != self.last:
+            # Peer is the only reader; closing the socket ends the helper.
+            os.write(1, data)
+            self.last = data
+
+
+if __name__ == '__main__':
+    loop = GLib.MainLoop()
+    status = Status()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: loop.quit() or False)
+    GLib.io_add_watch(1, GLib.IO_HUP | GLib.IO_ERR, lambda *_: loop.quit() or False)
+    loop.run()
+    status.meter.close()
+    status.meter.thread.join(timeout=2)

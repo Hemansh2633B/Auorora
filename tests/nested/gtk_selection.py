@@ -25,6 +25,8 @@ if owner:
             Gtk.Clipboard.get(selection).set_text(value, -1)
         print('published', flush=True)
         return True
+    if os.environ.get('AURORA_X11_FIXTURE'):
+        window.connect('size-allocate', lambda _, a: print('owner size', a.width, a.height, flush=True))
     window.connect('key-press-event', publish)
     window.connect('focus-in-event', lambda *_: print('owner focused', flush=True) or False)
     window.show_all()

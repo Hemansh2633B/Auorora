@@ -75,6 +75,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 install -Dm755 services/x11/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 services/settings/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
+install -Dm755 services/settings/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
 install -Dm644 services/settings/pairing.py %{buildroot}%{_libexecdir}/aurora/pairing.py
 install -Dm644 services/settings/audio.py %{buildroot}%{_libexecdir}/aurora/audio.py
@@ -138,6 +139,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %files settings
 %license LICENSE
 %{_libexecdir}/aurora/aurora-settings
+%{_libexecdir}/aurora/aurora-status
 %{_libexecdir}/aurora/aurora-clipboard
 %{_libexecdir}/aurora/providers.py
 %{_libexecdir}/aurora/audio.py

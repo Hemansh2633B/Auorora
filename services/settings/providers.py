@@ -1,4 +1,5 @@
 """Nonblocking system bus views. All operations target the owner that supplied the row."""
+import os
 from gi.repository import Gio, GLib, Gtk
 from pairing import Pairing
 
@@ -34,6 +35,9 @@ class Provider:
         if getattr(self, "agent", None):
             self.agent.destroy()
             self.agent = None
+        if getattr(self, "inhibitor", None) is not None:
+            os.close(self.inhibitor)
+        self.inhibitor = None
         self.owner = None
         for sub in self.subs:
             self.bus.signal_unsubscribe(sub)
@@ -233,6 +237,30 @@ def power(p, value):
 
 
 def session_actions(p, _):
+    button = Gtk.CheckButton(label='Inhibit idle sleep while Settings is open')
+    button.set_active(p.inhibitor is not None)
+    owner = p.owner
+    def toggle(widget):
+        if not widget.get_active():
+            if p.inhibitor is not None:
+                os.close(p.inhibitor)
+                p.inhibitor = None
+            return
+        widget.set_sensitive(False)
+        def reply(bus, result):
+            try:
+                value, fds = bus.call_with_unix_fd_list_finish(result)
+                if owner == p.owner:
+                    p.inhibitor = fds.get(value.unpack()[0])
+            except GLib.Error:
+                widget.set_active(False)
+                p.note.set_text('Idle inhibition denied or unavailable')
+            widget.set_sensitive(True)
+        p.bus.call_with_unix_fd_list(owner, '/org/freedesktop/login1', LOGIN+'.Manager', 'Inhibit',
+            GLib.Variant('(ssss)', ('idle', 'Aurora Settings', 'User requested idle inhibition', 'block')),
+            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 10000, None, None, reply)
+    button.connect('toggled', toggle)
+    p.body.add(button)
     for label, method in [('Suspend', 'Suspend'), ('Restart', 'Reboot'), ('Shut down', 'PowerOff')]:
         p.action(label, '/org/freedesktop/login1', LOGIN + '.Manager', method, GLib.Variant('(b)', (True,)), True)
 

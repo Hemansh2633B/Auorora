@@ -33,12 +33,14 @@ async def command(*args):
             await proc.communicate()
 
 
-async def snapshot():
+async def snapshot(compact=False):
     info = json.loads(await command('-f', 'json', 'info'))
     if 'pipewire' not in info['server_name'].lower():
         raise ValueError('Not a PipeWire session')
     rows = []
     for kind, single in KINDS.items():
+        if compact and kind != "sinks":
+            continue
         items = json.loads(await command('-f', 'json', 'list', kind))
         for item in items[:128]:
             props = item.get('properties', {})
@@ -109,7 +111,7 @@ class Mixer:
                     self.changed.clear()
                     if updates.done():
                         break
-                    rows = await snapshot()
+                    rows = await snapshot(compact=getattr(self, "compact", False))
                     GLib.idle_add(self.render, rows, None)
                     delay = 1
             except (OSError, TimeoutError, ValueError, TypeError, KeyError):

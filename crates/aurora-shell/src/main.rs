@@ -1,6 +1,7 @@
 //! Separate SCTK client; no compositor or renderer internals are linked here.
 mod apps;
 mod paint;
+mod status;
 use aurora_core::config::{Config, ShellConfig};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
@@ -83,6 +84,7 @@ struct Shell {
     selected: usize,
     apps: Vec<apps::App>,
     minute: u64,
+    status: String,
     children: Vec<std::process::Child>,
 }
 struct SocketPath(PathBuf);
@@ -132,7 +134,9 @@ fn session(
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
+    let _status; // declared before the loop: drop sources before waiting on the helper
     let mut ev = EventLoop::<Shell>::try_new()?;
+    _status = status::start(ev.handle());
     *wake.lock().unwrap() = Some(ev.get_signal());
     WaylandSource::new(conn.clone(), queue).insert(ev.handle())?;
     let name = std::env::var("WAYLAND_DISPLAY")?;
@@ -185,6 +189,7 @@ fn session(
         selected: 0,
         apps: vec![],
         minute: 0,
+        status: String::new(),
         children: vec![],
     };
     while running.load(Ordering::Relaxed) {
@@ -406,6 +411,14 @@ impl Shell {
                                 MUTED
                             },
                         );
+                    }
+                    if !self.status.is_empty() && w >= 540 {
+                        let (left, text) = if w >= 800 {
+                            (w - 355, self.status.as_str())
+                        } else {
+                            (w - 182, "Settings")
+                        };
+                        c.text(left, y, 15., text, MUTED);
                     }
                     if w > BRAND + 9 * STEP + 100 {
                         c.text(
@@ -708,7 +721,14 @@ impl PointerHandler for Shell {
                 continue;
             };
             let x = e.position.0 as i32;
-            let target = if x < paint::BRAND {
+            let width = p.size.0 as i32;
+            let quick = !self.status.is_empty()
+                && width >= 540
+                && x >= width - if width >= 800 { 355 } else { 182 }
+                && x < width - 90;
+            let target = if quick {
+                -1
+            } else if x < paint::BRAND {
                 0
             } else {
                 1 + (x - paint::BRAND) / paint::STEP
@@ -726,7 +746,15 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(0) {
+                    if hover == Some(-1) {
+                        if self.children.len() < 64 {
+                            if let Ok(child) =
+                                std::process::Command::new("/usr/bin/aurora-settings").spawn()
+                            {
+                                self.children.push(child);
+                            }
+                        }
+                    } else if hover == Some(0) {
                         if let Some(i) = self.id(&out) {
                             self.send(format!("1 launcher {i}"));
                         }
