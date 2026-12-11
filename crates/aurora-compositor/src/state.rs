@@ -1,3 +1,4 @@
+mod display_settings;
 mod interaction;
 mod layers;
 mod management;
@@ -97,6 +98,7 @@ type PointerTarget = (WlSurface, Point<f64, Logical>);
 /// State shared by Smithay protocol handlers and the calloop dispatch loop.
 pub struct AppState {
     pub display_handle: DisplayHandle,
+    pub(crate) displays: display_settings::Displays,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
@@ -194,6 +196,7 @@ impl AppState {
             data_device: DataDeviceState::new::<Self>(&display_handle),
             primary_selection: PrimarySelectionState::new::<Self>(&display_handle),
             display_handle,
+            displays: Default::default(),
             compositor_state,
             xdg_shell_state,
             shm_state,
@@ -583,6 +586,7 @@ impl AppState {
         }
         self.host_focused = focused;
         if !focused {
+            self.revert_display();
             self.host_blur();
         }
         let current = self.windows.focused();

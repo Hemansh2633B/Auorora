@@ -71,6 +71,7 @@ class Settings:
                 g = monitor.get_geometry()
                 page.add(Gtk.Label(xalign=0, label=f'{monitor.get_model() or "Output"}: {g.width}×{g.height} logical, '
                                    f'({g.x}, {g.y}), scale {monitor.get_scale_factor()}'))
+            page.add(Gtk.Label(label="Press Super+Shift+D in Aurora for a reversible live display preview.", wrap=True))
             page.show_all()
         monitors()
         display.connect('monitor-added', monitors)

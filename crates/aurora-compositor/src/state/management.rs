@@ -33,6 +33,7 @@ impl AppState {
         self.pointer.clone().frame(self);
         self.input_token = None;
         match action {
+            Action::Displays => self.open_display_settings(),
             Action::Launcher => {
                 self.launcher = if self.launcher.is_none() {
                     self.topology.active

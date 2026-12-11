@@ -1,0 +1,308 @@
+//! Session-only output previews. Only an explicit compositor chord gives an editor a private fd.
+use super::*;
+use aurora_core::{native::Connector, output::Orientation};
+use calloop::{
+    generic::Generic, Interest, LoopHandle, Mode as PollMode, PostAction, RegistrationToken,
+};
+use std::{
+    collections::BTreeMap,
+    io,
+    os::{fd::OwnedFd, unix::net::UnixDatagram},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+struct Preview {
+    before: Vec<Connector>,
+    scale: u8,
+    secondary: Option<u8>,
+    deadline: Instant,
+    expected: Vec<String>,
+    presented: bool,
+}
+struct Editor(Child, RegistrationToken);
+impl Drop for Editor {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+#[derive(Default)]
+pub(crate) struct Displays {
+    pub modes: BTreeMap<String, Vec<Mode>>,
+    pub recreate: bool,
+    preview: Option<Preview>,
+    editor: Option<Editor>,
+    handle: Option<LoopHandle<'static, AppState>>,
+    socket: String,
+}
+impl Displays {
+    pub fn setup(&mut self, handle: LoopHandle<'static, AppState>, name: &str) {
+        self.handle = Some(handle);
+        self.socket = name.to_owned();
+    }
+    pub fn wait(&self) -> Option<Duration> {
+        self.preview
+            .as_ref()
+            .map(|v| v.deadline.saturating_duration_since(Instant::now()))
+    }
+}
+impl AppState {
+    pub(super) fn open_display_settings(&mut self) {
+        if let Some(e) = self.displays.editor.as_mut() {
+            if matches!(e.0.try_wait(), Ok(None)) {
+                return;
+            }
+        }
+        let Some(handle) = self.displays.handle.clone() else {
+            return;
+        };
+        if let Some(old) = self.displays.editor.take() {
+            handle.remove(old.1);
+        }
+        self.revert_display();
+        let start = || -> io::Result<Editor> {
+            let (socket, peer) = UnixDatagram::pair()?;
+            socket.set_nonblocking(true)?;
+            let token = handle
+                .insert_source(
+                    Generic::new(socket, Interest::READ, PollMode::Level),
+                    |_, sock, state| {
+                        let mut buf = [0u8; 257];
+                        match sock.recv(&mut buf) {
+                            Ok(n) if n > 0 && n < buf.len() => {
+                                let reply = std::str::from_utf8(&buf[..n])
+                                    .ok()
+                                    .and_then(|cmd| state.display_command(cmd))
+                                    .unwrap_or_else(|| "error".into());
+                                let _ = sock.send(reply.as_bytes());
+                            }
+                            _ => (),
+                        };
+                        Ok::<_, io::Error>(PostAction::Continue)
+                    },
+                )
+                .map_err(io::Error::other)?;
+            let editor = if cfg!(debug_assertions) {
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../services/settings/display-editor"
+                )
+            } else {
+                "/usr/libexec/aurora/display-editor"
+            };
+            match Command::new(editor)
+                .env("WAYLAND_DISPLAY", &self.displays.socket)
+                .env("GDK_BACKEND", "wayland")
+                .env_remove("WAYLAND_SOCKET")
+                .stdin(Stdio::from(OwnedFd::from(peer)))
+                .spawn()
+            {
+                Ok(p) => Ok(Editor(p, token)),
+                Err(e) => {
+                    handle.remove(token);
+                    Err(e)
+                }
+            }
+        };
+        match start() {
+            Ok(e) => self.displays.editor = Some(e),
+            Err(e) => tracing::warn!(%e,"display editor unavailable"),
+        }
+    }
+    fn inventory(&self) -> String {
+        let mut text = if self.native { "drm" } else { "winit" }.to_owned();
+        let mut rows = self.displays.modes.clone();
+        for (id, m) in self.topology.iter() {
+            rows.entry(m.name.clone())
+                .or_insert_with(|| self.monitors[&id].output.modes());
+        }
+        for (name, modes) in rows.iter().take(8) {
+            let active = self.topology.iter().find(|(_, m)| m.name == *name);
+            let (on, mode, scale, x, y, rot) = if let Some((id, m)) = active {
+                (
+                    1,
+                    self.monitors[&id].output.current_mode(),
+                    m.scale,
+                    m.bounds.x,
+                    m.bounds.y,
+                    m.orientation,
+                )
+            } else {
+                (0, modes.first().copied(), 1, 0, 0, Orientation::Normal)
+            };
+            let Some(mode) = mode else { continue };
+            text.push_str(&format!(
+                "\n{name} {on} {}x{}@{} {scale} {x} {y} {rot:?}",
+                mode.size.w, mode.size.h, mode.refresh
+            ));
+            for m in modes.iter().take(64) {
+                text.push_str(&format!(" {}x{}@{}", m.size.w, m.size.h, m.refresh));
+            }
+        }
+        text
+    }
+    fn display_command(&mut self, cmd: &str) -> Option<String> {
+        self.check_display_timeout();
+        match cmd {
+            "list" => return Some(self.inventory()),
+            "revert" => {
+                self.revert_display();
+                return Some("reverted".into());
+            }
+            "keep" => {
+                if self.displays.preview.as_ref()?.presented && self.host_focused {
+                    self.displays.preview = None;
+                    return Some("kept".into());
+                }
+                return None;
+            }
+            _ => (),
+        }
+        if !self.host_focused || self.displays.preview.is_some() {
+            return None;
+        }
+        let parts = cmd.split_ascii_whitespace().collect::<Vec<_>>();
+        let ["try", name, on, mode, scale, x, y, rotation] = parts.as_slice() else {
+            return None;
+        };
+        let enabled = match *on {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        };
+        let (size, refresh) = mode.split_once('@')?;
+        let (w, h) = size.split_once('x')?;
+        let (w, h, r): (i32, i32, i32) = (w.parse().ok()?, h.parse().ok()?, refresh.parse().ok()?);
+        let scale: u8 = scale.parse().ok()?;
+        let (x, y): (i32, i32) = (x.parse().ok()?, y.parse().ok()?);
+        let transform = match *rotation {
+            "Normal" => Orientation::Normal,
+            "Inverted" => Orientation::Inverted,
+            "Left" => Orientation::Left,
+            "Right" => Orientation::Right,
+            _ => return None,
+        };
+        let active = self
+            .topology
+            .iter()
+            .find(|(_, m)| m.name == *name)
+            .map(|(id, m)| (id, m.clone()));
+        if !(1..=4).contains(&scale) {
+            return None;
+        }
+        let mut expected = self
+            .topology
+            .iter()
+            .map(|(_, m)| m.name.clone())
+            .filter(|n| n.as_str() != *name)
+            .collect::<Vec<_>>();
+        if enabled {
+            expected.push((*name).to_owned())
+        }
+        if expected.is_empty() {
+            return None;
+        }
+        let preview = Preview {
+            before: self.config.native.outputs.clone(),
+            scale: self.config.outputs.scale,
+            secondary: self.config.outputs.secondary_scale,
+            deadline: Instant::now() + Duration::from_secs(15),
+            expected,
+            presented: false,
+        };
+        if self.native {
+            if !self
+                .displays
+                .modes
+                .get(*name)?
+                .iter()
+                .any(|m| m.size.w == w && m.size.h == h && m.refresh == r)
+            {
+                return None;
+            }
+            let mut native = self.config.native.clone();
+            native.outputs.retain(|p| p.name != *name);
+            native.outputs.push(Connector {
+                name: (*name).into(),
+                mode: size.into(),
+                refresh_mhz: Some(r),
+                enabled,
+                x: Some(x),
+                y: Some(y),
+                scale,
+                transform,
+            });
+            native.validate().ok()?;
+            if enabled {
+                let (w, h) = if matches!(transform, Orientation::Left | Orientation::Right) {
+                    (h, w)
+                } else {
+                    (w, h)
+                };
+                let bounds = Rect {
+                    x,
+                    y,
+                    width: (w as u32).div_ceil(scale.into()),
+                    height: (h as u32).div_ceil(scale.into()),
+                };
+                self.topology
+                    .place(active.map(|v| v.0), bounds, scale, true)
+                    .ok()?;
+            }
+            self.config.native.outputs = native.outputs;
+            self.displays.recreate = true;
+        } else {
+            let (id, m) = active?;
+            let current = self.monitors[&id].output.current_mode()?;
+            if !enabled
+                || x != m.bounds.x
+                || y != m.bounds.y
+                || transform != m.orientation
+                || current.size.w != w
+                || current.size.h != h
+                || current.refresh != r
+            {
+                return None;
+            }
+            if *name == self.config.outputs.primary_name {
+                if self.config.outputs.secondary_scale.is_none() {
+                    self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
+                }
+                self.config.outputs.scale = scale;
+            } else {
+                self.config.outputs.secondary_scale = Some(scale);
+            }
+            self.resize_output(self.canvas);
+        }
+        self.displays.preview = Some(preview);
+        Some("preview".into())
+    }
+    pub(crate) fn display_presented(&mut self) {
+        if let Some(p) = self.displays.preview.as_mut() {
+            p.presented = p
+                .expected
+                .iter()
+                .all(|name| self.topology.iter().any(|(_, m)| m.name == *name));
+        }
+    }
+    pub(crate) fn check_display_timeout(&mut self) {
+        if self.displays.wait() == Some(Duration::ZERO) {
+            self.revert_display();
+        }
+    }
+    pub(crate) fn revert_display(&mut self) -> bool {
+        let Some(p) = self.displays.preview.take() else {
+            return false;
+        };
+        self.config.native.outputs = p.before;
+        self.config.outputs.scale = p.scale;
+        self.config.outputs.secondary_scale = p.secondary;
+        if self.native {
+            self.displays.recreate = true;
+        } else {
+            self.resize_output(self.canvas);
+        }
+        true
+    }
+}

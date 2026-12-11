@@ -20,6 +20,7 @@ impl Default for Keybindings {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Launcher,
+    Displays,
     MoveOutput,
     ToggleOutput,
     Switch(WorkspaceId),
@@ -102,6 +103,7 @@ impl Keybindings {
             }
         }
         for (name, key, act) in [
+            ("display_settings", "mod+shift+d", Action::Displays),
             ("launcher", "mod+d", Action::Launcher),
             ("move_output", "mod+o", Action::MoveOutput),
             ("virtual_hotplug", "mod+shift+o", Action::ToggleOutput),

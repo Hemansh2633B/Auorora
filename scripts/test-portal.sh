@@ -3,7 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
-work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+work=$(mktemp -d)
+cleanup(){
+  # document-portal uses a private FUSE mount; wait for bus shutdown before rm.
+  if mountpoint -q "$work/runtime/doc"; then fusermount3 -uz "$work/runtime/doc" || :; fi
+  rm -rf --one-file-system -- "$work"
+}
+trap cleanup EXIT
 export XDG_DATA_HOME=$work/data XDG_CONFIG_HOME=$work/config XDG_RUNTIME_DIR=$work/runtime HOME=$work/home
 export XDG_CURRENT_DESKTOP=Aurora GDK_BACKEND=x11 GSETTINGS_BACKEND=memory GTK_USE_PORTAL=0 GTK_MODULES=atk-bridge LC_ALL=C.UTF-8
 export XDG_DESKTOP_PORTAL_DIR=$work/portals

@@ -39,9 +39,10 @@ pub(super) fn new(
         signal.wakeup();
     })?;
 
-    let state = AppState::new(display_handle, config, size, running, seat)?;
+    let mut state = AppState::new(display_handle, config, size, running, seat)?;
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
+    state.displays.setup(event_loop.handle(), &socket_name);
     let clients = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::<std::sync::Weak<ClientState>>::new(),
     ));
