@@ -64,7 +64,7 @@ use tracing::{info, warn};
 /// Per-client compositor bookkeeping required by Smithay's compositor protocol handler.
 #[derive(Default)]
 pub struct ClientState {
-    surfaces: std::sync::atomic::AtomicUsize,
+    pub(crate) surfaces: std::sync::atomic::AtomicUsize,
     compositor: CompositorClientState,
 }
 
@@ -776,9 +776,8 @@ impl XdgShellHandler for AppState {
             (self.config.window_width, self.config.window_height),
             (area.width, area.height),
         ));
-        match self.windows.create(rect) {
+        match self.windows.create_on(rect, Some(out)) {
             Ok(id) => {
-                self.windows.assign(id, Some(out), area).unwrap();
                 self.roles.insert(
                     id,
                     Role {

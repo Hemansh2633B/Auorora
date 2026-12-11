@@ -310,6 +310,15 @@ mod tests {
         assert!(t.register("B".into(), r, 1).is_err());
         let b = t.register("B".into(), Rect { x: 640, ..r }, 2).unwrap();
         assert_eq!(t.get(b).unwrap().mode(), (1280, 960));
+        t.point(820., 111.);
+        assert_eq!(t.active, Some(b));
+        assert_eq!(t.get(b).unwrap().pointer, (180., 111.));
+        t.orient(b, Orientation::Right).unwrap();
+        assert_eq!(t.get(b).unwrap().mode(), (960, 1280));
+        t.enable(b, false).unwrap();
+        assert_eq!(t.active, Some(a));
+        assert!(t.select(b).is_err());
+        t.enable(b, true).unwrap();
         let mut w = r;
         for y in [2, 34] {
             assert_eq!(arrange(r, &mut w, 13, (0, 30), [2, 0, 0, 0], 30, true).y, y);

@@ -62,10 +62,14 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
-    let mut clients = Vec::<std::sync::Weak<ClientState>>::new();
+    let clients = std::rc::Rc::new(std::cell::RefCell::new(
+        Vec::<std::sync::Weak<ClientState>>::new(),
+    ));
+    let tracked = clients.clone();
     event_loop
         .handle()
         .insert_source(listener, move |stream, _, state| {
+            let mut clients = tracked.borrow_mut();
             clients.retain(|w| w.strong_count() > 0);
             if clients.len() >= 64 {
                 warn!("client limit reached");
@@ -115,6 +119,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             WinitEvent::Redraw => state.dirty = true,
             WinitEvent::Focus(focused) => state.host_focus(focused),
         })?;
+    let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
+    let mut previous = None;
     while state.running.load(Ordering::Relaxed) {
         let frame = (state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0)
             .then(|| next_frame.saturating_duration_since(Instant::now()));
@@ -142,6 +148,19 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.
+        if measure {
+            let counts = clients
+                .borrow()
+                .iter()
+                .filter_map(|w| w.upgrade())
+                .fold((0, 0), |(n, s), c| {
+                    (n + 1, s + c.surfaces.load(Ordering::Relaxed))
+                });
+            if previous != Some(counts) {
+                tracing::debug!(clients = counts.0, surfaces = counts.1, "resource counts");
+                previous = Some(counts);
+            }
+        }
         control.update(&state);
         state.display_handle.flush_clients()?;
     }

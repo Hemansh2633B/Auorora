@@ -27,6 +27,8 @@ def run(stack, work, binary, runtime, start, until, quiet):
         (appdir / f"{id}.desktop").write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nKeywords=preview;\nExec={cmd}\n"
         )
+    env["AURORA_RESOURCE_TRACE"] = "1"
+    tstart = time.monotonic()
     comp, trace = start(stack, "desktop", [binary, "--config", config], env)
     sock = until(
         "desktop ready",
@@ -71,6 +73,8 @@ def run(stack, work, binary, runtime, start, until, quiet):
         return px(3, 4) == panel and px(643, 4) == panel and px(643, 790) == bg
 
     wait("two shell panels and wallpaper", panels)
+
+    startup = time.monotonic() - tstart
 
     def launch(rgb, x):
         mouse("mousemove", x, 180)
@@ -263,13 +267,23 @@ def run(stack, work, binary, runtime, start, until, quiet):
             r"render_us=(\d+)", re.sub(r"\x1b\[[0-9;]*m", "", trace.read_text())
         )
     ]
+    counts = re.findall(
+        r"clients=(\d+) surfaces=(\d+)",
+        re.sub(r"\x1b\[[0-9;]*m", "", trace.read_text()),
+    )
+    assert counts[-1] == ("3", "6"), counts[-8:]
     cp, sp = pss(comp.pid), pss(shell.pid)
     print(
-        f"::notice::desktop preview: compositor={cp}KiB shell={sp}KiB combined={cp+sp}KiB; idle {dt:.1f}s compositor={100*(cpu(comp.pid)-c0)/dt:.2f}% shell={100*(cpu(shell.pid)-s0)/dt:.2f}% frames={frames}; submit_us median={median(timings)} n={len(timings)}; 2 outputs 3 clients 6 roots",
+        f"::notice::desktop preview: compositor={cp}KiB shell={sp}KiB combined={cp+sp}KiB; idle {dt:.1f}s compositor={100*(cpu(comp.pid)-c0)/dt:.2f}% shell={100*(cpu(shell.pid)-s0)/dt:.2f}% frames={frames}; submit_us median={median(timings)} p95={sorted(timings)[(len(timings)-1)*95//100]} n={len(timings)}; startup_to_pixels={startup:.3f}s; 2 outputs clients={counts[-1][0]} surfaces={counts[-1][1]}",
         flush=True,
     )
+    tstop = time.monotonic()
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=5) == 0
+    print(
+        f"::notice::desktop compositor SIGINT to exit {time.monotonic()-tstop:.3f}s",
+        flush=True,
+    )
     scaled = work / "scaled.toml"
     scaled.write_text(config.read_text().replace("scale = 1", "scale = 2"))
     comp, restarted_log = start(

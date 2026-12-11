@@ -205,6 +205,21 @@ mod tests {
     }
 
     #[test]
+    fn desktop_example_and_invalid_shell_settings() {
+        Config::parse(include_str!("../../../examples/desktop.toml")).unwrap();
+        for invalid in [
+            "[outputs]\nscale=0",
+            "[outputs]\nprimary_name='aurora-1'",
+            "[outputs]\norientation='other'",
+            "[shell]\npanel_height=65535",
+            "[shell]\nbackground=0x1000000",
+            "[shell]\npanel_edge='middle'",
+            "[keybindings.bindings]\nlauncher='mod+o'",
+        ] {
+            assert!(Config::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+    #[test]
     fn malformed_toml_returns_a_typed_error() {
         assert!(matches!(
             Config::parse("window_width = ["),

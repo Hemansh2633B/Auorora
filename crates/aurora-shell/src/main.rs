@@ -78,6 +78,7 @@ struct Shell {
     workspace: u8,
     outputs: HashMap<String, u64>,
     launcher: u64,
+    error: Option<String>,
     query: String,
     selected: usize,
     apps: Vec<apps::App>,
@@ -176,6 +177,7 @@ fn session(
         workspace: 1,
         outputs: HashMap::new(),
         launcher: 0,
+        error: None,
         query: String::new(),
         selected: 0,
         apps: vec![],
@@ -305,6 +307,7 @@ impl Shell {
             .retain(|p| p.kind != Kind::Launcher || Some(&p.out) == target.as_ref());
         if let Some(out) = target {
             if !self.panes.iter().any(|p| p.kind == Kind::Launcher) {
+                self.error = None;
                 self.query.clear();
                 self.selected = 0;
                 self.apps = apps::discover();
@@ -414,7 +417,13 @@ impl Shell {
                 Kind::Launcher => {
                     c.fill(PANEL);
                     c.rect(0, 0, w, 3, accent);
-                    c.text(18, 15, 20., "Applications", FG);
+                    c.text(
+                        18,
+                        15,
+                        20.,
+                        self.error.as_deref().unwrap_or("Applications"),
+                        FG,
+                    );
                     c.tile(16, 47, w - 32, 34, HOVER);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
                     if results.is_empty() {
@@ -621,6 +630,7 @@ impl KeyboardHandler for Shell {
         if self.launcher == 0 {
             return;
         }
+        self.error = None;
         match e.keysym {
             Keysym::Escape => self.send("1 launcher 0".into()),
             Keysym::Down => {
@@ -639,7 +649,10 @@ impl KeyboardHandler for Shell {
                                 self.children.push(c);
                                 self.send("1 launcher 0".into());
                             }
-                            Err(e) => eprintln!("cannot start {}: {e}", self.apps[i].name),
+                            Err(e) => {
+                                self.error = Some(format!("Cannot start {}", self.apps[i].name));
+                                eprintln!("cannot start {}: {e}", self.apps[i].name);
+                            }
                         }
                     }
                 }

@@ -138,6 +138,13 @@ impl WindowManager {
 
     /// Register a role without making it visible.
     pub fn create(&mut self, geometry: Rect) -> Result<WindowId, WindowError> {
+        self.create_on(geometry, Some(OutputId(1)))
+    }
+    pub fn create_on(
+        &mut self,
+        geometry: Rect,
+        output: Option<OutputId>,
+    ) -> Result<WindowId, WindowError> {
         if self.windows.len() >= self.limit {
             return Err(WindowError::LimitReached);
         }
@@ -148,7 +155,7 @@ impl WindowManager {
         let id = WindowId(self.next_id);
         self.spaces.get_mut(&self.active).unwrap().order.push(id);
         self.windows.push(Window {
-            output: Some(OutputId(1)),
+            output,
             workspace: self.active,
             exception: false,
             hidden: false,
@@ -505,6 +512,9 @@ impl WindowManager {
         let i = self.index(id)?;
         let w = &mut self.windows[i];
         w.output = to;
+        if to.is_none() {
+            return Ok(());
+        }
         if let Some(r) = w.floating.as_mut() {
             *r = work.fit(*r)
         }
