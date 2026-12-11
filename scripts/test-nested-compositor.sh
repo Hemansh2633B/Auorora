@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked -p aurora-compositor
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml"
+wayland-scanner client-header "$xml" "$work/xdg-shell.h"
+wayland-scanner private-code "$xml" "$work/protocol.c"
+cc -Wall -I"$work" tests/nested/pattern.c "$work/protocol.c" -o "$work/pattern" $(pkg-config --cflags --libs wayland-client)
+mkdir "$work/runtime"
+unset WAYLAND_DISPLAY WAYLAND_SOCKET
+export XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config" LIBGL_ALWAYS_SOFTWARE=1
+xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' python3 tests/nested/scenario.py "$work" "${CARGO_TARGET_DIR:-target}/debug/aurora-compositor"

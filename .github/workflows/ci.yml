@@ -24,7 +24,8 @@ jobs:
             libegl-dev libgl-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
-            libxcb-randr0-dev libxcb-xkb-dev
+            libxcb-randr0-dev libxcb-xkb-dev \
+            xvfb xauth weston wayland-protocols libgl1-mesa-dri python3-pil
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -43,3 +44,5 @@ jobs:
         run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Nested XDG client and framebuffer smoke test
+        run: PATH="/usr/bin:$PATH" scripts/test-nested-compositor.sh
