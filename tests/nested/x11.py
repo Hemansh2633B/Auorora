@@ -73,6 +73,13 @@ def run(stack, work, binary, runtime, start, until):
     os.kill(int(xpid), signal.SIGKILL)
     source.wait(timeout=8)
     until('bounded X server restart', lambda: log.read_text().count('Authenticated XWayland ready') >= 2, comp)
+    # The restarted X server is a child of our private adapter (not Xvfb).
+    server,=sp.check_output(['pgrep','-f','^Xwayland '+env['DISPLAY']+' '],text=True).splitlines()
+    parent=int(Path(f'/proc/{server}/stat').read_text().rsplit(')',1)[1].split()[1])
+    assert Path(f'/proc/{parent}/exe').readlink().name=='xwayland-satellite'
+    os.kill(parent,signal.SIGKILL)
+    until('XWM crash recovered',lambda:log.read_text().count('Authenticated XWayland ready')>=3,comp)
+    sp.run(['xdpyinfo'],env=env,stdout=sp.DEVNULL,check=True,timeout=3)
     assert owner2.poll() is None
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=8) == 0 and not marker.parent.exists()
