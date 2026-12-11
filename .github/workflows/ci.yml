@@ -52,7 +52,12 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Isolated configuration transactions
-        run: scripts/test-settings.sh
+        run: |
+          if ! scripts/test-settings.sh >/tmp/settings 2>&1; then
+            tail -c 3800 /tmp/settings | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+          cat /tmp/settings
       - uses: actions/cache@v4
         id: satellite
         with:

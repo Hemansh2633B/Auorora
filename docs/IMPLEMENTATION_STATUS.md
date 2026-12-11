@@ -6,6 +6,8 @@ Base: merged [PR #6](https://github.com/Hemansh2633B/Auorora/pull/6) at `9d4c52c
 
 Development evidence: [GTK3/4 Wayland clipboard and primary](https://github.com/Hemansh2633B/Auorora/actions/runs/48806790809); [real portal frontend + synthetic provider lifecycles + virtual PipeWire mixer](https://github.com/Hemansh2633B/Auorora/actions/runs/48809375166); [X11 translation, real-client regression and desktop soak](https://github.com/Hemansh2633B/Auorora/actions/runs/48810021764); [Fedora build/install/remove with optional services](https://github.com/Hemansh2633B/Auorora/actions/runs/48809375118). These are revision-specific, not blanket support claims. See PR #7 for current checks.
 
+The serial-checked nested suite on [`946bf28`](https://github.com/Hemansh2633B/Auorora/actions/runs/48811998366) also covers a negotiated GTK pointer drop, Escape cancellation, and compositor-timed rollback observed by a separate `wl_output` client. Its [Fedora package build/install/remove](https://github.com/Hemansh2633B/Auorora/actions/runs/48812006374) passed. [Private history suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48813026647) on `e0edbf6` exercises sensitive MIME exclusion, byte/count caps, deduplication, opt-in persistence and erasure.
+
 Open gates: mediated screenshots and revocable screencasts; real GTK portal parent association and sandbox grants; X11 large selections and transient/HiDPI coverage; physical monitor reconfiguration/rollback, audio hotplug, pairing and privilege-denial testing. The beta single-laptop user report is not hardware qualification for 0.3.
 
 

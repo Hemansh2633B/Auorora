@@ -8,3 +8,5 @@ mkdir -p "$XDG_DATA_HOME/dbus-1/services"
 cp services/settings/aurora-configd "${CARGO_TARGET_DIR:-target}/debug/aurora-config-check" "$work/"
 sed "s|^Exec=.*|Exec=$work/aurora-configd|" services/settings/*.service > "$XDG_DATA_HOME/dbus-1/services/org.aurora.Settings1.service"
 dbus-run-session -- /usr/bin/python3 tests/services/settings.py
+# Never read or activate real device services when driving the Settings widgets.
+PULSE_SERVER="unix:$work/no-pulse" GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS; exec /usr/bin/python3 tests/services/settings-window.py'

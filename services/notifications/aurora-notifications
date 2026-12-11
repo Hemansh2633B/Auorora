@@ -51,12 +51,14 @@ class Center:
             bus.register_object(PATH, iface, self.dispatch, None, None)
 
     def configure(self, profile):
-        prefs = (profile or {}).get('notifications', {})
+        if profile is None:
+            return  # Service loss must not silently unmute an existing profile.
+        prefs = profile.get('notifications', {})
         self.dnd = prefs.get('do_not_disturb', False)
         self.expiry = prefs.get('normal_expiry_ms', 6000)
         self.retention = prefs.get('history_limit', 64)
         self.muted = set(prefs.get('muted_apps', []))
-        if self.dnd:
+        if self.dnd or self.entries.get(self.toast_id, {}).get('app') in self.muted:
             self.hide_toast()
         while len(self.entries) > self.retention:
             self.close(next(iter(self.entries)), 4, True)

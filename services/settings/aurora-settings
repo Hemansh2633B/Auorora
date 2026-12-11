@@ -34,7 +34,8 @@ class Settings:
         self.inputs = []
         def field(page, title, table, key, default, low=None, high=None):
             row = Gtk.Box(spacing=8)
-            row.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
+            label = Gtk.Label(label=title, xalign=0)
+            row.pack_start(label, True, True, 0)
             if key in ('background','accent'):
                 widget = Gtk.ColorButton()
                 def get():
@@ -59,6 +60,8 @@ class Settings:
             else:
                 widget = Gtk.Entry(max_length=128)
                 get, put = widget.get_text, widget.set_text
+            widget.get_accessible().set_name(title)
+            label.set_mnemonic_widget(widget)
             self.inputs.append((table.split('.'), key, default, get, put))
             row.add(widget)
             self.pages[page].add(row)
@@ -75,11 +78,19 @@ class Settings:
         field('Appearance','Background','shell','background',0x182b37)
         field('Appearance','Panel edge','shell','panel_edge','top')
         field('Windows','Default layout','window_management','default_layout','floating')
+        field('Windows', 'Workspace count', 'window_management', 'default_workspace_count', 9, 1, 9)
+        field('Windows', 'Master windows', 'window_management', 'master_count', 1, 1, 256)
         field('Windows','Master ratio','window_management','master_ratio',.55,.05,.95)
         field('Mouse','Pointer speed','native.input','pointer_speed',0,-100,100)
         field('Mouse','Natural scrolling','native.input','natural_scroll',False)
         field('Mouse','Left-handed buttons','native.input','left_handed',False)
         field('Mouse','Tap to click','native.input','tap_to_click',False)
+        field('Keyboard', 'Primary modifier', 'keybindings', 'modifier', 'super')
+        for key, title, chord in [('launcher', 'Open launcher', 'mod+d'), ('display_settings', 'Display editor', 'mod+shift+d'),
+                                  ('layout', 'Cycle layout', 'mod+space'), ('fullscreen', 'Fullscreen', 'mod+f'),
+                                  ('next', 'Next window', 'mod+j'), ('previous', 'Previous window', 'mod+k')]:
+            field('Keyboard', title, 'keybindings.bindings', key, chord)
+        self.pages['Keyboard'].add(Gtk.Label(label='Use mod for the primary modifier. Empty chords disable an action. Conflicts are rejected on save.', wrap=True, xalign=0))
         field('Keyboard', 'XKB layout', 'native.input', 'xkb_layout', '')
         field('Keyboard', 'XKB variant', 'native.input', 'xkb_variant', '')
         field('Keyboard', 'XKB options', 'native.input', 'xkb_options', '')
@@ -89,6 +100,7 @@ class Settings:
         field('Mouse', 'Cursor size', 'native.input', 'cursor_size', 24, 8, 128)
         field('Windows', 'Inner gap', 'window_management', 'inner_gap', 8, 0, 128)
         field('Windows', 'Outer gap', 'window_management', 'outer_gap', 12, 0, 128)
+        self.display_hint = "Default display editor shortcut: Super+Shift+D."
         display = self.window.get_display()
         def monitors(*_):
             page = self.pages['Displays']
@@ -99,8 +111,9 @@ class Settings:
                 g = monitor.get_geometry()
                 page.add(Gtk.Label(xalign=0, label=f'{monitor.get_model() or "Output"}: {g.width}×{g.height} logical, '
                                    f'({g.x}, {g.y}), scale {monitor.get_scale_factor()}'))
-            page.add(Gtk.Label(label="Press Super+Shift+D in Aurora for a reversible live display preview.", wrap=True))
+            page.add(Gtk.Label(label=self.display_hint, wrap=True))
             page.show_all()
+        self.monitors = monitors
         monitors()
         display.connect('monitor-added', monitors)
         display.connect('monitor-removed', monitors)
@@ -163,6 +176,11 @@ class Settings:
                     section = section.get(path, {})
                 put(section.get(key, default))
                 self.original.append(get())
+            keys = self.doc.get('keybindings', {})
+            chord = keys.get('bindings', {}).get('display_settings', 'mod+shift+d')
+            shortcut = '+'.join(keys.get('modifier', 'super') if k == 'mod' else k for k in chord.split('+'))
+            self.display_hint = ('Saved display editor shortcut: ' + shortcut if chord else 'Display editor shortcut disabled in saved profile.') + ' The running session may use a different profile.'
+            self.monitors()
             self.buttons[1].set_sensitive(ok)
             self.note.set_text('Per-user profile · takes effect at next startup (unless --config overrides it).'
                                if ok else 'Invalid profile. Reset to back it up and restore defaults.')
