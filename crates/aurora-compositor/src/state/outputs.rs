@@ -1,0 +1,195 @@
+use super::*;
+use smithay::{output::Scale, reexports::wayland_server::backend::GlobalId};
+pub(crate) struct Published {
+    pub output: Output,
+    pub global: GlobalId,
+}
+impl AppState {
+    fn publish(&mut self, id: OutputId) {
+        let m = self.topology.get(id).unwrap();
+        let output = Output::new(
+            m.name.clone(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Aurora".into(),
+                model: "Winit virtual canvas".into(),
+            },
+        );
+        let global = output.create_global::<Self>(&self.display_handle);
+        self.monitors.insert(id, Published { output, global });
+        self.mode(id);
+    }
+    fn mode(&self, id: OutputId) {
+        let m = self.topology.get(id).unwrap();
+        let o = &self.monitors[&id].output;
+        let mode = Mode {
+            size: m.mode().into(),
+            refresh: 60000,
+        };
+        let old = o.current_mode();
+        o.change_current_state(
+            Some(mode),
+            Some(Transform::Normal),
+            Some(Scale::Integer(m.scale.into())),
+            Some((m.bounds.x, m.bounds.y).into()),
+        );
+        o.set_preferred(mode);
+        if let Some(old) = old.filter(|v| *v != mode) {
+            o.delete_mode(old);
+        }
+    }
+    pub fn resize_output(&mut self, size: (i32, i32)) {
+        if !(1..=16384).contains(&size.0) || !(1..=16384).contains(&size.1) {
+            return;
+        }
+        self.canvas = size;
+        if let Some(id) = self.dragging {
+            self.cancel_drag(id)
+        }
+        let pair = self.pair && size.0 >= 2;
+        let n = if pair { 2 } else { 1 };
+        let ids = self.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        if ids.len() > n {
+            self.withdraw(ids[1]);
+        }
+        let w = size.0 / n as i32;
+        let mut indices = (0..n).collect::<Vec<_>>();
+        if ids.len() == 2 && w as u32 > self.topology.get(ids[0]).unwrap().bounds.width {
+            indices.reverse();
+        }
+        for i in indices {
+            let x = if i == 0 { 0 } else { w };
+            let width = if i + 1 == n { size.0 - x } else { w };
+            let r = Rect {
+                x,
+                y: 0,
+                width: width as u32,
+                height: size.1 as u32,
+            };
+            if let Some(id) = ids.get(i) {
+                if let Err(e) = self.topology.update(*id, r, self.config.outputs.scale) {
+                    warn!(%e,"output resize rejected");
+                    continue;
+                }
+                self.mode(*id);
+            } else {
+                match self
+                    .topology
+                    .register(format!("aurora-{i}"), r, self.config.outputs.scale)
+                {
+                    Ok(id) => self.publish(id),
+                    Err(e) => warn!(%e,"output registration rejected"),
+                }
+            }
+        }
+        self.arrange_layers();
+        let ids = self.topology.iter().map(|p| p.0).collect::<Vec<_>>();
+        for out in ids {
+            self.area_changed(out);
+        }
+        self.dirty = true;
+    }
+    fn withdraw(&mut self, id: OutputId) {
+        self.cancel_popup_grab();
+        let fallback = self.topology.remove(id).unwrap();
+        if self.launcher == Some(id) {
+            self.launcher = None
+        }
+        self.layers.retain(|l| {
+            if l.output == id {
+                l.role.send_close();
+                false
+            } else {
+                true
+            }
+        });
+        let ids = self
+            .roles
+            .keys()
+            .copied()
+            .filter(|w| self.windows.output(*w) == Ok(Some(id)))
+            .collect::<Vec<_>>();
+        for w in ids {
+            self.move_to(w, fallback);
+        }
+        if let Some(p) = self.monitors.remove(&id) {
+            self.display_handle.remove_global::<Self>(p.global);
+        }
+        self.update_layer_focus();
+    }
+    pub(super) fn move_to(&mut self, w: WindowId, to: Option<OutputId>) {
+        let old = self.windows.output(w).unwrap();
+        let surfaces = self
+            .roles
+            .get(&w)
+            .map(|r| {
+                let root = r.top.wl_surface();
+                std::iter::once(root.clone())
+                    .chain(PopupManager::popups_for_surface(root).map(|p| p.0.wl_surface().clone()))
+                    .filter(mapped)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        self.cancel_drag(w);
+        for s in &surfaces {
+            if let Some(o) = old.and_then(|i| self.monitors.get(&i)) {
+                o.output.leave(s);
+            }
+        }
+        let area = to
+            .and_then(|i| self.topology.get(i).ok())
+            .map(|m| m.work)
+            .unwrap_or(Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            });
+        self.windows.assign(w, to, area).unwrap();
+        if let Some(i) = to {
+            for s in &surfaces {
+                self.enter_output(i, s);
+            }
+            self.area_changed(i);
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+    pub(super) fn enter_output(&self, id: OutputId, s: &WlSurface) {
+        if let Some(o) = self.monitors.get(&id) {
+            o.output.enter(s);
+            with_states(s, |d| {
+                smithay::wayland::compositor::send_surface_state(
+                    s,
+                    d,
+                    o.output.current_scale().integer_scale(),
+                    Transform::Normal,
+                )
+            });
+        }
+    }
+    pub(super) fn area_changed(&mut self, id: OutputId) {
+        let m = self.topology.get(id).unwrap();
+        for (&w, r) in &self.roles {
+            if self.windows.output(w) != Ok(Some(id)) {
+                continue;
+            }
+            self.windows.assign(w, Some(id), m.work).unwrap();
+            let mode = self.windows.placement(w).unwrap().requested;
+            if !mode.floating() && self.windows.get(w).unwrap().0 == WindowState::Mapped {
+                let area = if mode.fullscreen { m.local() } else { m.work };
+                r.top.with_pending_state(|s| {
+                    s.size = Some((area.width as i32, area.height as i32).into())
+                });
+                r.top.send_pending_configure();
+            }
+            self.reactive_popups(r.top.wl_surface());
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+    fn monitor(&self, id: WindowId) -> Option<&aurora_core::output::Monitor> {
+        self.topology.get(self.windows.output(id).ok()??).ok()
+    }
+}

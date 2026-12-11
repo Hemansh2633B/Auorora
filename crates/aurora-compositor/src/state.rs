@@ -1,6 +1,17 @@
 mod interaction;
+mod layers;
 mod management;
+mod outputs;
 mod popup;
+use aurora_core::output::{OutputId, Topology};
+use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
+pub type Scene = (
+    Option<WindowId>,
+    OutputId,
+    WlSurface,
+    Point<i32, Logical>,
+    Rect,
+);
 use aurora_core::bindings::{Action, Table};
 use aurora_core::floating::{Direction, Drag, DragSession, Modes, Placement};
 use std::collections::{HashMap, HashSet};
@@ -92,7 +103,15 @@ pub struct AppState {
     dragging: Option<WindowId>,
     pub keyboard: KeyboardHandle<Self>,
     pub pointer: PointerHandle<Self>,
-    pub output: Output,
+    pub(super) monitors: std::collections::BTreeMap<OutputId, outputs::Published>,
+    pub(super) topology: Topology,
+    canvas: (i32, i32),
+    pair: bool,
+    layer_state: WlrLayerShellState,
+    layers: Vec<layers::LayerRole>,
+    layer_focus: Option<WlSurface>,
+    demand_focus: Option<WlSurface>,
+    pub(super) launcher: Option<OutputId>,
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
     pressed_buttons: HashSet<u32>,
@@ -127,28 +146,7 @@ impl AppState {
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new();
 
-        let output = Output::new(
-            "aurora-0".to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Aurora".into(),
-                model: "Nested output".into(),
-            },
-        );
-        let mode = Mode {
-            size: output_size.into(),
-            refresh: 60_000,
-        };
-        output.create_global::<Self>(&display_handle);
-        output.change_current_state(
-            Some(mode),
-            Some(Transform::Normal),
-            None,
-            Some((0, 0).into()),
-        );
-        output.set_preferred(mode);
-
+        let layer_state = WlrLayerShellState::new::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, "aurora-seat0");
         let keyboard = seat
@@ -156,7 +154,7 @@ impl AppState {
             .expect("Smithay failed to initialize the virtual keyboard");
         let pointer = seat.add_pointer();
 
-        Self {
+        let mut state = Self {
             display_handle,
             compositor_state,
             xdg_shell_state,
@@ -170,7 +168,15 @@ impl AppState {
             dragging: None,
             keyboard,
             pointer,
-            output,
+            monitors: Default::default(),
+            topology: Default::default(),
+            canvas: output_size,
+            pair: config.outputs.virtual_pair,
+            layer_state,
+            layers: vec![],
+            layer_focus: None,
+            demand_focus: None,
+            launcher: None,
             windows: WindowManager::with_settings(config.max_windows, config.window_management),
             roles: HashMap::new(),
             pressed_buttons: HashSet::new(),
@@ -184,7 +190,9 @@ impl AppState {
             config,
             running,
             dirty: true,
-        }
+        };
+        state.resize_output(output_size);
+        state
     }
 
     /// Dispatch an input event from Smithay's nested Winit backend.
@@ -251,6 +259,7 @@ impl AppState {
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let location = event.position_transformed(size.into());
+                self.topology.point(location.x, location.y);
                 self.pointer_time = Some(event.time_msec());
                 self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
             }
@@ -267,11 +276,15 @@ impl AppState {
                 let serial = SERIAL_COUNTER.next_serial();
                 let pointer = self.pointer.clone();
                 if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
-                    if let Some((id, _)) = self.hit_test(pointer.current_location()) {
-                        let previous = self.windows.focused();
-                        self.windows.focus(id).expect("hit test yields mapped IDs");
-                        self.sync_focus(previous, serial);
-                        self.modifier_drag(id, event.button_code(), serial);
+                    if let Some((owner, (surface, _))) = self.hit_test(pointer.current_location()) {
+                        self.demand_focus = owner.is_none().then_some(surface);
+                        self.update_layer_focus();
+                        if let Some(id) = owner {
+                            let previous = self.windows.focused();
+                            self.windows.focus(id).expect("hit test yields mapped IDs");
+                            self.sync_focus(previous, serial);
+                            self.modifier_drag(id, event.button_code(), serial);
+                        }
                     }
                 }
                 if event.state() == ButtonState::Pressed && self.dragging.is_none() {
@@ -314,61 +327,76 @@ impl AppState {
     }
 
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
-    pub fn scene(&self) -> impl Iterator<Item = (WindowId, WlSurface, Point<i32, Logical>)> + '_ {
-        self.windows
-            .visible()
-            .filter_map(|(id, rect)| {
-                let top = &self.roles.get(&id)?.top;
-                top.alive()
-                    .then_some((id, top.wl_surface(), Point::from((rect.x, rect.y))))
-            })
-            .flat_map(|(id, root, loc)| {
-                let root_origin = loc - surface_geometry(root).loc;
-                // PopupManager supplies transitive parent-relative offsets. Later mapped
-                // siblings go in front, without crossing their toplevel's stack slot.
-                let mut children: Vec<_> = PopupManager::popups_for_surface(root)
-                    .filter_map(|(p, offset)| {
-                        let z = self
-                            .mapped_popups
+    pub fn scene(&self) -> Vec<Scene> {
+        let mut items = self.layer_scene(true);
+        for (id, rect) in self.windows.visible() {
+            let Some(out) = self.windows.output(id).ok().flatten() else {
+                continue;
+            };
+            let Ok(m) = self.topology.get(out) else {
+                continue;
+            };
+            let top = &self.roles[&id].top;
+            if !top.alive() {
+                continue;
+            }
+            let b = m.bounds;
+            let loc = Point::<i32, Logical>::from((b.x + rect.x, b.y + rect.y));
+            let root = top.wl_surface();
+            let mut kids: Vec<_> = PopupManager::popups_for_surface(root)
+                .filter_map(|(p, off)| {
+                    Some((
+                        self.mapped_popups
                             .iter()
-                            .position(|s| s == p.wl_surface())?;
-                        Some((z, p, offset))
-                    })
-                    .collect();
-                children.sort_unstable_by_key(|(z, _, _)| std::cmp::Reverse(*z));
-                children
-                    .into_iter()
-                    .map(move |(_, p, offset)| {
-                        (
-                            id,
-                            p.wl_surface().clone(),
-                            loc + offset - surface_geometry(p.wl_surface()).loc,
-                        )
-                    })
-                    .chain(std::iter::once((id, root.clone(), root_origin)))
-            })
+                            .position(|s| s == p.wl_surface())?,
+                        p,
+                        off,
+                    ))
+                })
+                .collect();
+            kids.sort_unstable_by_key(|v| std::cmp::Reverse(v.0));
+            for (_, p, off) in kids {
+                items.push((
+                    Some(id),
+                    out,
+                    p.wl_surface().clone(),
+                    loc + off - surface_geometry(p.wl_surface()).loc,
+                    b,
+                ));
+            }
+            let clip = self
+                .clip(id, root)
+                .map(|r| Rect {
+                    x: b.x + r.x,
+                    y: b.y + r.y,
+                    ..r
+                })
+                .unwrap_or(b);
+            items.push((
+                Some(id),
+                out,
+                root.clone(),
+                loc - surface_geometry(root).loc,
+                clip,
+            ));
+        }
+        items.extend(self.layer_scene(false));
+        items
     }
-
     pub fn output_size(&self) -> (i32, i32) {
-        let size = self.output.current_mode().unwrap().size;
-        (size.w, size.h)
+        self.canvas
     }
-    fn hit_test(&self, location: Point<f64, Logical>) -> Option<(WindowId, PointerTarget)> {
-        self.scene().find_map(|(id, surface, origin)| {
-            if let Some(r) = self.clip(id, &surface) {
-                if location.x < r.x as f64
-                    || location.y < r.y as f64
-                    || location.x >= r.x as f64 + r.width as f64
-                    || location.y >= r.y as f64 + r.height as f64
-                {
+    fn hit_test(&self, location: Point<f64, Logical>) -> Option<(Option<WindowId>, PointerTarget)> {
+        self.scene()
+            .into_iter()
+            .find_map(|(id, _, surface, origin, clip)| {
+                if !clip.contains(location.x, location.y) {
                     return None;
                 }
-            }
-            under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
-                .map(|(surface, origin)| (id, (surface, origin.to_f64())))
-        })
+                under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
+                    .map(|(surface, origin)| (id, (surface, origin.to_f64())))
+            })
     }
-
     fn motion(&mut self, location: Point<f64, Logical>, serial: Serial, time: u32) {
         let focus = self.hit_test(location).map(|(_, target)| target);
         self.pointer_target.clone_from(&focus);
@@ -429,7 +457,9 @@ impl AppState {
             .and_then(|id| self.roles.get(&id))
             .filter(|role| role.top.alive())
             .map(|role| role.top.wl_surface().clone());
-        self.keyboard.clone().set_focus(self, target, serial);
+        self.keyboard
+            .clone()
+            .set_focus(self, self.layer_focus.clone().or(target), serial);
         self.dirty = true;
     }
 
@@ -485,7 +515,15 @@ impl AppState {
             .and_then(|id| self.roles.get(&id))
             .map(|r| r.top.wl_surface().clone());
         let serial = SERIAL_COUNTER.next_serial();
-        self.keyboard.clone().set_focus(self, focus, serial);
+        self.keyboard.clone().set_focus(
+            self,
+            if focused {
+                self.layer_focus.clone().or(focus)
+            } else {
+                None
+            },
+            serial,
+        );
         if !focused {
             let pointer = self.pointer.clone();
             let event = MotionEvent {
@@ -506,52 +544,24 @@ impl AppState {
             self.dismiss_descendants(surface);
             self.cancel_drag(id);
             self.layout_dirty |= self.windows.owner(id).unwrap() == self.windows.active();
+            let out = self.windows.output(id).unwrap();
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
             if surface.is_alive() {
-                self.output.leave(surface);
+                if let Some(o) = out.and_then(|i| self.monitors.get(&i)) {
+                    o.output.leave(surface);
+                }
             }
             self.sync_focus(previous, SERIAL_COUNTER.next_serial());
             self.dirty |= visible;
         }
     }
 
-    /// Track output resizes from the host window.
-    pub fn resize_output(&mut self, size: (i32, i32)) {
-        if size.0 <= 0 || size.1 <= 0 {
-            return;
-        }
-        if let Some(id) = self.dragging {
-            self.cancel_drag(id);
-        }
-        let mode = Mode {
-            size: size.into(),
-            refresh: 60_000,
-        };
-        self.output
-            .change_current_state(Some(mode), None, None, None);
-        self.layout_dirty = true;
-        self.output.set_preferred(mode);
-        self.windows
-            .constrain_origins((size.0 as u32, size.1 as u32));
-        for (id, role) in &self.roles {
-            if !self.windows.placement(*id).unwrap().requested.floating()
-                && self
-                    .windows
-                    .get(*id)
-                    .is_ok_and(|(s, _)| s == WindowState::Mapped)
-            {
-                role.top.with_pending_state(|s| s.size = Some(size.into()));
-                role.top.send_pending_configure();
-            }
-            self.reactive_popups(role.top.wl_surface());
-        }
-        self.dirty = true;
-    }
-
     /// Remove protocol objects that were destroyed by clients.
     pub fn cleanup_surfaces(&mut self) {
-        self.output.cleanup();
+        for m in self.monitors.values() {
+            m.output.cleanup();
+        }
         self.popup_maintenance();
     }
 }
@@ -574,6 +584,9 @@ impl CompositorHandler for AppState {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        if self.layer_commit(surface) {
+            return;
+        }
         // Hidden content still participates in protocol/lifecycle, not output damage.
         let mut root = surface.clone();
         while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
@@ -595,7 +608,16 @@ impl CompositorHandler for AppState {
         };
         let previous = self.windows.focused();
         let (state, mut rect) = self.windows.get(id).expect("registered window");
-        let output = self.output_size();
+        let out = self.windows.output(id).unwrap();
+        let m = self.monitor(id).cloned();
+        let bounds = m.as_ref().map(|v| v.local()).unwrap_or(Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        });
+        let work = m.as_ref().map(|v| v.work).unwrap_or(bounds);
+        let output = (bounds.width as i32, bounds.height as i32);
         let role = self.roles.get_mut(&id).unwrap();
         let size = with_renderer_surface_state(surface, |s| s.surface_size()).flatten();
         match (size, state) {
@@ -631,11 +653,20 @@ impl CompositorHandler for AppState {
                         }
                     }
                 }
+                let modes = self.windows.placement(id).unwrap().committed;
+                if modes.maximized && !modes.fullscreen {
+                    rect.x = work.x;
+                    rect.y = work.y;
+                } else if modes.floating() && self.windows.slot(id).unwrap().is_none() {
+                    rect = work.fit(rect);
+                }
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
                     self.layout_dirty = true;
                     self.windows.map(id).unwrap();
-                    self.output.enter(surface);
+                    if let Some(out) = out {
+                        self.enter_output(out, surface)
+                    }
                 }
             }
             (None, WindowState::Mapped) => {
@@ -645,7 +676,9 @@ impl CompositorHandler for AppState {
                 self.layout_dirty = true;
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
-                self.output.leave(surface);
+                if let Some(o) = out.and_then(|i| self.monitors.get(&i)) {
+                    o.output.leave(surface);
+                }
                 self.dismiss_descendants(surface);
                 self.cancel_drag(id);
             }
@@ -654,7 +687,11 @@ impl CompositorHandler for AppState {
             {
                 // Initial configure follows the empty commit, not get_toplevel. Repeat after unmap.
                 let placement = self.windows.placement(id).unwrap();
-                let target = placement.target(rect, output);
+                let target = if placement.requested.maximized && !placement.requested.fullscreen {
+                    work
+                } else {
+                    placement.target(rect, output)
+                };
                 role.top.with_pending_state(|s| {
                     interaction::set_mode_flags(s, placement.requested);
                     s.size = Some((target.width as i32, target.height as i32).into());
@@ -690,18 +727,19 @@ impl XdgShellHandler for AppState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let size = self
-            .output
-            .current_mode()
-            .expect("nested output has a mode")
-            .size;
-        let rect = Rect::floating(
+        let Some(out) = self.topology.active else {
+            surface.send_close();
+            return;
+        };
+        let area = self.topology.get(out).unwrap().work;
+        let rect = area.fit(Rect::floating(
             self.roles.len(),
             (self.config.window_width, self.config.window_height),
-            (size.w as u32, size.h as u32),
-        );
+            (area.width, area.height),
+        ));
         match self.windows.create(rect) {
             Ok(id) => {
+                self.windows.assign(id, Some(out), area).unwrap();
                 self.roles.insert(
                     id,
                     Role {
@@ -826,3 +864,5 @@ fn surface_geometry(s: &WlSurface) -> Rectangle<i32, Logical> {
     })
     .unwrap_or(bbox)
 }
+
+smithay::delegate_layer_shell!(AppState);

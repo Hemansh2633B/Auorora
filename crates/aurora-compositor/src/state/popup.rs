@@ -15,10 +15,10 @@ impl AppState {
         let root = find_popup_root_surface(&kind).ok()?;
         let (_, rect) = self.windows.get(self.id_for(&root)?).ok()?;
         let origin = Point::from((rect.x, rect.y)) + get_popup_toplevel_coords(&kind);
-        Some(Rectangle::new(
-            (-origin.x, -origin.y).into(),
-            self.output_size().into(),
-        ))
+        Some(Rectangle::new((-origin.x, -origin.y).into(), {
+            let b = self.monitor(self.id_for(&root)?)?.bounds;
+            (b.width as i32, b.height as i32).into()
+        }))
     }
 
     pub(super) fn track_popup(&mut self, p: PopupSurface, pos: PositionerState) {
@@ -113,11 +113,20 @@ impl AppState {
                 }
                 if p.ensure_configured() && !self.mapped_popups.contains(s) {
                     self.mapped_popups.push(s.clone());
-                    self.output.enter(s);
+                    if let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(p.clone())) {
+                        if let Some(i) = self
+                            .id_for(&root)
+                            .and_then(|w| self.windows.output(w).ok().flatten())
+                        {
+                            self.enter_output(i, s);
+                        }
+                    }
                 }
             } else if self.mapped_popups.contains(s) {
                 self.mapped_popups.retain(|p| p != s);
-                self.output.leave(s);
+                for m in self.monitors.values() {
+                    m.output.leave(s)
+                }
                 let kind = PopupKind::Xdg(p);
                 if let Ok(root) = find_popup_root_surface(&kind) {
                     let _ = PopupManager::dismiss_popup(&root, &kind);

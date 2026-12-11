@@ -2,7 +2,7 @@
 use super::*;
 use aurora_core::bindings::Action;
 impl AppState {
-    pub(super) fn shortcut(&mut self, action: Action, serial: Serial) {
+    pub(crate) fn shortcut(&mut self, action: Action, serial: Serial) {
         let old = self.windows.focused();
         if action == Action::Close {
             if let Some(id) = old {
@@ -33,6 +33,32 @@ impl AppState {
         self.pointer.clone().frame(self);
         self.input_token = None;
         match action {
+            Action::Launcher => {
+                self.launcher = if self.launcher.is_none() {
+                    self.topology.active
+                } else {
+                    None
+                }
+            }
+            Action::ToggleOutput => {
+                if self.config.outputs.virtual_pair {
+                    self.pair = !self.pair;
+                    self.resize_output(self.canvas);
+                }
+            }
+            Action::MoveOutput => {
+                if let Some(w) = old {
+                    let dest = self
+                        .topology
+                        .iter()
+                        .find(|(i, _)| Some(*i) != self.windows.output(w).unwrap())
+                        .map(|p| p.0);
+                    if let Some(i) = dest {
+                        self.move_to(w, Some(i));
+                        let _ = self.topology.select(i);
+                    }
+                }
+            }
             Action::Switch(ws) => {
                 let _ = self.windows.switch(ws);
             }
@@ -73,10 +99,11 @@ impl AppState {
         if !std::mem::take(&mut self.layout_dirty) {
             return;
         }
-        let size = self.output_size();
-        for (id, r) in self.windows.reflow(size) {
-            self.roles.get_mut(&id).unwrap().layout_goal = Some(r);
-            self.reactive_popups(self.roles[&id].top.wl_surface());
+        for (output, m) in self.topology.iter() {
+            for (id, r) in self.windows.reflow_output(output, m.work) {
+                self.roles.get_mut(&id).unwrap().layout_goal = Some(r);
+                self.reactive_popups(self.roles[&id].top.wl_surface());
+            }
         }
     }
     pub fn flush_layout(&mut self) {
