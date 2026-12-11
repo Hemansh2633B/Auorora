@@ -4,6 +4,7 @@ use std::sync::{
 };
 
 use aurora_core::{config::Config, desktop::Rect};
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::{
     backend::input::{
         AbsolutePositionEvent, Event, InputEvent, KeyState, KeyboardKeyEvent, PointerButtonEvent,
@@ -33,7 +34,6 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
-use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use tracing::{info, warn};
 
 /// Per-client compositor bookkeeping required by Smithay's compositor protocol handler.
@@ -98,7 +98,12 @@ impl AppState {
             refresh: 60_000,
         };
         output.create_global::<Self>(&display_handle);
-        output.change_current_state(Some(mode), Some(Transform::Normal), None, Some((0, 0).into()));
+        output.change_current_state(
+            Some(mode),
+            Some(Transform::Normal),
+            None,
+            Some((0, 0).into()),
+        );
         output.set_preferred(mode);
 
         let mut seat_state = SeatState::new();
@@ -182,23 +187,27 @@ impl AppState {
             InputEvent::PointerMotionAbsolute { event } => {
                 let location = event.position_transformed(size.into());
                 let surfaces = self.xdg_shell_state.toplevel_surfaces();
-                let focused = surfaces.iter().enumerate().rev().find_map(|(index, surface)| {
-                    let rect = Rect::floating(
-                        index,
-                        (self.config.window_width, self.config.window_height),
-                        (size.0.max(1) as u32, size.1.max(1) as u32),
-                    );
-                    let inside = location.x >= f64::from(rect.x)
-                        && location.y >= f64::from(rect.y)
-                        && location.x < f64::from(rect.x.saturating_add(rect.width as i32))
-                        && location.y < f64::from(rect.y.saturating_add(rect.height as i32));
-                    (surface.alive() && inside).then(|| {
-                        (
-                            surface.wl_surface().clone(),
-                            (f64::from(rect.x), f64::from(rect.y)).into(),
-                        )
-                    })
-                });
+                let focused = surfaces
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(index, surface)| {
+                        let rect = Rect::floating(
+                            index,
+                            (self.config.window_width, self.config.window_height),
+                            (size.0.max(1) as u32, size.1.max(1) as u32),
+                        );
+                        let inside = location.x >= f64::from(rect.x)
+                            && location.y >= f64::from(rect.y)
+                            && location.x < f64::from(rect.x.saturating_add(rect.width as i32))
+                            && location.y < f64::from(rect.y.saturating_add(rect.height as i32));
+                        (surface.alive() && inside).then(|| {
+                            (
+                                surface.wl_surface().clone(),
+                                (f64::from(rect.x), f64::from(rect.y)).into(),
+                            )
+                        })
+                    });
                 let serial = Serial::from(0);
                 if let Some((surface, _)) = &focused {
                     self.focused_surface = Some(surface.clone());
@@ -232,7 +241,9 @@ impl AppState {
                     self,
                     &ButtonEvent {
                         button: event.button_code(),
-                        state: state.try_into().expect("Wayland and Smithay button states agree"),
+                        state: state
+                            .try_into()
+                            .expect("Wayland and Smithay button states agree"),
                         serial,
                         time: event.time_msec(),
                     },
@@ -253,7 +264,8 @@ impl AppState {
             size: size.into(),
             refresh: 60_000,
         };
-        self.output.change_current_state(Some(mode), None, None, None);
+        self.output
+            .change_current_state(Some(mode), None, None, None);
         self.output.set_preferred(mode);
         self.dirty = true;
     }
@@ -302,7 +314,10 @@ impl XdgShellHandler for AppState {
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let surfaces = self.xdg_shell_state.toplevel_surfaces();
         if surfaces.len() >= self.config.max_windows {
-            warn!(limit = self.config.max_windows, "Rejecting toplevel beyond configured limit");
+            warn!(
+                limit = self.config.max_windows,
+                "Rejecting toplevel beyond configured limit"
+            );
             surface.send_close();
             return;
         }

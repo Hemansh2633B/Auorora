@@ -47,13 +47,19 @@ impl Config {
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if !(160..=16_384).contains(&self.window_width) {
-            return Err(ConfigError::InvalidValue("window_width must be between 160 and 16384"));
+            return Err(ConfigError::InvalidValue(
+                "window_width must be between 160 and 16384",
+            ));
         }
         if !(120..=16_384).contains(&self.window_height) {
-            return Err(ConfigError::InvalidValue("window_height must be between 120 and 16384"));
+            return Err(ConfigError::InvalidValue(
+                "window_height must be between 120 and 16384",
+            ));
         }
         if !(1..=256).contains(&self.max_windows) {
-            return Err(ConfigError::InvalidValue("max_windows must be between 1 and 256"));
+            return Err(ConfigError::InvalidValue(
+                "max_windows must be between 1 and 256",
+            ));
         }
         Ok(())
     }

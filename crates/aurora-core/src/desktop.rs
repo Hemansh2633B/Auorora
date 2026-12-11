@@ -195,11 +195,21 @@ mod tests {
     fn floating_placement_cascades_and_clamps_to_output() {
         assert_eq!(
             Rect::floating(0, (400, 300), (800, 600)),
-            Rect { x: 32, y: 32, width: 400, height: 300 }
+            Rect {
+                x: 32,
+                y: 32,
+                width: 400,
+                height: 300
+            }
         );
         assert_eq!(
             Rect::floating(30, (900, 700), (800, 600)),
-            Rect { x: 0, y: 0, width: 800, height: 600 }
+            Rect {
+                x: 0,
+                y: 0,
+                width: 800,
+                height: 600
+            }
         );
     }
 
@@ -207,7 +217,12 @@ mod tests {
     fn map_focus_unmap_and_close_preserve_single_focus() {
         let mut manager = WindowManager::default();
         let first = manager.create(Rect::default());
-        let second = manager.create(Rect { x: 32, y: 32, width: 100, height: 100 });
+        let second = manager.create(Rect {
+            x: 32,
+            y: 32,
+            width: 100,
+            height: 100,
+        });
         manager.map(first).unwrap();
         manager.map(second).unwrap();
         assert_eq!(manager.focused(), Some(second));

@@ -6,6 +6,7 @@ use std::{
 
 use aurora_core::{config::Config, desktop::Rect};
 use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
+use smithay::reexports::winit::platform::pump_events::PumpStatus;
 use smithay::{
     backend::{
         renderer::{
@@ -23,7 +24,6 @@ use smithay::{
     utils::{Rectangle, Transform},
     wayland::socket::ListeningSocketSource,
 };
-use smithay::reexports::winit::platform::pump_events::PumpStatus;
 use tracing::{error, info, warn};
 
 use crate::{
@@ -56,18 +56,20 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let mut event_loop = EventLoop::<AppState>::try_new()?;
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
-    event_loop.handle().insert_source(listener, |stream, _, state| {
-        if let Err(error) = state
-            .display_handle
-            .insert_client(stream, std::sync::Arc::new(ClientState::default()))
-        {
-            warn!(%error, "Failed to register a Wayland client");
-        }
-    })?;
-
     event_loop
         .handle()
-        .insert_source(Generic::new(display, Interest::READ, Mode::Level), |_, source, state| {
+        .insert_source(listener, |stream, _, state| {
+            if let Err(error) = state
+                .display_handle
+                .insert_client(stream, std::sync::Arc::new(ClientState::default()))
+            {
+                warn!(%error, "Failed to register a Wayland client");
+            }
+        })?;
+
+    event_loop.handle().insert_source(
+        Generic::new(display, Interest::READ, Mode::Level),
+        |_, source, state| {
             // SAFETY: the display is owned by this calloop source and is never moved or dropped
             // while this callback is executing.
             let display = unsafe { source.get_mut() };
@@ -79,7 +81,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 warn!(%error, "Failed to flush Wayland client events");
             }
             Ok::<PostAction, std::io::Error>(PostAction::Continue)
-        })?;
+        },
+    )?;
 
     info!(
         wayland_display = %socket_name,
