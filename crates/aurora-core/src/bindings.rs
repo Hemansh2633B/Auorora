@@ -121,3 +121,17 @@ impl Keybindings {
         Ok(table)
     }
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bindings_are_compiled_before_startup() {
+        let mut k = Keybindings::default();
+        let tbl = k.compile().unwrap();
+        assert_eq!(tbl[&(3, b'1' as u32)], Action::Move(WorkspaceId(1), false));
+        k.bindings.insert("next".into(), "mod+k".into());
+        assert!(k.compile().unwrap_err().contains("conflicting"));
+        k.bindings.insert("next".into(), "mod+boat".into());
+        assert!(k.compile().unwrap_err().contains("unknown key"));
+    }
+}

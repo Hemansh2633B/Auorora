@@ -587,3 +587,85 @@ mod tests {
         assert_eq!(manager.focus(id), Err(WindowError::InvalidTransition));
     }
 }
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    fn add(w: &mut WindowManager) -> WindowId {
+        let id = w.create(Rect::floating(0, (140, 90), (900, 700))).unwrap();
+        w.configure(id).unwrap();
+        w.map(id).unwrap();
+        id
+    }
+    #[test]
+    fn transfers_preserve_identity_focus_and_membership() {
+        let mut w = WindowManager::new(3);
+        let a = add(&mut w);
+        let b = add(&mut w);
+        for i in 2..=9 {
+            w.switch(WorkspaceId(i)).unwrap();
+            assert_eq!(w.focused(), None);
+            assert_eq!(w.visible().count(), 0)
+        }
+        w.switch(WorkspaceId(1)).unwrap();
+        assert_eq!(w.focused(), Some(b));
+        w.transfer(b, WorkspaceId(3), false).unwrap();
+        assert_eq!(w.focused(), Some(a));
+        w.next_populated();
+        assert_eq!(w.focused(), Some(b));
+        w.back();
+        w.transfer(a, WorkspaceId(3), true).unwrap();
+        assert_eq!(w.focused(), Some(a));
+        w.switch(WorkspaceId(9)).unwrap();
+        w.unmap(b).unwrap();
+        w.close(a).unwrap();
+        assert!(w.workspace(WorkspaceId(3)).unwrap().members() == [b]);
+        assert_eq!(
+            w.remove_workspace(WorkspaceId(3)),
+            Err(WindowError::WorkspaceInUse)
+        );
+        w.configure(b).unwrap();
+        w.map(b).unwrap();
+        assert!(w.visible().next().is_none());
+        w.switch(WorkspaceId(3)).unwrap();
+        assert_eq!(w.focused(), Some(b));
+        w.remove_workspace(WorkspaceId(1)).unwrap();
+        assert_eq!(w.switch(WorkspaceId(1)), Err(WindowError::UnknownWorkspace));
+        w.create_workspace(WorkspaceId(1)).unwrap();
+        w.rename(WorkspaceId(1), "code".into()).unwrap();
+        assert_eq!(w.workspace(WorkspaceId(1)).unwrap().name, "code");
+    }
+    #[test]
+    fn stable_tiles_and_floating_restore() {
+        let mut w = WindowManager::new(5);
+        w.cycle_layout();
+        let ids: Vec<_> = (0..5).map(|_| add(&mut w)).collect();
+        let size = (900, 700);
+        let initial = w.get(ids[0]).unwrap().1;
+        assert_eq!(w.reflow(size).len(), 5);
+        let master = w.slot(ids[0]).unwrap();
+        w.focus(ids[0]).unwrap();
+        assert!(w.reflow(size).is_empty());
+        w.unmap(ids[2]).unwrap();
+        w.reflow(size);
+        assert_eq!(w.slot(ids[0]).unwrap(), master);
+        w.close(ids[0]).unwrap();
+        w.reflow(size);
+        assert_eq!(w.slot(ids[1]).unwrap(), master);
+        w.toggle_float(ids[4]).unwrap();
+        w.reflow(size);
+        assert!(w.slot(ids[4]).unwrap().is_none());
+        assert_eq!(w.get(ids[4]).unwrap().1, initial);
+        w.toggle_float(ids[4]).unwrap();
+        w.cycle_layout();
+        w.reflow(size);
+        assert_eq!(w.visible().count(), 1);
+        w.navigate(true, false);
+        w.reflow(size);
+        assert_eq!(w.visible().next().unwrap().0, w.focused().unwrap());
+        w.cycle_layout();
+        w.reflow(size);
+        assert_eq!(w.visible().count(), 3);
+        assert!(w.visible().all(|(_, r)| r == initial));
+    }
+}
