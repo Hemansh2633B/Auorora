@@ -1,5 +1,9 @@
 # Aurora Security Model
 
+## Native device boundary
+
+Only the unprivileged compositor acquires card/input fds through libseat. Its server and shell reuse the same-user v1 control endpoint; no IPC verb opens a device or executes commands. Native startup requires an owned 0700 login runtime. Diagnostics read the process/sysfs inventory without opening a seat, reading input events or changing modes. Use a local active session: never chmod/chown DRM/input nodes or launch the compositor as root. `scripts/test-native-session.sh` requires explicit `--take-seat`; ordinary CI never switches a VT. [Revocation and teardown](SESSION_LIFECYCLE.md).
+
 ## Nested desktop preview · 0.1.0-alpha
 
 The [v1 control channel](DESKTOP_SHELL.md) is local and same-user, not a privilege boundary. It exposes no exec operation. The supervisor refuses root. Wayland clients are limited to 64 simultaneous connections and 256 surfaces per client; role-specific limits also apply. Desktop entries launch only on explicit selection. Nothing here authenticates hostile applications of the same UID or provides a sandbox.

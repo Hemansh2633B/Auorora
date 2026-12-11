@@ -168,6 +168,42 @@ impl Topology {
         }
         Ok(())
     }
+    /// Reuse the previous position when valid. Otherwise choose the first free
+    /// horizontal span, not the right edge of the last historical plug event.
+    pub fn place(
+        &self,
+        id: Option<OutputId>,
+        mut rect: Rect,
+        scale: u8,
+        fixed: bool,
+    ) -> Result<Rect, OutputError> {
+        if fixed {
+            self.validate(id, rect, scale)?;
+            return Ok(rect);
+        }
+        if let Some(old) = id.and_then(|i| self.get(i).ok()) {
+            rect.x = old.bounds.x;
+            rect.y = old.bounds.y;
+            if self.validate(id, rect, scale).is_ok() {
+                return Ok(rect);
+            }
+        }
+        rect.y = 0;
+        let mut starts = vec![0];
+        starts.extend(
+            self.iter()
+                .filter(|(i, _)| Some(*i) != id)
+                .map(|(_, m)| m.bounds.x + m.bounds.width as i32),
+        );
+        starts.sort_unstable();
+        for x in starts {
+            rect.x = x;
+            if self.validate(id, rect, scale).is_ok() {
+                return Ok(rect);
+            }
+        }
+        Err(OutputError::Conflict)
+    }
     pub fn register(&mut self, name: String, r: Rect, scale: u8) -> Result<OutputId, OutputError> {
         self.validate(None, r, scale)?;
         if !valid_name(&name) {
@@ -233,6 +269,21 @@ impl Topology {
         }
         self.active = Some(id);
         Ok(())
+    }
+    /// Clamp physical pointer motion to the closest enabled logical output, including gaps.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        self.iter()
+            .map(|(_, m)| {
+                let r = m.bounds;
+                (
+                    x.clamp(r.x as f64, r.x as f64 + r.width as f64 - 0.001),
+                    y.clamp(r.y as f64, r.y as f64 + r.height as f64 - 0.001),
+                )
+            })
+            .min_by(|a, b| ((x - a.0).hypot(y - a.1)).total_cmp(&(x - b.0).hypot(y - b.1)))
     }
     pub fn point(&mut self, x: f64, y: f64) {
         let id = self

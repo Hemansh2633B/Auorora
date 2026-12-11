@@ -1,5 +1,9 @@
 # Aurora Compatibility and Platform Support
 
+## Native status by evidence tier
+
+**Tested under Xvfb:** the Winit preview, two virtual outputs, real shell and real clients. **Built and policy-tested in CI:** the experimental single-GPU KMS/GLES/libinput backend. **Physical Fedora systems:** none qualified. libseat abstracts logind/seatd but no physical pause/resume, monitor, input or GPU/driver compatibility is asserted. No fractional scaling, touchscreen gestures, hardware direct scanout or cross-GPU import. [XWayland investigation](XWAYLAND.md) and [test matrix](HARDWARE_VALIDATION.md).
+
 ## Nested desktop preview · 0.1.0-alpha
 
 Nested X11/Wayland host via Winit; automated framebuffer checks use Xvfb + software EGL. `wl_output` v4, integer scale, XDG output and wlr-layer-shell v4 support the nested shell. [Outputs](OUTPUTS.md) are virtual regions, not DRM connectors. No fractional scale, XWayland, suspend/resume, hardware scanout or display-manager session claim.

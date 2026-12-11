@@ -10,11 +10,16 @@ rust-version.workspace = true
 name = "aurora-compositor"
 path = "src/main.rs"
 
+[features]
+default = ["native"]
+native = ["smithay/backend_drm", "smithay/backend_gbm", "smithay/backend_libinput", "smithay/backend_udev", "smithay/backend_session_libseat", "dep:xcursor"]
+
 [dependencies]
+xcursor = { version = "0.3", optional = true }
 aurora-core = { path = "../aurora-core" }
 calloop = "0.14.0"
 clap = { version = "4.5", features = ["derive"] }
-ctrlc = "3.4"
+ctrlc = { version="3.4",features=["termination"] }
 smithay = { version = "=0.7.0", default-features = false, features = ["backend_winit", "wayland_frontend", "renderer_gl", "desktop"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true

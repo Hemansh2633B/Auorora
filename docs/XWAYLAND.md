@@ -1,0 +1,10 @@
+# XWayland investigation — disabled
+
+The 0.7.0 release provides `smithay::xwayland::{XWayland, XWaylandEvent, X11Wm, X11Surface, XwmHandler}` and XWayland-shell support; see the pinned [Anvil integration](https://github.com/Smithay/smithay/tree/v0.7.0/anvil/src). Aurora does **not** enable the Smithay `xwayland` feature or spawn an X server. The policy flag `xwayland = false` is the only supported setting. Enabling it is an error, not a silent promise of compatibility. Winit on an X11 host is not X11 client support.
+
+A safe integration needs more than launching a process. The existing role adapter owns XDG configure/ack serials and tree geometry; substituting a fake XDG toplevel for an X11 resource would misroute input and break lifecycle semantics. Proposed work:
+
+1. Spawn one supervised rootless server, pass Smithay-created display/listen and Wayland fds, wait for the ready event before publishing `DISPLAY` to launched clients. Remove only owned sockets/lockfiles. On exit release only X11 roles and restart with bounded backoff.
+2. Introduce a managed role enum under the existing pure WindowId/OutputId model. Pair `X11Surface` with its committed wl_surface using XWayland-shell serials. XWM map/unmap/configure notifications drive X11 lifecycle; never invent XDG acks. Translate server-pixel positions against logical output origins/scales. Test override-redirect menus, transients and fullscreen/restore separately.
+3. Bridge seat activation, pointer grabs and X focus using the same shared scene/visibility policy. Evaluate clipboard/selection bridging only after a working Wayland data-device policy, including MIME limits and owner destruction. No ambient clipboard forwarding as a shortcut.
+4. Test mixed native/X11 applications, multiple modes, popup/unmap races, clipboard, X server restart during a grab and output removal. Require independent visible framebuffer evidence and isolation of surviving native clients. No X11 compatibility level is advertised in this milestone.

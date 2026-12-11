@@ -36,7 +36,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: |
-          if ! cargo clippy --color never --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
+          if ! cargo clippy --no-default-features --color never --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
             cat "$RUNNER_TEMP/clippy.log"
             detail=$(tail -c 3900 "$RUNNER_TEMP/clippy.log")
             detail=${detail//'%'/'%25'}
@@ -44,11 +44,11 @@ jobs:
             exit 1
           fi
       - name: Workspace check
-        run: cargo check --workspace --all-targets
+        run: cargo check --no-default-features --workspace --all-targets
       - name: Unit tests
-        run: cargo test --workspace
+        run: cargo test --no-default-features --workspace
       - name: Documentation
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --no-default-features --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Nested XDG client and framebuffer smoke test

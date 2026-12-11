@@ -26,8 +26,8 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::{
     backend::{
         input::{
-            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputEvent, KeyState,
-            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
+            KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
         },
         renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
@@ -108,6 +108,8 @@ pub struct AppState {
     pub(super) topology: Topology,
     canvas: (i32, i32),
     pair: bool,
+    native: bool,
+    pub cursor: CursorImageStatus,
     layer_state: WlrLayerShellState,
     layers: Vec<layers::LayerRole>,
     layer_focus: Option<WlSurface>,
@@ -141,7 +143,8 @@ impl AppState {
         config: Config,
         output_size: (i32, i32),
         running: Arc<AtomicBool>,
-    ) -> Self {
+        seat_name: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
             &display_handle,
@@ -155,10 +158,23 @@ impl AppState {
 
         let layer_state = WlrLayerShellState::new::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
-        let mut seat = seat_state.new_wl_seat(&display_handle, "aurora-seat0");
-        let keyboard = seat
-            .add_keyboard(Default::default(), 200, 25)
-            .expect("Smithay failed to initialize the virtual keyboard");
+        let mut seat = seat_state.new_wl_seat(&display_handle, seat_name.unwrap_or("aurora-seat0"));
+        let i = &config.native.input;
+        let (kb, delay, rate) = if seat_name.is_some() {
+            (
+                smithay::input::keyboard::XkbConfig {
+                    layout: &i.xkb_layout,
+                    variant: &i.xkb_variant,
+                    options: (!i.xkb_options.is_empty()).then(|| i.xkb_options.clone()),
+                    ..Default::default()
+                },
+                i.repeat_delay,
+                i.repeat_rate,
+            )
+        } else {
+            (Default::default(), 200, 25)
+        };
+        let keyboard = seat.add_keyboard(kb, delay, rate)?;
         let pointer = seat.add_pointer();
 
         let mut state = Self {
@@ -178,6 +194,8 @@ impl AppState {
             monitors: Default::default(),
             topology: Default::default(),
             canvas: output_size,
+            native: seat_name.is_some(),
+            cursor: CursorImageStatus::default_named(),
             pair: config.outputs.virtual_pair,
             layer_state,
             layers: vec![],
@@ -198,122 +216,32 @@ impl AppState {
             running,
             dirty: true,
         };
-        state.resize_output(output_size);
-        state
+        if !state.native {
+            state.resize_output(output_size);
+        }
+        Ok(state)
     }
 
     /// Dispatch an input event from Smithay's nested Winit backend.
-    pub fn handle_input(
-        &mut self,
-        event: InputEvent<smithay::backend::winit::WinitInput>,
-        size: (i32, i32),
-    ) {
+    pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>, size: (i32, i32)) {
         if !self.host_focused {
             return;
         }
         match event {
             InputEvent::Keyboard { event } => {
-                let keyboard = self.keyboard.clone();
-                let keycode = event.key_code();
-                let key_state = event.state();
-                if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
-                    return;
-                }
-                let serial = SERIAL_COUNTER.next_serial();
-                let pressed = key_state == KeyState::Pressed;
-                let action = keyboard.input(
-                    self,
-                    keycode,
-                    key_state,
-                    serial,
+                self.seat_key(event.key_code(), event.state(), event.time_msec())
+            }
+            InputEvent::PointerMotion { event } => {
+                self.move_pointer(
+                    self.pointer.current_location() + event.delta(),
                     event.time_msec(),
-                    |state, mods, key| {
-                        if state.suppressed.contains(&keycode) {
-                            if !pressed {
-                                state.suppressed.remove(&keycode);
-                            }
-                            return FilterResult::Intercept(None);
-                        }
-                        if pressed {
-                            let mask = u8::from(mods.logo)
-                                | u8::from(mods.shift) << 1
-                                | u8::from(mods.alt) << 2
-                                | u8::from(mods.ctrl) << 3;
-                            if let Some(action) = key
-                                .raw_latin_sym_or_raw_current_sym()
-                                .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
-                                .copied()
-                            {
-                                if state.layer_focus.is_some()
-                                    && action != Action::Launcher
-                                    && state.popup_grab.is_none()
-                                {
-                                    return FilterResult::Forward;
-                                }
-                                if action != Action::Cancel
-                                    || state.dragging.is_some()
-                                    || state.popup_grab.is_some()
-                                {
-                                    state.suppressed.insert(keycode);
-                                    return FilterResult::Intercept(Some(action));
-                                }
-                            }
-                        }
-                        FilterResult::Forward
-                    },
                 );
-                if let Some(Some(act)) = action {
-                    self.shortcut(act, serial);
-                } else if pressed && action.is_none() {
-                    self.input_token = keyboard
-                        .current_focus()
-                        .map(|s| (serial, s, Instant::now()));
-                }
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let location = event.position_transformed(size.into());
-                self.topology.point(location.x, location.y);
-                self.pointer_time = Some(event.time_msec());
-                self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
+                self.move_pointer(event.position_transformed(size.into()), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
-                if event.state() == ButtonState::Pressed && self.outside_popup_chain() {
-                    self.cancel_popup_grab();
-                    return; // consume the dismissing click and its unmatched release
-                }
-                if event.state() == ButtonState::Pressed {
-                    self.pressed_buttons.insert(event.button_code());
-                } else if !self.pressed_buttons.remove(&event.button_code()) {
-                    return;
-                }
-                let serial = SERIAL_COUNTER.next_serial();
-                let pointer = self.pointer.clone();
-                if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
-                    if let Some((owner, (surface, _))) = self.hit_test(pointer.current_location()) {
-                        self.demand_focus = owner.is_none().then_some(surface);
-                        self.update_layer_focus();
-                        if let Some(id) = owner {
-                            let previous = self.windows.focused();
-                            self.windows.focus(id).expect("hit test yields mapped IDs");
-                            self.sync_focus(previous, serial);
-                            self.modifier_drag(id, event.button_code(), serial);
-                        }
-                    }
-                }
-                if event.state() == ButtonState::Pressed && self.dragging.is_none() {
-                    self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
-                }
-                self.dirty |= self.popup_grab.is_some();
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button: event.button_code(),
-                        state: event.state(),
-                        serial,
-                        time: event.time_msec(),
-                    },
-                );
-                pointer.frame(self);
+                self.seat_button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => {
                 let mut frame = AxisFrame::new(event.time_msec()).source(event.source());
@@ -339,6 +267,101 @@ impl AppState {
         }
     }
 
+    pub fn seat_key(&mut self, keycode: Keycode, key_state: KeyState, time: u32) {
+        let keyboard = self.keyboard.clone();
+        if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        let pressed = key_state == KeyState::Pressed;
+        let action = keyboard.input(
+            self,
+            keycode,
+            key_state,
+            serial,
+            time,
+            |state, mods, key| {
+                if state.suppressed.contains(&keycode) {
+                    if !pressed {
+                        state.suppressed.remove(&keycode);
+                    }
+                    return FilterResult::Intercept(None);
+                }
+                if pressed {
+                    let mask = u8::from(mods.logo)
+                        | u8::from(mods.shift) << 1
+                        | u8::from(mods.alt) << 2
+                        | u8::from(mods.ctrl) << 3;
+                    if let Some(action) = key
+                        .raw_latin_sym_or_raw_current_sym()
+                        .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
+                        .copied()
+                    {
+                        if state.layer_focus.is_some()
+                            && action != Action::Launcher
+                            && state.popup_grab.is_none()
+                        {
+                            return FilterResult::Forward;
+                        }
+                        if action != Action::Cancel
+                            || state.dragging.is_some()
+                            || state.popup_grab.is_some()
+                        {
+                            state.suppressed.insert(keycode);
+                            return FilterResult::Intercept(Some(action));
+                        }
+                    }
+                }
+                FilterResult::Forward
+            },
+        );
+        if let Some(Some(act)) = action {
+            self.shortcut(act, serial);
+        } else if pressed && action.is_none() {
+            self.input_token = keyboard
+                .current_focus()
+                .map(|s| (serial, s, Instant::now()));
+        }
+    }
+    pub fn seat_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        if state == ButtonState::Pressed && self.outside_popup_chain() {
+            self.cancel_popup_grab();
+            return; // consume the dismissing click and its unmatched release
+        }
+        if state == ButtonState::Pressed {
+            self.pressed_buttons.insert(button);
+        } else if !self.pressed_buttons.remove(&button) {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        if state == ButtonState::Pressed && !pointer.is_grabbed() {
+            if let Some((owner, (surface, _))) = self.hit_test(pointer.current_location()) {
+                self.demand_focus = owner.is_none().then_some(surface);
+                self.update_layer_focus();
+                if let Some(id) = owner {
+                    let previous = self.windows.focused();
+                    self.windows.focus(id).expect("hit test yields mapped IDs");
+                    self.sync_focus(previous, serial);
+                    self.modifier_drag(id, button, serial);
+                }
+            }
+        }
+        if state == ButtonState::Pressed && self.dragging.is_none() {
+            self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
+        }
+        self.dirty |= self.popup_grab.is_some();
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state,
+                serial,
+                time,
+            },
+        );
+        pointer.frame(self);
+    }
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
     pub fn scene(&self) -> Vec<Scene> {
         let mut items = self.layer_scene(true);
@@ -409,6 +432,31 @@ impl AppState {
                 under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
                     .map(|(surface, origin)| (id, (surface, origin.to_f64())))
             })
+    }
+    #[cfg(feature = "native")]
+    pub fn reconcile_pointer(&mut self) {
+        let pos = self.pointer.current_location();
+        if !self
+            .topology
+            .iter()
+            .any(|(_, m)| m.bounds.contains(pos.x, pos.y))
+        {
+            self.move_pointer(pos, self.pointer_time.unwrap_or(0));
+        }
+    }
+    fn move_pointer(&mut self, loc: Point<f64, Logical>, time: u32) {
+        let loc = if self.native {
+            let Some((x, y)) = self.topology.nearest(loc.x, loc.y) else {
+                return;
+            };
+            self.dirty = true;
+            (x, y).into()
+        } else {
+            loc
+        };
+        self.topology.point(loc.x, loc.y);
+        self.pointer_time = Some(time);
+        self.motion(loc, SERIAL_COUNTER.next_serial(), time);
     }
     fn motion(&mut self, location: Point<f64, Logical>, serial: Serial, time: u32) {
         let focus = self.hit_test(location).map(|(_, target)| target);
@@ -618,6 +666,8 @@ impl CompositorHandler for AppState {
     }
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.dirty |=
+            self.native && matches!(&self.cursor,CursorImageStatus::Surface(s) if s==surface);
         if self.layer_commit(surface) {
             return;
         }
@@ -897,7 +947,10 @@ impl SeatHandler for AppState {
 
     fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.cursor = image;
+        self.dirty |= self.native;
+    }
 }
 
 impl OutputHandler for AppState {}

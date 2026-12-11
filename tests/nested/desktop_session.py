@@ -104,8 +104,15 @@ def run(stack, work, binary, runtime, start, until, quiet):
     orange = (227, 151, 76)
 
     def cmd(c):
+        before = ll.read_text().count(f"processed {c}\n")
         layer.stdin.write(c.encode())
         layer.stdin.flush()
+        if c != "q":
+            until(
+                "layer commit processed",
+                lambda: ll.read_text().count(f"processed {c}\n") > before,
+                layer,
+            )
 
     wait(
         "only right panel adds margin plus zone",

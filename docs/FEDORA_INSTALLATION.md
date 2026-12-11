@@ -1,0 +1,38 @@
+# Fedora build and experimental installation
+
+The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
+
+## Build
+
+On Fedora 44, install the tools below using your normal package administration method. `pkgconfig(...)` names are Fedora RPM capabilities, so DNF resolves the right development subpackage for the release rather than assuming Debian package names.
+
+```sh
+dnf install git rust cargo gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config \
+  'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
+  'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libudev)' 'pkgconfig(libinput)' 'pkgconfig(libseat)'
+# As the normal build user, from a clean committed checkout:
+AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh
+# A separate nested-only build, no native device/session backend in the binary:
+AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --without native
+```
+
+The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon, Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
+
+## Install and remove
+
+```sh
+dnf install "$HOME"/rpmbuild-aurora/RPMS/*/aurora-desktop-0*.rpm
+# As the ordinary session user:
+aurora-compositor --backend drm --diagnose
+aurora-nested-session --config /usr/share/aurora/examples/desktop.toml
+# From an appropriate active VT only, after reading HARDWARE_VALIDATION.md:
+aurora-native-session --config /usr/share/aurora/examples/native.toml
+```
+
+Binaries and supervisors go under `/usr/bin`; samples go under `/usr/share/aurora/examples`. To customize, copy a sample to `$XDG_CONFIG_HOME/aurora/config.toml` (default `~/.config/aurora/config.toml`), or pass `--config`. Installing the package never overwrites user configuration. The experimental Wayland session entry is **staged** under `/usr/share/aurora/staging/`, **not installed** into `/usr/share/wayland-sessions/`. Do not make this your only way to log in. Keep a working VT/desktop for recovery. Uninstall with `dnf remove aurora-desktop`; user-created configurations and evidence directories are yours to retain/remove.
+
+## Seat setup
+
+A typical Fedora login uses systemd-logind. Use a local, active graphical-capable seat and an unused VT; the nested session is the correct choice inside a running desktop. libseat selects the available backend; `LIBSEAT_BACKEND=logind` can explicitly select logind for diagnosis. A system **already configured** to authorize the user through seatd may use `LIBSEAT_BACKEND=seatd` from its local VT. A missing daemon, inactive/remote session, occupied seat or unsupported renderer is a failed precondition, not a reason to chmod device nodes, run the compositor as root or grant broad group membership.
+
+Successful Fedora workflow runs publish the **unsigned experimental binary RPM** as `experimental-fedora-rpm` for seven days. Check the exact commit/run before trying it. This is not a signed Fedora repository or a hardware-support certification.

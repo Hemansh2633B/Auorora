@@ -1,5 +1,9 @@
 # Outputs on a nested canvas
 
+## Physical connectors (experimental)
+
+Winit's virtual `outputs` config remains independent of `[[native.outputs]]`. Native discovery matches kernel connector names, chooses physical mode/refresh and a compatible CRTC, and publishes a normal Smithay Output in the same topology. New globals preserve physical dimensions, mode and logical scale/transform. Explicit positions use nonnegative canvas coordinates; an automatic connector uses available horizontal space. App/layer geometry stays logical and output-local; the DRM adapter subtracts the connector origin then converts to physical pixels. Disconnect uses the existing fallback or parks ownership if the final monitor vanishes. [Implementation and limits](NATIVE_BACKEND.md).
+
 `outputs.virtual_pair = true` divides one Winit window horizontally at half width by default; the second connector gets the remainder. Set `layout = "vertical"` for a top/bottom arrangement, `primary_percent` (10–90) for a different split and `secondary_scale` for an independent integer buffer scale. These are independent Wayland globals, **not physical monitors**. Resizing the host updates modes, connector positions, exclusive areas and tile proposals. The default is one connector. [`desktop.toml`](../examples/desktop.toml) shows the two-output profile. Configured integer scale determines mode pixels per logical unit; for left/right orientation the two mode dimensions swap. Logical coordinates still describe the upright desktop shown by Winit. No hardware rotation or mixed-DPI scanout is implied.
 
 ```text

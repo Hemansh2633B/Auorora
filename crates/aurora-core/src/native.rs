@@ -1,0 +1,358 @@
+//! Hardware policy without file descriptors or Smithay objects.
+use crate::{
+    config::ConfigError,
+    output::{valid_name, Orientation},
+};
+use serde::Deserialize;
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Native {
+    pub drm_device: String,
+    pub rendering: Rendering,
+    pub direct_scanout: bool,
+    pub input: Input,
+    pub outputs: Vec<Connector>,
+}
+impl Default for Native {
+    fn default() -> Self {
+        Self {
+            drm_device: "auto".into(),
+            rendering: Rendering::Gles,
+            direct_scanout: false,
+            input: Input::default(),
+            outputs: vec![],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Rendering {
+    Gles,
+}
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    pub xkb_layout: String,
+    pub xkb_variant: String,
+    pub xkb_options: String,
+    pub repeat_rate: i32,
+    pub repeat_delay: i32,
+    pub cursor_size: u32,
+    pub cursor_theme: String,
+    pub tap_to_click: Option<bool>,
+}
+impl Default for Input {
+    fn default() -> Self {
+        Self {
+            xkb_layout: String::new(),
+            xkb_variant: String::new(),
+            xkb_options: String::new(),
+            repeat_rate: 25,
+            repeat_delay: 600,
+            cursor_size: 24,
+            cursor_theme: "default".into(),
+            tap_to_click: None,
+        }
+    }
+}
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Connector {
+    pub name: String,
+    pub mode: String,
+    pub refresh_mhz: Option<i32>,
+    pub enabled: bool,
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub scale: u8,
+    pub transform: Orientation,
+}
+impl Default for Connector {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            mode: "preferred".into(),
+            refresh_mhz: None,
+            enabled: true,
+            x: None,
+            y: None,
+            scale: 1,
+            transform: Orientation::Normal,
+        }
+    }
+}
+fn dimensions(s: &str) -> Option<(i32, i32)> {
+    let (w, h) = s.split_once('x')?;
+    let (w, h) = (w.parse().ok()?, h.parse().ok()?);
+    ((1..=16384).contains(&w) && (1..=16384).contains(&h)).then_some((w, h))
+}
+impl Native {
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let bad = ConfigError::InvalidValue;
+        if self.drm_device != "auto"
+            && !self
+                .drm_device
+                .strip_prefix("/dev/dri/card")
+                .is_some_and(|s| {
+                    !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit())
+                })
+        {
+            return Err(bad(
+                "native.drm_device: use auto or an absolute /dev/dri/cardN path",
+            ));
+        }
+        if self.direct_scanout {
+            return Err(bad(
+                "direct scanout is not implemented; use composited GLES",
+            ));
+        }
+        let i = &self.input;
+        if !(0..=100).contains(&i.repeat_rate)
+            || !(100..=5000).contains(&i.repeat_delay)
+            || !(8..=128).contains(&i.cursor_size)
+            || !valid_name(&i.cursor_theme)
+            || [&i.xkb_layout, &i.xkb_variant, &i.xkb_options]
+                .iter()
+                .any(|s| {
+                    s.len() > 256
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_:,+-".contains(&b))
+                })
+        {
+            return Err(bad("invalid XKB, repeat, or cursor configuration"));
+        }
+        if self.outputs.len() > 8 {
+            return Err(bad("at most eight native outputs"));
+        }
+        for (n, o) in self.outputs.iter().enumerate() {
+            if !valid_name(&o.name)
+                || self.outputs[..n].iter().any(|p| {
+                    p.name == o.name
+                        || (p.enabled && o.enabled && p.x.is_some() && p.x == o.x && p.y == o.y)
+                })
+                || !(1..=4).contains(&o.scale)
+                || o.x.is_some() != o.y.is_some()
+                || [o.x, o.y]
+                    .into_iter()
+                    .flatten()
+                    .any(|p| !(0..=32768).contains(&p))
+                || o.refresh_mhz
+                    .is_some_and(|r| !(1000..=1_000_000).contains(&r))
+                || (o.mode != "preferred" && dimensions(&o.mode).is_none())
+            {
+                return Err(bad(
+                    "invalid or duplicate native connector, position, scale, mode or refresh_mhz",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+/// Index into one connector's current kernel mode snapshot, never an output ID.
+pub fn select_mode(policy: &Connector, modes: &[(i32, i32, i32, bool)]) -> Option<usize> {
+    let wanted = dimensions(&policy.mode);
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.0 > 0
+                && m.1 > 0
+                && m.2 > 0
+                && wanted.map_or(true, |v| v == (m.0, m.1))
+                && policy.refresh_mhz.map_or(true, |v| v == m.2)
+        })
+        .max_by_key(|(_, m)| (m.3, i64::from(m.0) * i64::from(m.1), m.2))
+        .map(|(i, _)| i)
+}
+/// One dirty bit and at most one flip in flight per CRTC. Damage arriving
+/// during scanout remains pending until its completion event.
+#[derive(Default, Debug)]
+pub struct FrameGate {
+    dirty: bool,
+    pending: bool,
+}
+impl FrameGate {
+    pub fn invalidate(&mut self) {
+        self.dirty = true
+    }
+    pub fn start(&mut self) -> bool {
+        if self.pending || !self.dirty {
+            return false;
+        }
+        self.dirty = false;
+        true
+    }
+    pub fn queued(&mut self) {
+        self.pending = true
+    }
+    pub fn complete(&mut self) {
+        self.pending = false
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_example_and_coordinate_conversion() {
+        let c =
+            crate::config::Config::parse(include_str!("../../../examples/native.toml")).unwrap();
+        assert_eq!(c.native.input.repeat_rate, 25);
+        assert!(crate::config::Config::parse("xwayland=true").is_err());
+        let r = crate::desktop::Rect {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 480,
+        };
+        let mut t = crate::output::Topology::default();
+        t.register("A".into(), r, 1).unwrap();
+        t.register("B".into(), crate::desktop::Rect { x: 740, ..r }, 2)
+            .unwrap();
+        assert_eq!(t.nearest(720., 20.), Some((740., 20.)));
+        assert_eq!(t.nearest(-50., -1.), Some((0., 0.)));
+        assert_eq!(t.nearest(750., 50.), Some((750., 50.)));
+    }
+    #[test]
+    fn constraints() {
+        let mut p = Connector::default();
+        let m = [(3840, 2160, 60000, false), (1920, 1080, 59940, true)];
+        assert_eq!(select_mode(&p, &m), Some(1));
+        p.mode = "3840x2160".into();
+        assert_eq!(select_mode(&p, &m), Some(0));
+        p.refresh_mhz = Some(120000);
+        assert_eq!(select_mode(&p, &m), None)
+    }
+    #[test]
+    fn flip_backpressure() {
+        let mut g = FrameGate::default();
+        g.invalidate();
+        assert!(g.start());
+        g.queued();
+        g.invalidate();
+        assert!(!g.start());
+        g.complete();
+        assert!(g.start());
+        assert!(!g.start())
+    }
+    #[test]
+    fn invalid_config() {
+        for s in [
+            "[native]\ndrm_device='/dev/input/event0'",
+            "[native.input]\nrepeat_rate=-2",
+            "[[native.outputs]]\nname='DP-1'\ny=7",
+            "[[native.outputs]]\nname='DP-1'\n[[native.outputs]]\nname='DP-1'",
+            "[native]\nrendering='vulkan'",
+        ] {
+            assert!(crate::config::Config::parse(s).is_err())
+        }
+    }
+}
+
+/// Seat aggregation (multiple keyboards/mice may hold the same code). Never
+/// synthesize a release for another device's still-held modifier or button.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Press {
+    Key(u32),
+    Button(u32),
+}
+#[derive(Default)]
+pub struct Devices {
+    held: std::collections::BTreeMap<String, std::collections::BTreeSet<Press>>,
+}
+impl Devices {
+    pub fn register(&mut self, id: &str) -> bool {
+        if self.held.len() >= 64 || id.len() > 128 {
+            return false;
+        }
+        self.held.entry(id.into()).or_default();
+        true
+    }
+    pub fn transition(&mut self, id: &str, p: Press, down: bool) -> bool {
+        let was = self.held.values().any(|set| set.contains(&p));
+        let Some(set) = self.held.get_mut(id) else {
+            return false;
+        };
+        if down {
+            if set.len() >= 800 {
+                return false;
+            }
+            set.insert(p);
+        } else {
+            set.remove(&p);
+        }
+        was != self.held.values().any(|set| set.contains(&p))
+    }
+    pub fn remove(&mut self, id: &str) -> Vec<Press> {
+        self.held
+            .remove(id)
+            .into_iter()
+            .flatten()
+            .filter(|p| !self.held.values().any(|s| s.contains(p)))
+            .collect()
+    }
+    pub fn contains(&self, id: &str) -> bool {
+        self.held.contains_key(id)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeatPhase {
+    Waiting,
+    Acquiring,
+    Active,
+    Paused,
+    Stopping,
+}
+impl SeatPhase {
+    pub fn activation(&mut self) {
+        if *self != Self::Stopping {
+            *self = Self::Acquiring;
+        }
+    }
+    pub fn ready(&mut self) {
+        if *self == Self::Acquiring {
+            *self = Self::Active;
+        }
+    }
+    pub fn pause(&mut self) {
+        if *self != Self::Stopping {
+            *self = Self::Paused;
+        }
+    }
+    pub fn can_present(self) -> bool {
+        self == Self::Active
+    }
+}
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn modifiers_across_unplug() {
+        let mut d = Devices::default();
+        d.register("a");
+        d.register("b");
+        let key = Press::Key(50);
+        assert!(d.transition("a", key, true));
+        assert!(!d.transition("b", key, true));
+        assert!(d.remove("a").is_empty());
+        assert_eq!(d.remove("b"), vec![key]);
+    }
+    #[test]
+    fn revoke_and_reacquire() {
+        let mut s = SeatPhase::Waiting;
+        s.activation();
+        assert!(!s.can_present());
+        s.ready();
+        assert!(s.can_present());
+        s.pause();
+        s.ready();
+        assert!(!s.can_present());
+        s.activation();
+        s.ready();
+        assert!(s.can_present());
+        s = SeatPhase::Stopping;
+        s.activation();
+        assert!(!s.can_present())
+    }
+}

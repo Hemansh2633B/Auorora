@@ -1,5 +1,9 @@
 # Aurora Development Guide
 
+## Native development and CI
+
+Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo build --locked --workspace`, `cargo test --locked --workspace` and `RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps`. Repeat with `--no-default-features` for nested-only. `PYTHON=/usr/bin/python3 AURORA_IDLE_SECONDS=125 scripts/test-nested-compositor.sh` keeps the original real-client gates. The [native CI job](../.github/workflows/native.yml) links native libraries and tests safe startup rejection, not a modeset. [Fedora RPM job](../.github/workflows/fedora.yml) builds offline from a locked vendor source. Never substitute a mocked framebuffer or qualifying hardware on the basis of these jobs.
+
 ## Nested desktop preview · 0.1.0-alpha
 
 For the integrated compositor + client use [session startup and soak commands](SESSION_STARTUP.md). CI checks formatting, locked Clippy, workspace check/tests/docs and actual Xvfb host pixels, not merely socket existence. A failure in any older popup/interaction/workspace scenario still fails the gate.

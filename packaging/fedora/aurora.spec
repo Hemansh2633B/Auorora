@@ -1,0 +1,69 @@
+%bcond_without native
+%global upstream 0.2.0-beta
+Name:           aurora-desktop
+Version:        0.2.0~beta
+Release:        1%{?dist}
+Summary:        Aurora Wayland compositor and desktop shell (experimental)
+License:        GPL-3.0-only
+URL:            https://github.com/Hemansh2633B/Auorora
+Source0:        aurora-%{upstream}.tar.gz
+Source1:        aurora-vendor.tar.gz
+BuildRequires:  cargo rust gcc pkgconf-pkg-config
+BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pkgconfig(gl) pkgconfig(x11-xcb)
+%if %{with native}
+BuildRequires:  pkgconfig(libdrm) pkgconfig(gbm) pkgconfig(libinput) pkgconfig(libudev) pkgconfig(libseat)
+%endif
+Requires:       bash mesa-libEGL libxkbcommon xkeyboard-config
+
+%description
+A nested Wayland desktop preview and optional experimental single-card DRM backend.
+The experimental session file is staged, not enabled in the login manager.
+
+%prep
+%autosetup -n aurora-%{upstream} -a 1
+mkdir -p .cargo
+cat > .cargo/config.toml <<'CFG'
+[source.crates-io]
+replace-with = "vendored-sources"
+[source.vendored-sources]
+directory = "vendor"
+CFG
+
+%build
+%if %{with native}
+cargo build --offline --locked --workspace --release
+%else
+cargo build --offline --locked --workspace --release --no-default-features
+%endif
+
+%install
+install -Dm755 target/release/aurora-compositor %{buildroot}%{_bindir}/aurora-compositor
+install -Dm755 target/release/aurora-shell %{buildroot}%{_bindir}/aurora-shell
+install -Dm755 scripts/run-nested-session.sh %{buildroot}%{_bindir}/aurora-nested-session
+install -Dm644 examples/desktop.toml %{buildroot}%{_datadir}/aurora/examples/desktop.toml
+%if %{with native}
+install -Dm755 scripts/run-native-session.sh %{buildroot}%{_bindir}/aurora-native-session
+install -Dm644 examples/native.toml %{buildroot}%{_datadir}/aurora/examples/native.toml
+install -Dm644 packaging/fedora/aurora-experimental.desktop %{buildroot}%{_datadir}/aurora/staging/aurora-experimental.desktop
+%endif
+
+# Preserve bundled crate license notices in the installed offline build.
+mkdir -p .license-staging
+find vendor -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -exec cp --parents '{}' --target-directory=.license-staging ';'
+install -d %{buildroot}%{_licensedir}/%{name}
+cp -a .license-staging/vendor %{buildroot}%{_licensedir}/%{name}/
+
+%check
+target/release/aurora-compositor --backend winit --diagnose
+
+%files
+%license LICENSE crates/aurora-shell/NOTICE
+%license %{_licensedir}/%{name}/vendor
+%doc README.md docs
+%{_bindir}/aurora-compositor
+%{_bindir}/aurora-shell
+%{_bindir}/aurora-nested-session
+%if %{with native}
+%{_bindir}/aurora-native-session
+%endif
+%{_datadir}/aurora/

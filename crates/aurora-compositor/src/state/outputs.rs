@@ -117,7 +117,8 @@ impl AppState {
         }
         self.dirty = true;
     }
-    fn withdraw(&mut self, id: OutputId) {
+    pub(crate) fn withdraw(&mut self, id: OutputId) {
+        let previous = self.windows.focused();
         self.cancel_popup_grab();
         let fallback = self.topology.remove(id).unwrap();
         if self.launcher == Some(id) {
@@ -149,6 +150,8 @@ impl AppState {
             self.display_handle.remove_global::<Self>(p.global);
         }
         self.update_layer_focus();
+        self.sync_focus(previous, SERIAL_COUNTER.next_serial());
+        self.dirty = true;
     }
     pub(super) fn move_to(&mut self, w: WindowId, to: Option<OutputId>) {
         let old = self.windows.output(w).unwrap();
@@ -228,4 +231,90 @@ impl AppState {
 
 pub(super) fn leave_tree(o: &Output, s: &WlSurface) {
     smithay::desktop::utils::with_surfaces_surface_tree(s, |surface, _| o.leave(surface));
+}
+
+#[cfg(feature = "native")]
+impl AppState {
+    /// Publish the chosen physical mode unchanged (do not derive it from a rounded logical size).
+    pub(crate) fn physical_output(
+        &mut self,
+        p: &aurora_core::native::Connector,
+        mode: Mode,
+        props: PhysicalProperties,
+        all: &[Mode],
+    ) -> Result<OutputId, Box<dyn std::error::Error>> {
+        use aurora_core::output::Orientation;
+        let old = self
+            .topology
+            .iter()
+            .find(|(_, m)| m.name == p.name)
+            .map(|(i, m)| (i, m.bounds));
+        let trans = match p.transform {
+            Orientation::Normal => Transform::Normal,
+            Orientation::Left => Transform::_270,
+            Orientation::Right => Transform::_90,
+            Orientation::Inverted => Transform::_180,
+        };
+        let size = trans.transform_size(mode.size);
+        let scale = i32::from(p.scale);
+        let previous = self.windows.focused();
+        let bounds = Rect {
+            x: p.x.unwrap_or(0),
+            y: p.y.unwrap_or(0),
+            width: ((size.w + scale - 1) / scale) as u32,
+            height: ((size.h + scale - 1) / scale) as u32,
+        };
+        let bounds = self
+            .topology
+            .place(old.map(|v| v.0), bounds, p.scale, p.x.is_some())?;
+        let id = if let Some((id, _)) = old {
+            self.topology.update(id, bounds, p.scale)?;
+            id
+        } else {
+            let id = self.topology.register(p.name.clone(), bounds, p.scale)?;
+            let output = Output::new(p.name.clone(), props);
+            let global = output.create_global::<Self>(&self.display_handle);
+            self.monitors.insert(id, Published { output, global });
+            id
+        };
+        self.topology.orient(id, p.transform)?;
+        let output = &self.monitors[&id].output;
+        for m in all {
+            output.add_mode(*m);
+        }
+        output.change_current_state(
+            Some(mode),
+            Some(trans),
+            Some(Scale::Integer(scale)),
+            Some((bounds.x, bounds.y).into()),
+        );
+        output.set_preferred(mode);
+        for obsolete in output.modes().into_iter().filter(|m| !all.contains(m)) {
+            output.delete_mode(obsolete);
+        }
+        for w in self.windows.members_on(Some(id)) {
+            let root = self.roles[&w].top.wl_surface();
+            if mapped(root) {
+                self.enter_output(id, root);
+                for (p, _) in PopupManager::popups_for_surface(root) {
+                    if mapped(p.wl_surface()) {
+                        self.enter_output(id, p.wl_surface());
+                    }
+                }
+            }
+        }
+        self.canvas = self.topology.iter().fold((1, 1), |(w, h), (_, m)| {
+            (
+                w.max(m.bounds.x + m.bounds.width as i32),
+                h.max(m.bounds.y + m.bounds.height as i32),
+            )
+        });
+        for w in self.windows.members_on(None) {
+            self.move_to(w, Some(id));
+        }
+        self.arrange_layers();
+        self.area_changed(id);
+        self.sync_focus(previous, SERIAL_COUNTER.next_serial());
+        Ok(id)
+    }
 }

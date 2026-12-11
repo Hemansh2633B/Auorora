@@ -1,3 +1,6 @@
+#[cfg(feature = "native")]
+pub mod drm;
+mod server;
 mod winit;
 
 use std::{error::Error, sync::atomic::AtomicBool, sync::Arc};

@@ -9,6 +9,8 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub native: crate::native::Native,
+    pub xwayland: bool,
     pub outputs: OutputConfig,
     pub shell: ShellConfig,
     pub keybindings: crate::bindings::Keybindings,
@@ -24,6 +26,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            xwayland: false,
+            native: Default::default(),
             outputs: Default::default(),
             shell: Default::default(),
             keybindings: Default::default(),
@@ -124,6 +128,12 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.xwayland {
+            return Err(ConfigError::InvalidValue(
+                "XWayland is disabled until an XWM adapter and selection bridge have been tested",
+            ));
+        }
+        self.native.validate()?;
         if !(1..=4).contains(&self.outputs.scale)
             || !(24..=64).contains(&self.shell.panel_height)
             || self.shell.background > 0xffffff
