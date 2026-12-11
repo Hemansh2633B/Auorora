@@ -13,6 +13,7 @@ use smithay::{
         renderer::{
             element::{
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                utils::CropRenderElement,
                 Element, Id, Kind,
             },
             gles::GlesRenderer,
@@ -128,6 +129,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         let size = backend.window_size();
         if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
             next_frame = Instant::now() + interval;
+            state.flush_layout();
+            state.refresh_pointer();
             state.flush_resize();
             let submitting = Instant::now();
             render_frame(&mut backend, &state, started.elapsed())?;
@@ -154,16 +157,27 @@ fn render_frame(
 
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
-        let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-        for (_, surface, placement) in state.scene() {
-            elements.extend(render_elements_from_surface_tree(
-                renderer,
-                &surface,
-                (placement.x, placement.y),
-                1.0,
-                1.0,
-                Kind::Unspecified,
-            ));
+        let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =
+            Vec::new();
+        for (id, surface, placement) in state.scene() {
+            let clip = state
+                .clip(id, &surface)
+                .map(|r| {
+                    Rectangle::new((r.x, r.y).into(), (r.width as i32, r.height as i32).into())
+                })
+                .unwrap_or(damage);
+            elements.extend(
+                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+                    renderer,
+                    &surface,
+                    (placement.x, placement.y),
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                )
+                .into_iter()
+                .filter_map(|e| CropRenderElement::from_element(e, 1.0, clip)),
+            );
         }
 
         let mut frame = renderer

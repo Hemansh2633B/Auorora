@@ -1,5 +1,7 @@
 mod interaction;
+mod management;
 mod popup;
+use aurora_core::bindings::{Action, Table};
 use aurora_core::floating::{Direction, Drag, DragSession, Modes, Placement};
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicBool, Arc};
@@ -24,7 +26,7 @@ use smithay::{
         PopupGrab, PopupKind, PopupManager, WindowSurfaceType,
     },
     input::{
-        keyboard::{keysyms, FilterResult, KeyboardHandle, Keycode},
+        keyboard::{FilterResult, KeyboardHandle, Keycode},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle},
         Seat, SeatHandler, SeatState,
     },
@@ -68,6 +70,7 @@ impl ClientData for ClientState {
 struct Role {
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
+    layout_serial: Option<Serial>,
     resize: Option<interaction::ResizeAnchor>,
 }
 
@@ -96,7 +99,9 @@ pub struct AppState {
     host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
-    suppressed_key: Option<Keycode>,
+    suppressed: HashSet<Keycode>,
+    bindings: Table,
+    layout_dirty: bool,
     pub config: Config,
     pub running: Arc<AtomicBool>,
     pub dirty: bool,
@@ -165,14 +170,16 @@ impl AppState {
             keyboard,
             pointer,
             output,
-            windows: WindowManager::new(config.max_windows),
+            windows: WindowManager::with_settings(config.max_windows, config.window_management),
             roles: HashMap::new(),
             pressed_buttons: HashSet::new(),
             mapped_popups: Vec::new(),
             host_focused: true,
             pointer_time: None,
             pointer_target: None,
-            suppressed_key: None,
+            suppressed: Default::default(),
+            bindings: config.keybindings.compile().expect("validated bindings"),
+            layout_dirty: true,
             config,
             running,
             dirty: true,
@@ -196,57 +203,49 @@ impl AppState {
                 if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
                     return;
                 }
-                let was_suppressed = self.suppressed_key == Some(keycode);
-                let mut close_focused = false;
-                let mut cancel = false;
-                let grabbing = self.dragging.is_some() || self.popup_grab.is_some();
                 let serial = SERIAL_COUNTER.next_serial();
-                keyboard.input::<(), _>(
+                let pressed = key_state == KeyState::Pressed;
+                let action = keyboard.input(
                     self,
                     keycode,
                     key_state,
                     serial,
                     event.time_msec(),
-                    |_, modifiers, key| {
-                        if grabbing
-                            && key.modified_sym().raw() == keysyms::KEY_Escape
-                            && key_state == KeyState::Pressed
-                        {
-                            cancel = true;
-                            FilterResult::Intercept(())
-                        } else if modifiers.ctrl
-                            && key.modified_sym().raw() == keysyms::KEY_q
-                            && key_state == KeyState::Pressed
-                        {
-                            close_focused = true;
-                            FilterResult::Intercept(())
-                        } else if was_suppressed {
-                            FilterResult::Intercept(())
-                        } else {
-                            FilterResult::Forward
+                    |state, mods, key| {
+                        if state.suppressed.contains(&keycode) {
+                            if !pressed {
+                                state.suppressed.remove(&keycode);
+                            }
+                            return FilterResult::Intercept(None);
                         }
+                        if pressed {
+                            let mask = u8::from(mods.logo)
+                                | u8::from(mods.shift) << 1
+                                | u8::from(mods.alt) << 2
+                                | u8::from(mods.ctrl) << 3;
+                            if let Some(action) = key
+                                .raw_latin_sym_or_raw_current_sym()
+                                .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
+                                .copied()
+                            {
+                                if action != Action::Cancel
+                                    || state.dragging.is_some()
+                                    || state.popup_grab.is_some()
+                                {
+                                    state.suppressed.insert(keycode);
+                                    return FilterResult::Intercept(Some(action));
+                                }
+                            }
+                        }
+                        FilterResult::Forward
                     },
                 );
-                if cancel {
-                    if let Some(id) = self.dragging {
-                        self.cancel_drag(id);
-                    }
-                    self.cancel_popup_grab();
-                }
-                if key_state == KeyState::Pressed && !close_focused && !cancel {
+                if let Some(Some(act)) = action {
+                    self.shortcut(act, serial);
+                } else if pressed && action.is_none() {
                     self.input_token = keyboard
                         .current_focus()
                         .map(|s| (serial, s, Instant::now()));
-                }
-                if close_focused || cancel {
-                    self.suppressed_key = Some(keycode);
-                } else if was_suppressed && key_state == KeyState::Released {
-                    self.suppressed_key = None;
-                }
-                if close_focused {
-                    if let Some(role) = self.windows.focused().and_then(|id| self.roles.get(&id)) {
-                        role.top.send_close();
-                    }
                 }
             }
             InputEvent::PointerMotionAbsolute { event } => {
@@ -355,6 +354,15 @@ impl AppState {
     }
     fn hit_test(&self, location: Point<f64, Logical>) -> Option<(WindowId, PointerTarget)> {
         self.scene().find_map(|(id, surface, origin)| {
+            if let Some(r) = self.clip(id, &surface) {
+                if location.x < r.x as f64
+                    || location.y < r.y as f64
+                    || location.x >= r.x as f64 + r.width as f64
+                    || location.y >= r.y as f64 + r.height as f64
+                {
+                    return None;
+                }
+            }
             under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
                 .map(|(surface, origin)| (id, (surface, origin.to_f64())))
         })
@@ -402,6 +410,7 @@ impl AppState {
     fn sync_focus(&mut self, previous: Option<WindowId>, serial: Serial) {
         let current = self.windows.focused();
         if previous != current {
+            self.layout_dirty = true;
             self.cancel_popup_grab();
             self.input_token = None;
         }
@@ -437,6 +446,8 @@ impl AppState {
                 && self.windows.placement(id).unwrap().requested.floating()
                 && self.windows.placement(id).unwrap().committed.floating()
                 && self.roles[&id].resize.is_none()
+                && self.windows.slot(id).unwrap().is_none()
+                && self.roles[&id].layout_serial.is_none()
             {
                 state.size = None;
             }
@@ -484,6 +495,7 @@ impl AppState {
             let previous = self.windows.focused();
             self.dismiss_descendants(surface);
             self.cancel_drag(id);
+            self.layout_dirty = true;
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
             if surface.is_alive() {
@@ -508,6 +520,7 @@ impl AppState {
         };
         self.output
             .change_current_state(Some(mode), None, None, None);
+        self.layout_dirty = true;
         self.output.set_preferred(mode);
         self.windows
             .constrain_origins((size.0 as u32, size.1 as u32));
@@ -534,9 +547,7 @@ impl AppState {
 }
 
 impl BufferHandler for AppState {
-    fn buffer_destroyed(&mut self, _buffer: &wl_buffer::WlBuffer) {
-        self.dirty = true;
-    }
+    fn buffer_destroyed(&mut self, _buffer: &wl_buffer::WlBuffer) {}
 }
 
 impl CompositorHandler for AppState {
@@ -553,7 +564,21 @@ impl CompositorHandler for AppState {
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
-        self.dirty = true;
+        // Hidden content still participates in protocol/lifecycle, not output damage.
+        let mut root = surface.clone();
+        while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
+            root = parent;
+        }
+        if let Some(p) = self.popups.find_popup(&root) {
+            if let Ok(s) = smithay::desktop::find_popup_root_surface(&p) {
+                root = s;
+            }
+        }
+        self.dirty |= self.id_for(&root).is_some_and(|id| {
+            self.windows.owner(id).ok() == Some(self.windows.active())
+                && (self.windows.get(id).unwrap().0 != WindowState::Mapped
+                    || self.windows.visible().any(|(v, _)| v == id))
+        });
         let Some(id) = self.id_for(surface) else {
             self.popup_commit(surface);
             return;
@@ -573,14 +598,28 @@ impl CompositorHandler for AppState {
                     self.windows.placement_mut(id).unwrap(),
                     rect,
                 );
+                if self.windows.placement(id).unwrap().committed.floating() {
+                    if let Some(slot) = self.windows.slot(id).unwrap() {
+                        rect.x = slot.x;
+                        rect.y = slot.y;
+                    }
+                }
+                if role.layout_serial.is_some_and(|s| {
+                    interaction::committed_serial(&role.top).is_some_and(|v| v.is_no_older_than(&s))
+                }) {
+                    role.layout_serial = None;
+                }
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
+                    self.layout_dirty = true;
                     self.windows.map(id).unwrap();
                     self.output.enter(surface);
                 }
             }
             (None, WindowState::Mapped) => {
                 role.resize = None;
+                role.layout_serial = None;
+                self.layout_dirty = true;
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
                 self.output.leave(surface);
@@ -645,6 +684,7 @@ impl XdgShellHandler for AppState {
                     Role {
                         top: surface,
                         initial_serial: None,
+                        layout_serial: None,
                         resize: None,
                     },
                 );

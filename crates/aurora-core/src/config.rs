@@ -9,6 +9,7 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub keybindings: crate::bindings::Keybindings,
     pub window_management: crate::layout::Settings,
     /// Suggested initial client toplevel width in logical pixels.
     pub window_width: u32,
@@ -21,6 +22,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            keybindings: Default::default(),
             window_management: Default::default(),
             window_width: 960,
             window_height: 640,
@@ -48,6 +50,7 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.keybindings.compile().map_err(ConfigError::Binding)?;
         if !self.window_management.valid() {
             return Err(ConfigError::InvalidValue(
                 "master_ratio must be 0.05..0.95, master_count 1..256, workspace count 1..9",
@@ -75,6 +78,8 @@ impl Config {
 /// Configuration parsing, validation, and I/O errors.
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("invalid keybindings: {0}")]
+    Binding(String),
     /// The file could not be read.
     #[error("could not read configuration {path}: {source}")]
     Read {

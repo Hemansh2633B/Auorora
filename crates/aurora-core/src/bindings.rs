@@ -1,0 +1,123 @@
+//! Compile human-readable chords once, before accepting input. Match level-zero
+//! symbols so Shift+1 and Shift+j do not depend on punctuation/capitalization.
+use crate::workspace::WorkspaceId;
+use serde::Deserialize;
+use std::collections::BTreeMap;
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Keybindings {
+    pub modifier: String,
+    pub bindings: BTreeMap<String, String>,
+}
+impl Default for Keybindings {
+    fn default() -> Self {
+        Self {
+            modifier: "super".into(),
+            bindings: Default::default(),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Switch(WorkspaceId),
+    Move(WorkspaceId, bool),
+    Layout,
+    Focus(bool),
+    Reorder(bool),
+    Float,
+    Fullscreen,
+    Maximize,
+    Close,
+    Cancel,
+    Previous,
+    Populated,
+}
+pub type Table = BTreeMap<(u8, u32), Action>;
+fn mask(s: &str) -> Option<u8> {
+    Some(match s {
+        "super" => 1,
+        "shift" => 2,
+        "alt" => 4,
+        "ctrl" => 8,
+        _ => return None,
+    })
+}
+fn chord(s: &str, primary: u8) -> Result<(u8, u32), String> {
+    let lower = s.to_ascii_lowercase();
+    let mut parts = lower.split('+').collect::<Vec<_>>();
+    let last = parts.pop().unwrap();
+    let key = match last {
+        "tab" => 0xff09,
+        "escape" => 0xff1b,
+        "space" => 32,
+        "return" => 0xff0d,
+        "left" => 0xff51,
+        "up" => 0xff52,
+        "right" => 0xff53,
+        "down" => 0xff54,
+        s if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => s.as_bytes()[0] as u32,
+        _ => return Err(format!("unknown key symbol in {s}")),
+    };
+    let mut mods = 0;
+    for part in parts {
+        let m = if part == "mod" {
+            primary
+        } else {
+            mask(part).ok_or_else(|| format!("unknown modifier {part}"))?
+        };
+        if mods & m != 0 {
+            return Err(format!("duplicate modifier in {s}"));
+        }
+        mods |= m;
+    }
+    Ok((mods, key))
+}
+impl Keybindings {
+    pub fn compile(&self) -> Result<Table, String> {
+        let primary =
+            mask(&self.modifier.to_ascii_lowercase()).ok_or("invalid primary modifier")?;
+        let mut table = Table::new();
+        let mut overrides = self.bindings.clone();
+        let mut bind = |name: &str, default: &str, action| {
+            let spec = overrides.remove(name).unwrap_or_else(|| default.into());
+            if spec.is_empty() {
+                return Ok(());
+            }
+            if table.insert(chord(&spec, primary)?, action).is_some() {
+                return Err(format!("conflicting binding {name}: {spec}"));
+            }
+            Ok(())
+        };
+        for n in 1..=9 {
+            let id = WorkspaceId(n);
+            for (name, prefix, act) in [
+                ("switch", "mod", Action::Switch(id)),
+                ("move", "mod+shift", Action::Move(id, false)),
+                ("follow", "mod+alt", Action::Move(id, true)),
+            ] {
+                bind(&format!("{name}_{n}"), &format!("{prefix}+{n}"), act)?;
+            }
+        }
+        for (name, key, act) in [
+            ("layout", "mod+space", Action::Layout),
+            ("next", "mod+j", Action::Focus(true)),
+            ("cycle", "mod+tab", Action::Focus(true)),
+            ("previous", "mod+k", Action::Focus(false)),
+            ("down", "mod+shift+j", Action::Reorder(true)),
+            ("up", "mod+shift+k", Action::Reorder(false)),
+            ("float", "mod+shift+space", Action::Float),
+            ("fullscreen", "mod+f", Action::Fullscreen),
+            ("maximize", "mod+m", Action::Maximize),
+            ("close", "ctrl+q", Action::Close),
+            ("cancel", "escape", Action::Cancel),
+            ("back", "", Action::Previous),
+            ("populated", "", Action::Populated),
+        ] {
+            bind(name, key, act)?;
+        }
+        if let Some(key) = overrides.keys().next() {
+            return Err(format!("unknown binding action {key}"));
+        }
+        Ok(table)
+    }
+}
