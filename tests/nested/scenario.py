@@ -118,13 +118,18 @@ def scenario(stack, restart):
         terminal, trace = start(stack, 'weston-terminal', ['weston-terminal', '--maximized', '--shell=/bin/cat'],
                                 dict(client, WAYLAND_DEBUG='client'))
         until('maximized native terminal mapped', lambda: acknowledged_frame(trace), terminal)
+        before = log.stat().st_size
         sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=5)
         assert terminal.wait(timeout=5) == 0 and b'.close()' in trace.read_bytes()
+        until('keyboard focus restored after terminal close',
+              lambda: b'keyboard enter' in log.read_bytes()[before:], pattern)
     else:
         interaction.run(aurora.pid, command, pixels, log, lambda desc, check: until(desc, check, pattern),
                         lambda: assert_quiescent(server_log))
     command('q')
-    assert pattern.wait(timeout=5) == 0
+    status = pattern.wait(timeout=5)
+    if status != 0:
+        raise RuntimeError(f'pattern exit {status}: {log.read_text()[-1000:]}')
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
     if restart:
         ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
@@ -158,9 +163,13 @@ def terminate(signum, frame):
 
 signal.signal(signal.SIGTERM, terminate)
 try:
-    for restart in (False, True):
-        with ExitStack() as stack:
-            scenario(stack, restart)
+    rounds = int(os.environ.get('AURORA_SMOKE_ROUNDS', 1))
+    if not 1 <= rounds <= 20:
+        raise ValueError('AURORA_SMOKE_ROUNDS must be between 1 and 20')
+    for _ in range(rounds):
+        for restart in (False, True):
+            with ExitStack() as stack:
+                scenario(stack, restart)
 except BaseException:
     for log in logs:
         print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)

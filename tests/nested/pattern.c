@@ -206,6 +206,8 @@ int main(void) {
         if (cmd == 'X') {xdg_toplevel_destroy(top);top=NULL;}
         if (cmd == 'q') break;
     }
+    /* Drain outstanding seat/configure events while their referenced proxies live. */
+    assert(wl_display_roundtrip(display) >= 0);
     popup_drop();
     if (top) xdg_toplevel_destroy(top);
     xdg_surface_destroy(xdg);

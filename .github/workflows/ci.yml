@@ -54,6 +54,7 @@ jobs:
       - name: Nested XDG client and framebuffer smoke test
         env:
           PYTHON: /usr/bin/python3
+          AURORA_SMOKE_ROUNDS: 2
         run: |
           if ! scripts/test-nested-compositor.sh > "$RUNNER_TEMP/nested.log" 2>&1; then
             cat "$RUNNER_TEMP/nested.log"
