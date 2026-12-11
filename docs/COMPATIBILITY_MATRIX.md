@@ -21,3 +21,5 @@ Environment **N**: [e08d788 nested suite](https://github.com/Hemansh2633B/Auoror
 | DRM/GBM, libinput | PARTIAL D | Build, policy tests, no-seat refusal and inventory. Live modeset, GPU reset, VT switch and device loss: NOT TESTED (manual). |
 
 To reproduce, use the dependency steps from `.github/workflows/{ci,services,native}.yml`; [fault oracles](FAULT_INJECTION.md) and [release gates](RELEASE_CHECKLIST.md) distinguish simulated and physical checks. Keep results tied to a revision, not just a toolkit name.
+
+N reported GTK 3.24.41 (`-4ubuntu1.3`), GTK 4.14.5 (`+ds-0ubuntu0.10`), Qt 5.15.13 (`+dfsg-1ubuntu1`), xkbcommon 1.6.0, python-xlib 0.33 and Xwayland `2:23.2.6-1ubuntu0.8`. See [measured performance](PERFORMANCE.md) for renderer/runner and separate phase results.
