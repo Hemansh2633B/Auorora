@@ -21,9 +21,21 @@ export XDG_RUNTIME_DIR=$work
 unset WAYLAND_SOCKET
 if [[ -S $host ]]; then export WAYLAND_DISPLAY=$host; else unset WAYLAND_DISPLAY; fi
 "$bin/aurora-compositor" "${args[@]}" >"$work/compositor.log" 2>&1 & comp=$!
-for ((i=0;i<200;i++)); do [[ -S $work/wayland-0 && -S $work/aurora-control-wayland-0 ]] && break; kill -0 "$comp" 2>/dev/null || { cat "$work/compositor.log" >&2; exit 1; }; sleep .05; done
-[[ -S $work/aurora-control-wayland-0 ]] || { echo 'Timed out waiting for compositor' >&2; exit 1; }
-export WAYLAND_DISPLAY=wayland-0 XDG_CURRENT_DESKTOP=Aurora
+# Smithay chooses the first available nested socket (often wayland-1).
+# Discover it only inside the directory we just created, never on the host.
+shopt -s nullglob
+socket=
+for ((i=0;i<200;i++)); do
+  for control in "$work"/aurora-control-wayland-*; do
+    candidate=${control##*/aurora-control-}
+    if [[ -S $control && -S $work/$candidate ]]; then socket=$candidate; break; fi
+  done
+  [[ -z $socket ]] || break
+  kill -0 "$comp" 2>/dev/null || { cat "$work/compositor.log" >&2; exit 1; }
+  sleep .05
+done
+[[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora
 "$bin/aurora-shell" "${args[@]}" >"$work/shell.log" 2>&1 & shell=$!
-printf 'Aurora nested preview. Runtime and live logs: %s\nWAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=%q weston-terminal\n' "$work" "$work"
+printf 'Aurora nested preview. Runtime and live logs: %s\nWAYLAND_DISPLAY=%q XDG_RUNTIME_DIR=%q weston-terminal\n' "$work" "$socket" "$work"
 wait -n "$comp" "$shell"
