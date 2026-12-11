@@ -74,6 +74,8 @@ pub enum WindowState {
 /// Invalid transition or a reference to an unknown window.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum WindowError {
+    #[error("invalid layout settings")]
+    InvalidSettings,
     #[error("unknown workspace")]
     UnknownWorkspace,
     #[error("workspace is active or contains windows")]
@@ -376,6 +378,33 @@ impl WindowManager {
             }
         }
         Ok(())
+    }
+    pub fn configure_workspace(
+        &mut self,
+        id: WorkspaceId,
+        layout: Layout,
+        settings: Settings,
+    ) -> Result<(), WindowError> {
+        let ws = self
+            .spaces
+            .get_mut(&id)
+            .ok_or(WindowError::UnknownWorkspace)?;
+        if !settings.valid() {
+            return Err(WindowError::InvalidSettings);
+        }
+        ws.settings = settings;
+        ws.layout = layout;
+        Ok(())
+    }
+    pub fn focus_position(&mut self, position: usize) -> Result<(), WindowError> {
+        let id = self.spaces[&self.active]
+            .order
+            .iter()
+            .copied()
+            .filter(|id| self.get(*id).unwrap().0 == WindowState::Mapped)
+            .nth(position)
+            .ok_or(WindowError::InvalidTransition)?;
+        self.focus(id)
     }
     pub fn cycle_layout(&mut self) {
         let ws = self.spaces.get_mut(&self.active).unwrap();

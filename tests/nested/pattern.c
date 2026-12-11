@@ -178,7 +178,7 @@ int main(void) {
         if (!fds[1].revents) continue;
         char cmd;
         if (read(STDIN_FILENO, &cmd, 1) != 1) break;
-        if (cmd == 'H') follow_size=0;
+        if (cmd == 'H') {follow_size=0;puts("holding commits");}
         if (cmd == 'R') paint(surface,painted_w,painted_h,0);
         if (cmd == 'Y' && width_hint>0 && height_hint>0) {follow_size=1;paint(surface,width_hint,height_hint,0);}
         if (cmd == 'r') draw(224);

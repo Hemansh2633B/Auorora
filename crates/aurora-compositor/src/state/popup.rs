@@ -98,10 +98,13 @@ impl AppState {
         if let Some(PopupKind::Xdg(p)) = self.popups.find_popup(s) {
             if mapped(s) {
                 // Role creation may precede parent mapping, content may not.
-                if !p
-                    .get_parent_surface()
-                    .is_some_and(|parent| self.scene().any(|(_, s, _)| s == parent))
-                {
+                if !p.get_parent_surface().is_some_and(|parent| {
+                    self.id_for(&parent).is_some_and(|id| {
+                        self.windows
+                            .get(id)
+                            .is_ok_and(|(state, _)| state == WindowState::Mapped)
+                    }) || self.mapped_popups.contains(&parent)
+                }) {
                     let kind = PopupKind::Xdg(p);
                     if let Ok(root) = find_popup_root_surface(&kind) {
                         let _ = PopupManager::dismiss_popup(&root, &kind);

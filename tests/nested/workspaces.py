@@ -49,13 +49,14 @@ def run(stack, work, binary, runtime, start, until, quiet):
         times = list(map(int,re.findall(r'render_us=(\d+)', re.sub(r'\x1b\[[0-9;]*m','',trace.read_text()[begin:]))))
         assert times
         metrics.append(f'frame{n}_us_median={median(times)}(n={len(times)})')
-    launch(); msg(0,'H'); key('space')
+    launch(); msg(0,'H'); wait('hold initial size',lambda: 'holding commits' in clients[0][1].read_text()); key('space')
     wait('one delayed client at tile origin', lambda: at(13,13,0) and not at(400,400,0))
     wait('one requested size', lambda: 'configure 1256 776' in clients[0][1].read_text())
     msg(0,'Y'); wait('ack then full-sized SHM content', lambda: at(1267,787,0))
     frame_sample(1)
+    msg(0,'H'); wait('hold oversized master',lambda: clients[0][1].read_text().count('holding commits')==2)
     launch(); wait('master and stack separated by gap',lambda: at(697,700,0) and at(706,700,1) and pixel(700,700) not in colors)
-    msg(1,'p'); blue=(33,52,223)
+    msg(0,'Y');msg(1,'p'); blue=(33,52,223)
     wait('popup on tiled stack',lambda: pixel(730,34)==blue)
     key('shift+k'); wait('reordered popup follows parent',lambda: pixel(36,34)==blue and at(730,34,0))
     msg(1,'d'); key('shift+j'); wait('master restored',lambda: at(13,13,0) and at(706,13,1))
@@ -65,7 +66,16 @@ def run(stack, work, binary, runtime, start, until, quiet):
     mouse('mousemove',45,45,'click',1); msg(0,'g')
     wait('grab before workspace change',lambda: pixel(52,49)==blue)
     key('2'); wait('workspace switch dismisses grab',lambda: 'popup done 0' in clients[0][1].read_text() and pixel(52,49)!=blue and not at(33,33,0));msg(0,'d')
-    for i in range(3,10): key(str(i))
+    quiet(trace)
+    count=trace.read_text().count('nested frame submitted'); before=clients[0][1].stat().st_size
+    msg(0,'R');mouse('mousemove',45,45,'click',1,'key','a');time.sleep(.15)
+    assert trace.read_text().count('nested frame submitted')==count, 'hidden commit triggered a frame'
+    events=clients[0][1].read_text()[before:];assert 'button 272' not in events and 'key 30' not in events
+    key('1')
+    for i in range(3,10):
+        key('shift+'+str(i));wait(f'send to {i}',lambda: not at(33,33,0) and at(65,65,1))
+        key(str(i));wait(f'only transferred window on {i}',lambda: at(33,33,0) and not at(190,150,1))
+        key('alt+1');wait(f'follow back from {i}',lambda: at(33,33,0) and at(190,150,1))
     key('1'); wait('original members return',lambda: at(33,33,0))
     mouse('mousemove',45,45,'keydown','Super_L','mousedown',1,'mousemove',245,245)
     wait('live drag before workspace switch',lambda: at(245,245,0));mouse('key','2','mouseup',1,'keyup','Super_L');wait('drag target hidden',lambda: not at(245,245,0))
@@ -75,6 +85,7 @@ def run(stack, work, binary, runtime, start, until, quiet):
     wait('destination independent layout',lambda: at(13,13,0) and at(706,13,1))
     key('shift+space');wait('floating exception',lambda: at(65,65,1) and at(1267,787,0));key('shift+space')
     wait('exception rejoins stack',lambda: at(706,13,1));key('f');wait('tile fullscreen',lambda: at(0,0,1));key('f');wait('leave fullscreen to tile',lambda: at(706,13,1) and not at(0,0,1))
+    key('m');wait('tile maximized',lambda: at(0,0,1));key('f');wait('layered tile',lambda: 'mode 1 1' in clients[1][1].read_text());key('f');key('m');wait('restore tile after both modes',lambda: at(706,13,1) and not at(0,0,1))
     for i in range(2,10):
         launch()
         if i==4:
