@@ -90,7 +90,7 @@ with ExitStack() as stack:
     probe=Path('tests/nested/gtk_selection.py')
     def fixture(group,role,log):
         output=group.enter_context(log.open('w'))
-        proc=sp.Popen([sys.executable,probe,role],stdout=output,stdin=sp.DEVNULL)
+        proc=sp.Popen([sys.executable,probe,role],stdout=output,stdin=sp.DEVNULL,env=dict(os.environ,AURORA_WAIT_SELECTION='1'))
         def stop():
             if proc.poll() is None: proc.kill()
             proc.wait()
@@ -107,7 +107,7 @@ with ExitStack() as stack:
             wait_marker(logs/'owner','owner focused',owner);key()
             wait_marker(logs/'owner','published',owner)
             reader=fixture(clients,'reader',logs/'reader')
-            wait_marker(logs/'reader','reader focused',reader);key()
+            wait_marker(logs/'reader','both text offers ready',reader);key()
             assert reader.wait(timeout=15)==0
             timing=next(l for l in (logs/'reader').read_text().splitlines() if l.startswith('transfer batch us='))
             batches.append(int(timing.split('=')[1]))

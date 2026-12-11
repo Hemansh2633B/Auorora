@@ -37,6 +37,7 @@ if owner:
             dialog.show_all();return True
         for selection, value in [(Gdk.SELECTION_CLIPBOARD, text), (Gdk.SELECTION_PRIMARY, primary)]:
             Gtk.Clipboard.get(selection).set_text(value, -1)
+        window.get_display().sync()  # ensure both set_selection requests have reached the server
         print('published', flush=True)
         return True
     if os.environ.get('AURORA_X11_FIXTURE'):
@@ -49,7 +50,12 @@ else:
     clip_only = bool(os.environ.get('AURORA_INCR_FIXTURE'))
     start_ns = 0
     def receive(clipboard, result, name):
-        value = clipboard.read_text_finish(result)
+        try:
+            value = clipboard.read_text_finish(result)
+        except GLib.Error:
+            print('selection read failed:', name, flush=True)
+            loop.quit()
+            return
         if value != (text if name == 'clipboard' else primary):
             print('selection mismatch:', name, 'length', len(value) if value is not None else None, flush=True)
             loop.quit()
@@ -78,6 +84,16 @@ else:
     keys.connect('key-pressed', read)
     window.add_controller(keys)
     window.connect('notify::is-active', lambda *_: window.is_active() and print('reader focused', flush=True))
+    if os.environ.get('AURORA_WAIT_SELECTION'):
+        # XDG activation and wl_data_device.selection are distinct events. An
+        # active GTK window alone does not mean its MIME offer has arrived.
+        display=window.get_display()
+        selections=(display.get_clipboard(),display.get_primary_clipboard())
+        def offered(*_):
+            if window.is_active() and all(any(m.startswith('text/plain') for m in clip.get_formats().get_mime_types()) for clip in selections):
+                print('both text offers ready',flush=True)
+        for clip in selections: clip.connect('changed',offered)
+        window.connect('notify::is-active',offered)
     window.present()
 loop.run()
 sys.exit(0 if not owner and rounds == 0 else 1)
