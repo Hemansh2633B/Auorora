@@ -79,11 +79,9 @@ fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
         return None;
     }
     let mut argv = Vec::new();
+    let mut document_code = false;
     for w in words {
         match w.as_str() {
-            "%f" | "%F" | "%u" | "%U" => (),
-            "%c" => argv.push(name.to_owned()),
-            "%k" => argv.push(path.to_str()?.into()),
             "%i" => {
                 if !icon.is_empty() {
                     argv.extend(["--icon".into(), icon.into()]);
@@ -92,13 +90,30 @@ fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
             _ => {
                 let mut arg = String::new();
                 let mut it = w.chars();
+                let mut omitted = false;
                 while let Some(c) = it.next() {
-                    if c == '%' && it.next() != Some('%') {
-                        return None;
+                    if c != '%' {
+                        arg.push(c);
+                        continue;
                     }
-                    arg.push(c);
+                    match it.next()? {
+                        '%' => arg.push('%'),
+                        'c' => arg.push_str(name),
+                        'k' => arg.push_str(path.to_str()?),
+                        code @ ('f' | 'F' | 'u' | 'U') => {
+                            if document_code || (matches!(code, 'F' | 'U') && w.len() != 2) {
+                                return None;
+                            }
+                            document_code = true;
+                            omitted = true;
+                        }
+                        'd' | 'D' | 'n' | 'N' | 'v' | 'm' => omitted = true,
+                        _ => return None,
+                    }
                 }
-                argv.push(arg)
+                if !omitted || !arg.is_empty() {
+                    argv.push(arg)
+                }
             }
         }
     }
@@ -168,8 +183,9 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     if name.is_empty() {
         return None;
     }
-    let argv = args(get("Exec"), &name, get("Icon"), path)?;
+    let argv = args(get("Exec"), &name, &unescape(get("Icon"))?, path)?;
     let desc = unescape(localized("Comment"))?;
+    let wd = unescape(get("Path"))?;
     Some(App {
         search: format!(
             "{name} {} {} {desc}",
@@ -180,20 +196,26 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         name,
         description: desc,
         argv,
-        cwd: (!get("Path").is_empty()).then(|| PathBuf::from(get("Path"))),
+        cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
 pub fn discover() -> Vec<App> {
     let mut roots = vec![];
     if let Some(home) = env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
     {
         roots.push(home)
     }
     roots.extend(env::split_paths(
-        &env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
+        &env::var_os("XDG_DATA_DIRS")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
+    scan(roots)
+}
+fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
     let mut budget = 8192;
@@ -256,6 +278,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn precedence_and_metadata() {
+        let root = env::temp_dir().join(format!("aurora-entries-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let user = root.join("user");
+        let sys = root.join("global");
+        for d in [&user, &sys] {
+            fs::create_dir_all(d.join("applications/nested")).unwrap();
+        }
+        let entry="[Desktop Entry]\nType=Application\nName=Editor\nGenericName=Text Tool\nKeywords=notes;\nExec=/bin/echo --label=%c %k %f %%";
+        fs::write(sys.join("applications/nested/editor.desktop"), entry).unwrap();
+        fs::write(
+            user.join("applications/nested-editor.desktop"),
+            format!("{entry}\nHidden=true"),
+        )
+        .unwrap();
+        for (key, value) in [
+            ("NoDisplay", "true"),
+            ("TryExec", "/no/such/aurora/app"),
+            ("Type", "Link"),
+            ("Exec", "/bin/sh -c true"),
+        ] {
+            fs::write(
+                user.join(format!("applications/{key}.desktop")),
+                format!("{entry}\n{key}={value}"),
+            )
+            .unwrap();
+        }
+        fs::write(sys.join("applications/valid.desktop"), entry).unwrap();
+        let apps = scan(vec![user, sys]);
+        assert_eq!(apps.len(), 1);
+        assert!(apps[0].search.contains("notes"));
+        assert_eq!(apps[0].argv[1], "--label=Editor");
+        fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn no_shell_or_unexpanded_codes() {
         let p = Path::new("/a.desktop");
