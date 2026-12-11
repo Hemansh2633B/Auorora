@@ -47,6 +47,9 @@ def scenario(stack, restart):
     config.write_text('max_windows = 2\n')
     aurora, _ = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
     socket = until('socket', lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None), aurora)
+    # Xvfb has no window manager to assign host keyboard focus on startup.
+    sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
+           check=True, timeout=5)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)
 
@@ -109,6 +112,6 @@ try:
         with ExitStack() as stack:
             scenario(stack, restart)
 except BaseException:
-    for log in logs:
-        print(log.name, log.read_bytes()[-6000:].decode(errors='replace'), file=sys.stderr)
+    for log in reversed(logs):
+        print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)
     raise

@@ -51,7 +51,7 @@ jobs:
           if ! scripts/test-nested-compositor.sh > "$RUNNER_TEMP/nested.log" 2>&1; then
             cat "$RUNNER_TEMP/nested.log"
             # Also expose diagnostics in the checks UI without downloading runner logs.
-            detail=$(tail -c 10000 "$RUNNER_TEMP/nested.log")
+            detail=$(tail -c 3900 "$RUNNER_TEMP/nested.log")
             detail=${detail//'%'/'%25'}
             detail=${detail//$'\n'/'%0A'}
             echo "::error title=Nested test failed::$detail"
