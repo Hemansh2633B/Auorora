@@ -6,6 +6,13 @@ import subprocess
 import time
 
 
+samples = []
+
+
+def record(*parts):
+    samples.append(' '.join(map(str, parts)))
+
+
 def pss(pid):
     fields = Path(f'/proc/{pid}/smaps_rollup').read_text().splitlines()
     return int(next(s for s in fields if s.startswith('Pss:')).split()[1])
@@ -28,7 +35,7 @@ def run(pid, command, pixels, log, wait):
     wait('popup relative to parent', lambda: pixels(52, 49, blue) and pixels(48, 46, pink))
     command('n')
     wait('nested over parent popup', lambda: log.read_text().count('popup frame') >= 2 and pixels(62, 57, amber) and pixels(52, 49, blue))
-    print('::notice::two_popups_pss_kib', pss(pid), flush=True)
+    record('two_popups_pss_kib', pss(pid))
     command('t')
     wait('reposition token and nested tree follow', lambda: 'repositioned 73' in log.read_text()
          and pixels(114, 60, blue) and pixels(124, 68, amber) and pixels(52, 49, pink))
@@ -66,8 +73,8 @@ def run(pid, command, pixels, log, wait):
         if modifier:
             mouse('keyup', 'Super_L')
         dt = time.monotonic()-before[1]
-        print(f'::notice::{label}: {100*(cpu(pid)-before[0])/dt:.1f}% CPU, '
-              f'{(log.read_text().count("configure ")-before[2])/dt:.1f} configures/s over {dt:.2f}s', flush=True)
+        record(f'{label}: {100*(cpu(pid)-before[0])/dt:.1f}% CPU, '
+              f'{(log.read_text().count("configure ")-before[2])/dt:.1f} configures/s over {dt:.2f}s')
 
     drag('move', (50, 50), (100, 60), 1, True)
     wait('modifier move', lambda: pixels(134, 94, pink) and not pixels(45, 45, pink))
@@ -102,8 +109,9 @@ def run(pid, command, pixels, log, wait):
     mode('f', 'mode 0 1', True)
     mode('z', 'mode 0 0', False)
     wait('restore floating rectangle', lambda: pixels(133, 101, pink) and pixels(351, 251, green))
-    command('p')
-    wait('ungrabbed popup', lambda: pixels(152, 117, blue))
+    mouse('mousemove', 140, 110, 'click', 1)
+    command('g')
+    wait('grabbed popup before parent destruction', lambda: pixels(152, 117, blue))
     before = log.stat().st_size
     command('X')
     wait('destroy parent role while popup still exists', lambda: 'popup done 0' in log.read_text()[before:]
