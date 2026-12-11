@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# This checkout builds with Cargo. A missing .pc file is not a failed seat login.
+check_build_deps(){
+  local module
+  local -a missing=()
+  if ! command -v pkg-config >/dev/null; then
+    echo 'Missing pkg-config. On Fedora install it with: sudo dnf install pkgconf-pkg-config' >&2
+    return 1
+  fi
+  for module in wayland-server xkbcommon x11-xcb egl gl libdrm gbm libudev libinput libseat; do
+    if ! pkg-config --exists "$module"; then missing+=("pkgconfig($module)"); fi
+  done
+  if (( ${#missing[@]} )); then
+    printf 'Missing development metadata for the Cargo build. On Fedora run:\n  sudo dnf install' >&2
+    printf " '%s'" "${missing[@]}" >&2
+    printf '\nNo seat was opened. An installed Aurora RPM does not need these development packages.\n' >&2
+    return 1
+  fi
+  echo 'Native build pkg-config modules found (seat access not tested).'
+}
+if [[ $# == 1 && $1 == --check-build-deps ]]; then check_build_deps; exit; fi
 [[ ${1:-} == --take-seat && $# -le 2 ]] || { echo 'Opt-in hardware test: from an active local VT, run scripts/test-native-session.sh --take-seat [config.toml]. This modesets the display until Ctrl+C.' >&2; exit 2; }
 (( EUID != 0 )) || { echo 'Refusing root' >&2; exit 1; }
 cd "$(dirname "$0")/.."
@@ -7,7 +27,7 @@ shopt -s nullglob
 cards=(/dev/dri/card[0-9]*); events=(/dev/input/event*); ((${#cards[@]} && ${#events[@]})) || { echo 'Missing DRM card or input devices; no hardware test performed.' >&2; exit 1; }
 found=0; for f in /sys/class/drm/card*-*/status; do if grep -qx connected "$f"; then found=1; fi; done
 (( found )) || { echo 'No connected DRM connector'; exit 1; }
-pkg-config --exists libseat || { echo 'libseat development/runtime prerequisites missing'; exit 1; }
+check_build_deps
 umask 077; export AURORA_NATIVE_LOG_DIR; AURORA_NATIVE_LOG_DIR=$(mktemp -d -- "${TMPDIR:-/tmp}/aurora-hardware.XXXXXXXX"); echo "Evidence: $AURORA_NATIVE_LOG_DIR"
 { uname -srmo; pkg-config --modversion egl gbm libdrm libinput libseat; for d in /sys/class/drm/card*/device/driver; do readlink -f "$d"; done; } > "$AURORA_NATIVE_LOG_DIR/platform.txt"
 cargo run --locked -p aurora-compositor -- --backend drm --diagnose > "$AURORA_NATIVE_LOG_DIR/inventory.txt"

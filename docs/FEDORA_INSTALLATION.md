@@ -31,6 +31,10 @@ aurora-native-session --config /usr/share/aurora/examples/native.toml
 
 Binaries and supervisors go under `/usr/bin`; samples go under `/usr/share/aurora/examples`. To customize, copy a sample to `$XDG_CONFIG_HOME/aurora/config.toml` (default `~/.config/aurora/config.toml`), or pass `--config`. Installing the package never overwrites user configuration. The experimental Wayland session entry is **staged** under `/usr/share/aurora/staging/`, **not installed** into `/usr/share/wayland-sessions/`. Do not make this your only way to log in. Keep a working VT/desktop for recovery. Uninstall with `dnf remove aurora-desktop`; user-created configurations and evidence directories are yours to retain/remove.
 
+## Troubleshooting a missing libseat prerequisite
+
+The checkout’s hardware recorder builds Aurora from source. Its pkg-config check is for development metadata (`libseat.pc`), not a test of logind, seatd, or DRM permissions. Run `scripts/test-native-session.sh --check-build-deps` from the checkout without taking a seat. On Fedora, `sudo dnf install pkgconf-pkg-config 'pkgconfig(libseat)'` installs the lookup tool and the package providing that module; `pkg-config --modversion libseat` should then print a version. Install build dependencies in the **same environment** that runs Cargo. If using an installed native RPM instead, use `/usr/bin/aurora-compositor --backend drm --diagnose` directly: no Cargo or `.pc` files are required.
+
 ## Seat setup
 
 A typical Fedora login uses systemd-logind. Use a local, active graphical-capable seat and an unused VT; the nested session is the correct choice inside a running desktop. libseat selects the available backend; `LIBSEAT_BACKEND=logind` can explicitly select logind for diagnosis. A system **already configured** to authorize the user through seatd may use `LIBSEAT_BACKEND=seatd` from its local VT. A missing daemon, inactive/remote session, occupied seat or unsupported renderer is a failed precondition, not a reason to chmod device nodes, run the compositor as root or grant broad group membership.
