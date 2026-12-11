@@ -86,6 +86,7 @@ impl ClientData for ClientState {
 
 // The role is the adapter for a root wl_surface. No protocol resource enters the policy model.
 struct Role {
+    transient_for: Option<WindowId>,
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
     layout_serial: Option<Serial>,
@@ -394,7 +395,34 @@ impl AppState {
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
     pub fn scene(&self) -> Vec<Scene> {
         let mut items = self.layer_scene(true);
-        for (id, rect) in self.windows.visible() {
+        let mut stack: Vec<_> = self.windows.visible().collect();
+        if self.roles.values().any(|r| r.transient_for.is_some()) {
+            // Walk children before their parent, retaining the existing order among
+            // siblings and unrelated windows. Identical stack for pixels and input.
+            let mut children: HashMap<_, Vec<_>> = HashMap::new();
+            for entry in &stack {
+                if let Some(p) = self.roles.get(&entry.0).and_then(|r| r.transient_for) {
+                    children.entry(p).or_default().push(*entry);
+                }
+            }
+            let mut seen = HashSet::new();
+            let mut ordered = Vec::with_capacity(stack.len());
+            for entry in stack {
+                let mut todo = vec![(entry, false)];
+                while let Some((item, emit)) = todo.pop() {
+                    if emit {
+                        ordered.push(item);
+                    } else if seen.insert(item.0) {
+                        todo.push((item, true));
+                        if let Some(kids) = children.get(&item.0) {
+                            todo.extend(kids.iter().rev().map(|e| (*e, false)));
+                        }
+                    }
+                }
+            }
+            stack = ordered;
+        }
+        for (id, rect) in stack {
             let Some(out) = self.windows.output(id).ok().flatten() else {
                 continue;
             };
@@ -892,6 +920,7 @@ impl XdgShellHandler for AppState {
                 self.roles.insert(
                     id,
                     Role {
+                        transient_for: None,
                         top: surface,
                         initial_serial: None,
                         layout_serial: None,
@@ -907,6 +936,32 @@ impl XdgShellHandler for AppState {
         }
     }
 
+    fn parent_changed(&mut self, surface: ToplevelSurface) {
+        let Some(id) = self.id_for(surface.wl_surface()) else {
+            return;
+        };
+        let parent = surface
+            .parent()
+            .and_then(|p| self.id_for(&p))
+            .filter(|p| *p != id);
+        if let Some(r) = self.roles.get_mut(&id) {
+            r.transient_for = parent;
+        }
+        if let Some(parent) = parent {
+            let old = self.windows.focused();
+            if let Ok(ws) = self.windows.owner(parent) {
+                let _ = self.windows.transfer(id, ws, false);
+            }
+            if let Ok(out) = self.windows.output(parent) {
+                if self.windows.output(id).ok() != Some(out) {
+                    self.move_to(id, out);
+                }
+            }
+            self.sync_focus(old, SERIAL_COUNTER.next_serial());
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
         if let (Some(id), Configure::Toplevel(ack)) = (self.id_for(&surface), configure) {
             let role = self.roles.get_mut(&id).unwrap();

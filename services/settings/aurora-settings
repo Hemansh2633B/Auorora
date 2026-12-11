@@ -118,6 +118,7 @@ class Settings:
         display.connect('monitor-added', monitors)
         display.connect('monitor-removed', monitors)
         self.providers = providers.attach(self.pages)
+        self.window.connect('destroy', lambda *_: [p.close() for p in self.providers])
         self.mixer = Mixer(self.pages['Audio'])
         self.window.connect('destroy', self.mixer.close)
         self.pages['About'].add(Gtk.Label(xalign=0, wrap=True, label='Aurora · 0.3 development\nKernel ' +

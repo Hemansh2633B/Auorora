@@ -48,11 +48,16 @@ def window(title="Open file"):
     return proc.stdout.decode().splitlines() if proc.returncode == 0 else []
 
 
-def request(method='OpenFile', title='Open file', **extra):
+def begin(method='OpenFile', title='Open file', **extra):
     options = {'handle_token': GLib.Variant('s', 'test' + str(next(tokens))),
                'current_folder': GLib.Variant('ay', os.fsencode(path.parent) + b'\x00'), **extra}
     handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', method,
                       GLib.Variant('(ssa{sv})', ('', 'Synthetic file request', options))).unpack()
+    return handle
+
+
+def request(method='OpenFile', title='Open file', **extra):
+    handle = begin(method, title, **extra)
     win = wait('user-visible chooser', lambda: window(title))[-1]
     subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle
@@ -63,6 +68,18 @@ path.parent.mkdir()
 path.write_text('public portal integration fixture')
 scheme,=outward(front,root,'org.freedesktop.portal.Settings','Read',GLib.Variant('(ss)',('org.freedesktop.appearance','color-scheme'))).unpack()
 assert scheme==1
+# Four outstanding backend Request objects; rejecting a fifth must not close a sibling.
+handles = [begin() for _ in range(4)]
+wait('four distinct dialogs', lambda: len(window()) == 4)
+overflow = begin()
+assert wait('concurrency limit', lambda: responses.get(overflow))[0] != 0
+for i, handle in enumerate(handles):
+    outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
+    wait('only the selected request closed', lambda: len(window()) == 3-i)
+    assert not responses.get(handle) or responses[handle][0] != 0
+unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'false')]))
+assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
+assert not window()
 handle = request()
 subprocess.run(['xdotool', 'key', 'Escape'], check=True)
 assert wait('user cancelled', lambda: responses.get(handle))[0] == 1

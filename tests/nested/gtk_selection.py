@@ -1,6 +1,7 @@
 """Two processes on the nested Wayland display, not the host clipboard."""
 import os
 import sys
+import time
 
 import gi
 
@@ -19,8 +20,19 @@ window.set_default_size(180, 80)
 loop = GLib.MainLoop()
 verified = set()
 
+if os.environ.get('AURORA_INCR_FIXTURE'):
+    text='0123456789abcdef' * 65536
+
 if owner:
-    def publish(*_):
+    def publish(_,event):
+        if os.environ.get('AURORA_X11_FIXTURE') and event.keyval==Gdk.KEY_t:
+            dialog=Gtk.Dialog(title='Aurora transient fixture', transient_for=window, modal=True)
+            dialog.add_button('Dismiss',Gtk.ResponseType.CLOSE)
+            dialog.connect('response',lambda *_:dialog.destroy())
+            dialog.connect('key-press-event',lambda _,e: dialog.response(Gtk.ResponseType.CLOSE) or True if e.keyval==Gdk.KEY_Escape else False)
+            dialog.connect('focus-in-event',lambda *_:print('dialog focused',flush=True) or False)
+            dialog.connect('destroy',lambda *_:print('dialog destroyed',flush=True))
+            dialog.show_all();return True
         for selection, value in [(Gdk.SELECTION_CLIPBOARD, text), (Gdk.SELECTION_PRIMARY, primary)]:
             Gtk.Clipboard.get(selection).set_text(value, -1)
         print('published', flush=True)
@@ -31,6 +43,9 @@ if owner:
     window.connect('focus-in-event', lambda *_: print('owner focused', flush=True) or False)
     window.show_all()
 else:
+    rounds = 1 if os.environ.get('AURORA_X11_FIXTURE') else 4
+    clip_only = bool(os.environ.get('AURORA_INCR_FIXTURE'))
+    start_ns = 0
     def receive(clipboard, result, name):
         value = clipboard.read_text_finish(result)
         if value != (text if name == 'clipboard' else primary):
@@ -38,14 +53,24 @@ else:
             loop.quit()
             return
         verified.add(name)
-        if len(verified) == 2:
+        if len(verified) == (1 if clip_only else 2):
+            global rounds
+            rounds -= 1
+            if rounds:
+                verified.clear(); GLib.idle_add(request); return
+            print(f'transfer batch us={(time.monotonic_ns()-start_ns)//1000}', flush=True)
             print('both verified', flush=True)
             loop.quit()
 
-    def read(*_):
+    def request():
         display = window.get_display()
         for name, clipboard in [('clipboard', display.get_clipboard()), ('primary', display.get_primary_clipboard())]:
-            clipboard.read_text_async(None, receive, name)
+            if not clip_only or name=='clipboard': clipboard.read_text_async(None, receive, name)
+        return False
+    def read(*_):
+        global start_ns
+        if not start_ns:
+            start_ns=time.monotonic_ns(); request()
         return True
     keys = Gtk.EventControllerKey.new()
     keys.connect('key-pressed', read)
@@ -53,4 +78,4 @@ else:
     window.connect('notify::is-active', lambda *_: window.is_active() and print('reader focused', flush=True))
     window.present()
 loop.run()
-sys.exit(0 if len(verified) == 2 else 1)
+sys.exit(0 if not owner and rounds == 0 else 1)

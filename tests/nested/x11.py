@@ -23,6 +23,11 @@ def run(stack, work, binary, runtime, start, until):
     until('rootless GTK3 X11 window mapped and activated', lambda: 'owner focused' in output.read_text(), source)
     def key(keys):
         sp.run(['xdotool', 'key', keys], check=True, timeout=4)
+    key('t')
+    until('GTK X11 transient focused',lambda:'dialog focused' in output.read_text(),source)
+    dialog,=sp.check_output(['xdotool','search','--onlyvisible','--name','^Aurora transient fixture$'],env=env,text=True).splitlines()
+    assert 'window id #' in sp.check_output(['xprop','-id',dialog,'WM_TRANSIENT_FOR'],env=env,text=True)
+    key('Escape');until('transient destroyed',lambda:'dialog destroyed' in output.read_text(),source)
     key('Super_L+2'); key('Super_L+1')
     until('translated X11 window refocused on its workspace', lambda: output.read_text().count('owner focused') >= 2, source)
     key('Super_L+f')
@@ -43,6 +48,16 @@ def run(stack, work, binary, runtime, start, until):
     until('X11 destination focus', lambda: 'reader focused' in r2.read_text(), reader2)
     key('a')
     assert reader2.wait(timeout=15) == 0 and 'both verified' in r2.read_text()
+    # Focus the X client before publishing (selection writes need an actual seat serial).
+    key('Super_L+2');key('Super_L+1')
+    sp.run(['xdotool','search','--onlyvisible','--pid',str(source.pid),'windowactivate'],env=env,check=True,timeout=4)
+    key('a')
+    incr, chunks = start(stack,'x11-incr',[sys.executable,Path(__file__).with_name('x11_incr.py')],env)
+    until('INCR owner ready',lambda:'owner ready' in chunks.read_text(),incr)
+    reader3,r3=start(stack,'incr-paste',[sys.executable,probe,'reader'],dict(way,AURORA_INCR_FIXTURE='1'))
+    until('INCR destination focused',lambda:'reader focused' in r3.read_text(),reader3)
+    key('a');assert reader3.wait(timeout=15)==0, r3.read_text()
+    assert 'completed 64 chunks' in chunks.read_text()
     # Signal exactly the X server for the display allocated to this test session.
     xpid, = sp.check_output(['pgrep','-f','^Xwayland ' + env['DISPLAY'] + ' '], text=True).splitlines()
     os.kill(int(xpid), signal.SIGKILL)
