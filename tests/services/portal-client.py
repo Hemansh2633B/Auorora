@@ -59,6 +59,8 @@ def request():
 path = Path(os.environ['HOME']) / 'fixture' / 'example.txt'
 path.parent.mkdir()
 path.write_text('public portal integration fixture')
+scheme,=outward(front,root,'org.freedesktop.portal.Settings','Read',GLib.Variant('(ss)',('org.freedesktop.appearance','color-scheme'))).unpack()
+assert scheme==1
 handle = request()
 subprocess.run(['xdotool', 'key', 'Escape'], check=True)
 assert wait('user cancelled', lambda: responses.get(handle))[0] == 1

@@ -2,22 +2,33 @@
 """Aurora's interactive FileChooser implementation, not a portal frontend."""
 import os
 import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent / ("../settings" if Path(__file__).parent.name=="portal" else "aurora")))
 
 import gi
 
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gio, GLib, Gtk
+from style import install_style
+from profile_client import Preferences
 
 FRONT = 'org.freedesktop.portal.Desktop'
 NAME = 'org.freedesktop.impl.portal.desktop.aurora'
 IFACE = 'org.freedesktop.impl.portal.FileChooser'
 REQUEST = 'org.freedesktop.impl.portal.Request'
 ROOT = '/org/freedesktop/portal/desktop'
+SETTINGS='org.freedesktop.impl.portal.Settings'
 ARGS = ''.join(f'<arg type="{typ}" direction="in"/>' for typ in ('o', 's', 's', 's', 'a{sv}'))
 ARGS += '<arg type="u" direction="out"/><arg type="a{sv}" direction="out"/>'
 API = Gio.DBusNodeInfo.new_for_xml('<node><interface name="' + IFACE + '">' + ''.join(
     f'<method name="{method}">{ARGS}</method>' for method in ('OpenFile', 'SaveFile', 'SaveFiles')
 ) + '</interface><interface name="' + REQUEST + '"><method name="Close"/></interface></node>')
+
+SET_API = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.impl.portal.Settings">
+<method name="Read"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="v" direction="out"/></method>
+<method name="ReadAll"><arg type="as" direction="in"/><arg type="a{sa{sv}}" direction="out"/></method>
+<signal name="SettingChanged"><arg type="s"/><arg type="s"/><arg type="v"/></signal><property name="version" type="u" access="read"/>
+</interface></node>''')
 
 
 def result(call, code, values=None):
@@ -38,9 +49,36 @@ class Backend:
         self.bus = bus
         self.front = None
         self.pending = {}
+        self.style = None
+        self.values = {}
+        self.configure(None)
+        self.prefs = Preferences(self.configure)
+        bus.register_object(ROOT, SET_API.interfaces[0], self.settings, lambda *_: GLib.Variant('u',1),None)
         self.reg = bus.register_object(ROOT, API.interfaces[0], self.dispatch, None, None)
         self.watch = Gio.bus_watch_name_on_connection(bus, FRONT, Gio.BusNameWatcherFlags.NONE,
                                                       self.appeared, self.vanished)
+
+    def configure(self, profile):
+        shell=(profile or {}).get('shell',{})
+        color=shell.get('accent',0x85e0bd)
+        values={'color-scheme':GLib.Variant('u',{'dark':1,'light':2,'system':0}[shell.get('theme','dark')]),
+                'accent-color':GLib.Variant('(ddd)', tuple(((color>>n)&255)/255 for n in (16,8,0)))}
+        for k,v in values.items():
+            if self.front and self.values.get(k)!=v:
+                self.bus.emit_signal(self.front,ROOT,SETTINGS,'SettingChanged',GLib.Variant('(ssv)',('org.freedesktop.appearance',k,v)))
+        self.values=values
+
+    def settings(self,bus,sender,path,iface,method,args,call):
+        # Public appearance values only. Frontend may query during its own startup.
+        ns='org.freedesktop.appearance'
+        if method=='ReadAll':
+            groups,=args.unpack()
+            include=not groups or any(g==ns or (g.endswith('*') and ns.startswith(g[:-1])) for g in groups)
+            return call.return_value(GLib.Variant('(a{sa{sv}})',({ns:self.values} if include else {},)))
+        group,key=args.unpack()
+        if group!=ns or key not in self.values:
+            return call.return_dbus_error('org.freedesktop.portal.Error.NotFound','Unknown setting')
+        call.return_value(GLib.Variant('(v)',(self.values[key],)))
 
     def appeared(self, bus, name, owner):
         self.front = owner
@@ -80,6 +118,8 @@ class Backend:
                       if directory else Gtk.FileChooserAction.OPEN)
             verb = 'Save file' if save else 'Select folder' if directory else 'Open file'
             dialog = Gtk.FileChooserDialog(title='Aurora — ' + verb, action=action)
+            dialog.get_style_context().add_class('aurora-chrome')
+            if self.style is None:self.style=install_style(dialog)
             dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, verb, Gtk.ResponseType.ACCEPT)
             dialog.set_default_response(Gtk.ResponseType.ACCEPT)
             banner = Gtk.Label(label=f'{verb} · {label(app, 180) or "Local application"}\n{label(title, 180)}')

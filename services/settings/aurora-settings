@@ -5,7 +5,8 @@ import gi
 import tomlkit
 
 gi.require_version('Gtk', '3.0')
-from gi.repository import Gio, GLib, Gtk
+from gi.repository import Gio, GLib, Gtk, Gdk
+from style import install_style
 import providers
 from audio import Mixer
 
@@ -16,6 +17,7 @@ PATH = '/org/aurora/Settings1'
 class Settings:
     def __init__(self):
         self.window = Gtk.Window(title='Aurora Settings')
+        self.style=install_style(self.window)
         self.window.set_default_size(640, 490)
         self.window.connect('destroy', Gtk.main_quit)
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
@@ -33,7 +35,22 @@ class Settings:
         def field(page, title, table, key, default, low=None, high=None):
             row = Gtk.Box(spacing=8)
             row.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
-            if type(default) is bool:
+            if key in ('background','accent'):
+                widget = Gtk.ColorButton()
+                def get():
+                    c=widget.get_rgba()
+                    return (round(c.red*255)<<16) | (round(c.green*255)<<8) | round(c.blue*255)
+                def put(value):
+                    c=Gdk.RGBA();c.parse(f'#{value:06x}');widget.set_rgba(c)
+            elif key in ('theme','default_layout','panel_edge'):
+                choices={'theme':['system','light','dark'],'default_layout':['floating','master_stack','monocle'],'panel_edge':['top','bottom']}[key]
+                widget = Gtk.ComboBoxText()
+                for item in choices: widget.append_text(item)
+                get,put=widget.get_active_text,lambda v: widget.set_active(choices.index(v))
+            elif isinstance(default,float):
+                widget=Gtk.SpinButton.new_with_range(low,high,.01)
+                get,put=widget.get_value,widget.set_value
+            elif type(default) is bool:
                 widget = Gtk.Switch()
                 get, put = widget.get_active, widget.set_active
             elif low is not None:
@@ -52,6 +69,17 @@ class Settings:
         field('Notifications', 'History limit', 'notifications', 'history_limit', 64, 1, 128)
         field('Notifications', 'Normal timeout (ms)', 'notifications', 'normal_expiry_ms', 6000, 500, 60000)
         field('Appearance', 'Panel height', 'shell', 'panel_height', 36, 24, 64)
+        field('Appearance','Scheme','shell','theme','dark')
+        field('Appearance','Font family (empty uses default)','shell','font_family','')
+        field('Appearance','Accent','shell','accent',0x85e0bd)
+        field('Appearance','Background','shell','background',0x182b37)
+        field('Appearance','Panel edge','shell','panel_edge','top')
+        field('Windows','Default layout','window_management','default_layout','floating')
+        field('Windows','Master ratio','window_management','master_ratio',.55,.05,.95)
+        field('Mouse','Pointer speed','native.input','pointer_speed',0,-100,100)
+        field('Mouse','Natural scrolling','native.input','natural_scroll',False)
+        field('Mouse','Left-handed buttons','native.input','left_handed',False)
+        field('Mouse','Tap to click','native.input','tap_to_click',False)
         field('Keyboard', 'XKB layout', 'native.input', 'xkb_layout', '')
         field('Keyboard', 'XKB variant', 'native.input', 'xkb_variant', '')
         field('Keyboard', 'XKB options', 'native.input', 'xkb_options', '')

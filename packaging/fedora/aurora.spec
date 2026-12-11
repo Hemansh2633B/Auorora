@@ -21,7 +21,7 @@ The experimental session file is staged, not enabled in the login manager.
 
 %package portal
 Summary:        Interactive FileChooser backend for the Aurora session
-Requires:       python3-gobject gtk3 xdg-desktop-portal
+Requires:       python3-gobject gtk3 xdg-desktop-portal %{name}-config = %{version}-%{release}
 
 %description portal
 Optional GTK file selection backend. No screenshot or screen recording access.
@@ -85,6 +85,8 @@ mkdir -p %{buildroot}%{_bindir}
 ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
 install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
 install -Dm755 services/settings/clipboard_history.py %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
+install -Dm644 services/settings/style.py %{buildroot}%{_libexecdir}/aurora/style.py
+install -Dm644 services/settings/design.toml %{buildroot}%{_libexecdir}/aurora/design.toml
 install -Dm644 services/settings/profile_client.py %{buildroot}%{_libexecdir}/aurora/profile_client.py
 install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir}/applications/aurora-clipboard.desktop
 install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
@@ -155,6 +157,8 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_libexecdir}/aurora-config-check
 %{_libexecdir}/aurora-configd
 %dir %{_libexecdir}/aurora
+%{_libexecdir}/aurora/style.py
+%{_libexecdir}/aurora/design.toml
 %{_libexecdir}/aurora/profile_client.py
 %{_datadir}/dbus-1/services/org.aurora.Settings1.service
 

@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent / ("../settings" if Path(__file__).parent.name == "notifications" else "aurora")))
 from profile_client import Preferences
+from style import install_style
 
 import gi
 
@@ -35,6 +36,7 @@ def clean(s, n):
 
 class Center:
     def __init__(self, bus):
+        self.style=None
         self.bus = bus
         self.entries = OrderedDict()
         self.next = 1
@@ -142,9 +144,10 @@ class Center:
             self.toast_timer = GLib.timeout_add(10000 if e['critical'] else self.expiry, self.hide_toast)
         call.return_value(GLib.Variant('(u)', (ident,)))
 
-    @staticmethod
-    def window(title, panel):
+    def window(self,title, panel):
         w = Gtk.Window(title=title)
+        w.get_style_context().add_class('aurora-chrome')
+        if self.style is None:self.style=install_style(w)
         Layer.init_for_window(w)
         Layer.set_namespace(w, 'aurora-notification-center' if panel else 'aurora-toast')
         Layer.set_layer(w, Layer.Layer.OVERLAY)

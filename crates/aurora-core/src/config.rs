@@ -109,6 +109,8 @@ impl Default for OutputConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
+    pub theme: Theme,
+    pub font_family: String,
     pub panel_edge: PanelEdge,
     pub panel_height: u16,
     pub background: u32,
@@ -120,9 +122,35 @@ pub enum PanelEdge {
     Top,
     Bottom,
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+impl ShellConfig {
+    pub fn chrome_palette(&self) -> [u32; 4] {
+        #[derive(Deserialize)]
+        struct Tokens {
+            dark: [u32; 4],
+            light: [u32; 4],
+        }
+        let t: Tokens = toml::from_str(include_str!("../../../services/settings/design.toml"))
+            .expect("checked-in design tokens");
+        if self.theme == Theme::Light {
+            t.light
+        } else {
+            t.dark
+        }
+    }
+}
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
+            theme: Theme::Dark,
+            font_family: String::new(),
             panel_edge: PanelEdge::Top,
             panel_height: 36,
             background: 0x182b37,
@@ -188,6 +216,15 @@ impl Config {
             return Err(ConfigError::InvalidValue(
                 "invalid clipboard or notification bounds",
             ));
+        }
+        if self.shell.font_family.len() > 80
+            || !self
+                .shell
+                .font_family
+                .chars()
+                .all(|c| c.is_alphanumeric() || " -_".contains(c))
+        {
+            return Err(ConfigError::InvalidValue("invalid font family"));
         }
         self.native.validate()?;
         if !(1..=4).contains(&self.outputs.scale)
@@ -316,6 +353,11 @@ mod tests {
             "[shell]\npanel_height=65535",
             "[shell]\nbackground=0x1000000",
             "[shell]\npanel_edge='middle'",
+            "[shell]\nfont_family='/etc/passwd'",
+            "[privacy]\nclipboard_entries=0",
+            "[privacy]\nclipboard_max_bytes=1048576",
+            "[notifications]\nhistory_limit=129",
+            "[native.input]\npointer_speed=-101",
             "[keybindings.bindings]\nlauncher='mod+o'",
         ] {
             assert!(Config::parse(invalid).is_err(), "{invalid}");

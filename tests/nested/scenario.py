@@ -11,6 +11,7 @@ import time
 
 import interaction
 import workspaces
+import display_settings
 import desktop_session
 import x11
 from statistics import median
@@ -189,6 +190,8 @@ try:
         for restart in (False, True):
             with ExitStack() as stack:
                 scenario(stack, restart)
+    with ExitStack() as stack:
+        display_settings.run(stack, work, binary, runtime, start, until)
     if os.environ.get("AURORA_TEST_X11"):
         with ExitStack() as stack:
             x11.run(stack, work, binary, runtime, start, until)
