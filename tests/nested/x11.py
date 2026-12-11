@@ -49,9 +49,9 @@ def run(stack, work, binary, runtime, start, until):
     key('a')
     assert reader2.wait(timeout=15) == 0 and 'both verified' in r2.read_text()
     # Focus the X client before publishing (selection writes need an actual seat serial).
-    key('Super_L+2');key('Super_L+1')
-    sp.run(['xdotool','search','--onlyvisible','--pid',str(source.pid),'windowactivate'],env=env,check=True,timeout=4)
-    key('a')
+    foc, focuslog=start(stack,'x11-focus',[sys.executable,probe,'owner'],env)
+    until('new X client focused',lambda:'owner focused' in focuslog.read_text(),foc)
+    key('a');until('X input serial arrived',lambda:'published' in focuslog.read_text(),foc)
     incr, chunks = start(stack,'x11-incr',[sys.executable,Path(__file__).with_name('x11_incr.py')],env)
     until('INCR owner ready',lambda:'owner ready' in chunks.read_text(),incr)
     reader3,r3=start(stack,'incr-paste',[sys.executable,probe,'reader'],dict(way,AURORA_INCR_FIXTURE='1'))

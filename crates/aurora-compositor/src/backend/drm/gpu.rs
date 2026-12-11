@@ -217,7 +217,8 @@ impl Gpu {
                         last_kernel_stamp: None,
                     },
                 );
-                tracing::info!(connector=%p.name,?crtc,?mode,"physical output enabled");
+                let applied = Mode::from(mode);
+                tracing::info!(connector=%p.name, width_px=applied.size.w, height_px=applied.size.h,refresh_mhz=applied.refresh,?crtc,"physical output enabled");
                 Ok(())
             })();
             if let Err(e) = result {

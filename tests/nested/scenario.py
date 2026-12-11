@@ -137,6 +137,17 @@ def scenario(stack, restart):
     if status != 0:
         raise RuntimeError(f'pattern exit {status}: {log.read_text()[-1000:]}')
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
+    if not restart and os.getenv('AURORA_TEST_QT'):
+        samples=[]
+        for n in range(3):
+            qt, trace=start(stack,'qt-widget',[sys.executable,Path(__file__).with_name('qt_window.py')],dict(client,QT_QPA_PLATFORM='wayland',WAYLAND_DEBUG='client'))
+            until('Qt widget presented',lambda:acknowledged_frame(trace),qt)
+            sp.run(['xdotool','key','a'],check=True,timeout=4)
+            until('Qt native keyboard focus',lambda:b'Qt received key' in trace.read_bytes(),qt)
+            sp.run(['xdotool','key','ctrl+q'],check=True,timeout=4)
+            assert qt.wait(timeout=5)==0 and b'Qt received close' in trace.read_bytes()
+            samples.append(interaction.pss(aurora.pid))
+        interaction.record(f'Qt widget launch/close compositor PSS KiB {samples}')
     if not restart:
         env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
         probe = Path(__file__).with_name('gtk_selection.py')

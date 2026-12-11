@@ -1,6 +1,8 @@
 """Exercise actual desktop service processes; no private content, credentials or adapters."""
 from contextlib import ExitStack
 import os
+import json
+import platform
 from pathlib import Path
 import signal
 from statistics import median
@@ -44,11 +46,13 @@ with ExitStack() as stack:
         stack.callback(stop)
         return proc
 
+    launch=time.monotonic()
     comp = start('compositor', bindir/'aurora-compositor')
     deadline = time.monotonic() + 10
     while not (sockets := list(runtime.glob('aurora-control-wayland-*'))):
         assert comp.poll() is None and time.monotonic()<deadline
         time.sleep(.05)
+    ready_ms=(time.monotonic()-launch)*1000
     os.environ.update(WAYLAND_DISPLAY=sockets[0].name.removeprefix('aurora-control-'), GDK_BACKEND='wayland')
     start('shell', bindir/'aurora-shell')
     start('notification', 'services/notifications/aurora-notifications')
@@ -75,10 +79,19 @@ with ExitStack() as stack:
     time.sleep(2)
     before={k:sample(pid) for k,pid in processes.items()}
     t=time.monotonic(); time.sleep(int(sys.argv[1])); elapsed=time.monotonic()-t
+    report={'schema':1, 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
+            'compositor_to_control_ms':ready_ms,'idle_seconds':elapsed,'notify_count':len(durations),
+            'notify_median_ms':median(durations),'notify_p95_ms':sorted(durations)[121],'processes':{}}
     for k,pid in processes.items():
         pss,cpu,wake=sample(pid); prev=before[k]
+        report['processes'][k]={'pss_kib':pss,'start_pss_kib':prev[0], 'cpu_percent':100*(cpu-prev[1])/elapsed,
+                                'wakeups':wake-prev[2] if wake is not None and prev[2] is not None else None}
         print(f'::notice::{k}: {pss} KiB PSS, {100*(cpu-prev[1])/elapsed:.2f}% CPU over {elapsed:.1f}s; '
               f'wakeups={wake-prev[2] if wake is not None and prev[2] is not None else "unavailable"}')
     call(names[0],'/org/freedesktop/Notifications',names[0],'GetCapabilities')
+    report['sampled_total_pss_kib']=sum(p['pss_kib'] for p in report['processes'].values())
+    print(f"::notice::Sum of the seven measured process PSS samples: {report['sampled_total_pss_kib']} KiB")
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=6)==0
+    if output := os.environ.get('AURORA_SOAK_RESULT'):
+        Path(output).write_text(json.dumps(report, indent=2)+'\n')

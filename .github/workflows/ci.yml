@@ -25,7 +25,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri python3-pil python3-xlib python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -77,6 +77,7 @@ jobs:
         run: cargo install --locked --git https://github.com/Supreeeme/xwayland-satellite --rev 6f6b617966b81e097f60b0ab81a6aa7ada3dfff5 xwayland-satellite
       - name: Nested XDG client and framebuffer smoke test
         env:
+          AURORA_TEST_QT: 1
           AURORA_TEST_X11: 1
           PYTHON: /usr/bin/python3
           AURORA_SMOKE_ROUNDS: 2
@@ -102,10 +103,16 @@ jobs:
           retention-days: 7
       - name: Integrated desktop idle and notification burst
         env:
-          AURORA_SOAK_SECONDS: 125
+          AURORA_SOAK_SECONDS: 300
+          AURORA_SOAK_RESULT: ${{ runner.temp }}/desktop-soak.json
         run: |
           if ! scripts/soak-desktop-integration.sh >/tmp/soak 2>&1; then
             tail -c 3800 /tmp/soak | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
           cat /tmp/soak
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-soak
+          path: ${{ runner.temp }}/desktop-soak.json
+          if-no-files-found: error
