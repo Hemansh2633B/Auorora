@@ -8,6 +8,9 @@ import subprocess as sp
 import sys
 import time
 
+import interaction
+from statistics import median
+
 from PIL import Image, ImageGrab
 
 work, binary = Path(sys.argv[1]), sys.argv[2]
@@ -53,12 +56,13 @@ def start(stack, name, args, env):
 def scenario(stack, restart):
     config = work/'aurora.toml'
     config.write_text('max_windows = 2\n')
-    aurora, _ = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
+    aurora, server_log = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
     socket = until('socket', lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None), aurora)
     # Xvfb has no window manager to assign host keyboard focus on startup.
     sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
            check=True, timeout=5)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
+    print('::notice::idle_pss_kib', interaction.pss(aurora.pid), flush=True)
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)
 
     def command(c):
@@ -84,6 +88,7 @@ def scenario(stack, restart):
             ordinary, trace = start(stack, argv[0], argv, dict(client, WAYLAND_DEBUG='client'))
             until('ordinary client frame callback', lambda: acknowledged_frame(trace), ordinary)
             until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
+            print('::notice::two_windows_pss_kib', argv[0], interaction.pss(aurora.pid), flush=True)
             # Click the exposed strip of the lower window. Its content must now occlude the client.
             before = log.stat().st_size
             sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
@@ -100,11 +105,16 @@ def scenario(stack, restart):
         assert 'enter 13 13' in events or 'motion 13 13' in events
         assert 'key 30 1' in events and 'key 30 0' in events  # KEY_A
         assert 'key 16 1' not in events and 'key 16 0' not in events  # intercepted KEY_Q
+    else:
+        interaction.run(aurora.pid, command, pixels, log, lambda desc, check: until(desc, check, pattern))
     command('q')
     assert pattern.wait(timeout=5) == 0
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
     aurora.send_signal(signal.SIGINT)
     assert aurora.wait(timeout=5) == 0 and not socket.exists() and not socket.with_suffix('.lock').exists()
+    timings = sorted(map(int, re.findall(r'render_us=(\d+)', re.sub(r'\x1b\[[0-9;]*m', '', server_log.read_text()))))
+    if timings:
+        print(f'::notice::render_submit_us n={len(timings)} median={median(timings)} p95={timings[(len(timings)-1)*95//100]}', flush=True)
     print('PASS:', 'restart' if restart else 'map, frame, resize, unmap/remap, concurrent native clients, reconnect',
           'and clean teardown', flush=True)
 

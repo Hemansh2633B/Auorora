@@ -11,5 +11,6 @@ wayland-scanner private-code "$xml" "$work/protocol.c"
 cc -Wall -I"$work" tests/nested/pattern.c "$work/protocol.c" -o "$work/pattern" $(pkg-config --cflags --libs wayland-client)
 mkdir "$work/runtime"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
+export PYTHONDONTWRITEBYTECODE=1 RUST_LOG="${RUST_LOG:-info,aurora_compositor=debug}"
 export XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config" LIBGL_ALWAYS_SOFTWARE=1
 xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' "${PYTHON:-python3}" tests/nested/scenario.py "$work" "${CARGO_TARGET_DIR:-target}/debug/aurora-compositor"

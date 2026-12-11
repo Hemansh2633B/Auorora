@@ -130,7 +130,12 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
             next_frame = Instant::now() + interval;
             state.flush_resize();
+            let submitting = Instant::now();
             render_frame(&mut backend, &state, started.elapsed())?;
+            tracing::debug!(
+                render_us = submitting.elapsed().as_micros(),
+                "nested frame submitted"
+            );
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.

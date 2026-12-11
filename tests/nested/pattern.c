@@ -1,4 +1,4 @@
-/* Native xdg-shell v1 protocol probe. The driver sequences quiescent frames via stdin. */
+/* Native xdg-shell v3 protocol probe. The driver sequences quiescent frames via stdin. */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <poll.h>
@@ -18,13 +18,20 @@ static struct xdg_wm_base *shell;
 static struct wl_surface *surface;
 static int configured, framed;
 
+static struct xdg_surface *root_xdg;
+static struct xdg_toplevel *top;
+static struct wl_seat *input_seat;
+static uint32_t press_serial;
+static int request_drag, follow_size, width_hint, height_hint;
+static void paint(struct wl_surface *, int, int, uint32_t);
+
 /* Bind v1 so the listener set is fixed regardless of the host libwayland version. */
 static struct wl_keyboard *keyboard;
 static struct wl_pointer *pointer;
 static void keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int fd, uint32_t bytes) { close(fd); }
 static void enter_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
-    assert(serial && s == surface);
-    puts("keyboard enter");
+    assert(serial && s);
+    puts(s == surface ? "keyboard enter" : "popup keyboard enter");
 }
 static void leave_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { puts("keyboard leave"); }
 static void key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t ms, uint32_t code, uint32_t state) {
@@ -33,7 +40,7 @@ static void key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t ms, ui
 }
 static void mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {}
 static void enter_ptr(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
-    assert(serial && s == surface);
+    assert(serial && s);
     printf("enter %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
 }
 static void leave_ptr(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {}
@@ -42,6 +49,12 @@ static void move_ptr(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t x, w
 }
 static void button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t ms, uint32_t btn, uint32_t state) {
     assert(serial);
+    if (state) {
+        press_serial = serial;
+        if (request_drag == 1) xdg_toplevel_move(top,input_seat,serial);
+        if (request_drag == 2) xdg_toplevel_resize(top,input_seat,serial,XDG_TOPLEVEL_RESIZE_EDGE_TOP_LEFT);
+        request_drag = 0;
+    }
     printf("button %u %u\n", btn, state);
 }
 static void axis(void *d, struct wl_pointer *p, uint32_t ms, uint32_t axis, wl_fixed_t value) {}
@@ -63,21 +76,30 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 1);
     if (!strcmp(iface, "wl_seat")) {
         struct wl_seat *seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+        input_seat=seat;
         wl_seat_add_listener(seat, &seat_listener, NULL);
     }
     if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
-    if (!strcmp(iface, "xdg_wm_base")) shell = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
+    if (!strcmp(iface, "xdg_wm_base")) shell = wl_registry_bind(r, name, &xdg_wm_base_interface, 3);
 }
 static void removed(void *d, struct wl_registry *r, uint32_t n) {}
 static void ping(void *d, struct xdg_wm_base *s, uint32_t serial) { xdg_wm_base_pong(s, serial); }
 static void configure(void *d, struct xdg_surface *s, uint32_t serial) {
     xdg_surface_ack_configure(s, serial);
     configured++;
+    if (follow_size && width_hint>0 && height_hint>0) paint(surface,width_hint,height_hint,0);
 }
 static void size(void *d, struct xdg_toplevel *top, int32_t w, int32_t h, struct wl_array *states) {
     uint32_t *state;
-    int active = 0;
-    wl_array_for_each(state, states) active |= *state == XDG_TOPLEVEL_STATE_ACTIVATED;
+    width_hint=w; height_hint=h;
+    printf("configure %d %d\n",w,h);
+    int active=0, full=0, max=0;
+    wl_array_for_each(state, states) {
+        active |= *state==XDG_TOPLEVEL_STATE_ACTIVATED;
+        full |= *state==XDG_TOPLEVEL_STATE_FULLSCREEN;
+        max |= *state==XDG_TOPLEVEL_STATE_MAXIMIZED;
+    }
+    printf("mode %d %d\n",full,max);
     puts(active ? "active" : "inactive");
 }
 static void closed(void *d, struct xdg_toplevel *top) { puts("close requested"); }
@@ -91,27 +113,35 @@ static void initial(void) {
     wl_surface_commit(surface);
     while (!configured) dispatch();
 }
-static void draw(int width) {
-    int height = 96, bytes = width * height * 4;
+static void released(void *d, struct wl_buffer *b) { wl_buffer_destroy(b); }
+static const struct wl_buffer_listener buffer_events = {released};
+static const struct wl_callback_listener frame_events = {frame};
+static void paint(struct wl_surface *target, int width, int height, uint32_t color) {
+    assert(width>0 && height>0 && width<=4096 && height<=4096);
+    int bytes = width * height * 4;
     int fd = memfd_create("aurora-pattern", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, bytes));
     uint32_t *pixels = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     assert(pixels != MAP_FAILED);
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)
-            pixels[y * width + x] = y < 48 ? 0xffde3172 : 0xff21b354;
+            pixels[y * width + x] = color ? color : y < 48 ? 0xffde3172 : 0xff21b354;
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, bytes);
     struct wl_buffer *buf = wl_shm_pool_create_buffer(pool, 0, width, height, width*4, WL_SHM_FORMAT_XRGB8888);
     close(fd);
     munmap(pixels, bytes);
     wl_shm_pool_destroy(pool);
     framed = 0;
-    wl_surface_attach(surface, buf, 0, 0);
-    wl_surface_damage(surface, 0, 0, width, height);
-    wl_callback_add_listener(wl_surface_frame(surface), &(const struct wl_callback_listener){frame}, NULL);
-    wl_surface_commit(surface);
+    wl_buffer_add_listener(buf,&buffer_events,NULL);
+    wl_surface_attach(target, buf, 0, 0);
+    wl_surface_damage(target, 0, 0, width, height);
+    wl_callback_add_listener(wl_surface_frame(target), &frame_events, NULL);
+    wl_surface_commit(target);
+}
+#include "popup-probe.h"
+static void draw(int width) {
+    paint(surface,width,96,0);
     while (!framed) dispatch();
-    wl_buffer_destroy(buf);
     puts("frame");
 }
 int main(void) {
@@ -124,7 +154,8 @@ int main(void) {
     xdg_wm_base_add_listener(shell, &(const struct xdg_wm_base_listener){ping}, NULL);
     surface = wl_compositor_create_surface(compositor);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(shell, surface);
-    struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
+    root_xdg=xdg;
+    top = xdg_surface_get_toplevel(xdg);
     xdg_surface_add_listener(xdg, &(const struct xdg_surface_listener){configure}, NULL);
     xdg_toplevel_add_listener(top, &(const struct xdg_toplevel_listener){.configure=size,.close=closed}, NULL);
     assert(wl_display_roundtrip(display) >= 0 && configured == 0);
@@ -148,9 +179,26 @@ int main(void) {
             puts("unmapped");
         }
         if (cmd == 'm') { initial(); draw(128); }
+        if (cmd == 'I') follow_size=1;
+        if (cmd == 'a') {request_drag=1; puts("armed move");}
+        if (cmd == 'b') {request_drag=2; puts("armed resize");}
+        if (cmd == 'F') xdg_toplevel_set_fullscreen(top,NULL);
+        if (cmd == 'f') xdg_toplevel_unset_fullscreen(top);
+        if (cmd == 'M') xdg_toplevel_set_maximized(top);
+        if (cmd == 'z') xdg_toplevel_unset_maximized(top);
+        if (cmd == 'g' || cmd == 'p') popup_open(0,cmd=='g');
+        if (cmd == 'n') popup_open(1,1);
+        if (cmd == 't') {
+            struct xdg_positioner *p=position(0,80,26);
+            xdg_popup_reposition(pop[0].role,p,73);
+            xdg_positioner_destroy(p);
+        }
+        if (cmd == 'd') popup_drop();
+        if (cmd == 'X') {xdg_toplevel_destroy(top);top=NULL;}
         if (cmd == 'q') break;
     }
-    xdg_toplevel_destroy(top);
+    popup_drop();
+    if (top) xdg_toplevel_destroy(top);
     xdg_surface_destroy(xdg);
     wl_surface_destroy(surface);
     assert(wl_display_roundtrip(display) >= 0);
