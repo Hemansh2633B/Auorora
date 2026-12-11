@@ -2,11 +2,25 @@
 
 **A minimal, Rust-native Linux desktop environment built around Wayland.**
 
-Aurora is a planned, modular desktop environment for Linux. The project aims to combine a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and a small set of native utilities.
+Aurora is a modular desktop environment for Linux, built around a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and native utilities.
 
-> **Project status: architecture and planning**
+> **Project status: early implementation (0.0.1 prototype)**
 >
-> This repository currently contains project documentation and the existing GPL-3.0 license. The architecture, dependency choices, directory layout, milestones, and performance figures in these documents are proposals and targets. They are not evidence that the corresponding software has already been implemented or benchmarked.
+> The repository now contains a two-crate Rust workspace and a source implementation of a Smithay-based nested compositor. The workspace and compositor have not yet been compiled or exercised in this environment because Rust/Cargo and a graphical host session are unavailable. Treat the compositor as an unverified prototype, not a usable desktop release. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for exact verification results and limitations.
+
+## Build and run the prototype
+
+On Linux, install stable Rust and the native dependencies documented in [Implementation status](docs/IMPLEMENTATION_STATUS.md). Then run:
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p aurora-compositor -- --backend winit
+```
+
+Run Aurora inside an existing X11 or Wayland graphical session. It logs an auto-selected Wayland socket name; set `WAYLAND_DISPLAY` to that name in a second terminal to connect a test client. This prototype is unverified and does not include a desktop shell, direct DRM/KMS support, or broad application compatibility. Do not use it as a login session yet.
 
 ## Vision
 
@@ -21,8 +35,8 @@ The project is not intended to replace the Linux kernel, graphics drivers, or es
 | Language | Rust |
 | Platform | Linux |
 | Display protocol | Wayland-first |
-| Compositor foundation | Smithay |
-| Event loop | calloop in the compositor |
+| Compositor foundation | Smithay 0.7.0 (selected Winit nested backend) |
+| Event loop | calloop for Wayland socket/client dispatch |
 | Desktop shell | Separate Wayland client |
 | Native application toolkit | Iced is the leading candidate; validate before committing |
 | System integration | D-Bus, PipeWire, NetworkManager, systemd/logind |
@@ -50,12 +64,13 @@ The project is not intended to replace the Linux kernel, graphics drivers, or es
 | [Compatibility](docs/COMPATIBILITY.md) | Wayland protocols, Linux integration, and hardware scope |
 | [Security](docs/SECURITY.md) | Threat model and security requirements |
 | [Development](docs/DEVELOPMENT.md) | Local workflow, testing, and contribution process |
+| [Implementation status](docs/IMPLEMENTATION_STATUS.md) | Implemented source, dependencies, validation gaps, and next steps |
 | [Architecture decisions](docs/DECISIONS.md) | Recorded decisions and trade-offs |
 | [Contributing](CONTRIBUTING.md) | Contribution expectations |
 
-## Proposed workspace
+## Current workspace
 
-The intended Cargo workspace is modular. See [Architecture — Repository layout](docs/ARCHITECTURE.md#repository-layout) for the proposed tree. The directories and crates are not all present yet.
+The workspace currently contains only `crates/aurora-core` (configuration and pure window-policy types) and `crates/aurora-compositor` (the nested Wayland compositor executable). Future crates remain proposals; see [Architecture — Repository layout](docs/ARCHITECTURE.md#repository-layout).
 
 ## Development principles
 

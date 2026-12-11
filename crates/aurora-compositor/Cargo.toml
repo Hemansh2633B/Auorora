@@ -1,0 +1,23 @@
+[package]
+name = "aurora-compositor"
+description = "Aurora's nested Smithay Wayland compositor prototype"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aurora-compositor"
+path = "src/main.rs"
+
+[dependencies]
+aurora-core = { path = "../aurora-core" }
+calloop = "0.14.0"
+clap = { version = "4.5", features = ["derive"] }
+ctrlc = "3.4"
+smithay = { version = "=0.7.0", default-features = false, features = ["backend_winit", "wayland_frontend", "renderer_gl"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

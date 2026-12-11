@@ -2,9 +2,7 @@
 
 ## Status and policy
 
-This is a dependency plan, not a Cargo manifest. Exact crate versions, feature flags, MSRV requirements, and system package names must be validated when implementation begins.
-
-The upstream references were checked on 2026-12-11. They can change; use the latest compatible stable releases at implementation time, commit Cargo.lock for application/workspace builds, and document any version constraints.
+This document records both the initial implementation's selected dependencies and future candidates. The workspace manifests are the source of truth for the prototype's direct dependencies. The selected Smithay API was checked against upstream tag `v0.7.0` on 2026-12-11. A Cargo.lock still needs to be generated in a Rust-enabled environment before the workspace can be called reproducible.
 
 ## Core Rust stack
 
@@ -23,6 +21,16 @@ The upstream references were checked on 2026-12-11. They can change; use the lat
 | GUI applications | Iced | Conventional native application UI candidate | Validate before standardizing |
 | File watching | notify | Configuration/resource watching | Only if event-driven reload is needed |
 | Property testing | proptest | Layout/state-machine testing | Development dependency |
+
+## Selected for the first workspace (manifest constraints)
+
+- `smithay = 0.7.0` with `default-features = false` and `backend_winit`, `wayland_frontend`, `renderer_gl` enabled.
+- `calloop 0.14`, directly used to register the listening socket and Wayland display source.
+- `clap 4.5` (derive), `ctrlc 3.4`, `tracing 0.1`, `tracing-subscriber 0.3` (env-filter).
+- `serde 1.0`, `toml 0.8`, and `thiserror 2.0` in `aurora-core`.
+- No Tokio, libinput/udev, libseat, DRM/GBM, Vulkan, XWayland, or client-toolkit dependencies in this milestone.
+
+Smithay 0.7.0 upstream declares Rust 1.80.1 as its minimum. The workspace records that version as its MSRV floor and uses the stable channel. `backend_winit` provides the nested backend; `wayland_frontend` enables the compositor protocols; `renderer_gl` enables the GLES rendering path. Cargo has not resolved these constraints in the current environment, so exact transitive versions await a generated `Cargo.lock`.
 
 ## Compositor-specific considerations
 

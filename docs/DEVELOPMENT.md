@@ -2,9 +2,9 @@
 
 ## 1. Current repository state
 
-The initial repository documentation is being established before the software workspace. At this stage, the Cargo workspace described in the architecture is proposed and may not exist yet.
+A two-crate Rust workspace now exists with `aurora-core` and a source-level Smithay 0.7.0 nested compositor. The compositor and CI have not been built or run in the current sandbox: Rust/Cargo, pkg-config, native Wayland development packages, and a graphical host session are absent. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact environment, dependency selection, unexecuted checks, and current limitations.
 
-Do not assume a build command succeeds until its required manifest and crate have been added and the command has actually been run.
+Do not assume a build command succeeds until it has actually been run in a Rust-enabled environment. Generate and commit Cargo.lock there.
 
 ## 2. Recommended development environment
 

@@ -4,7 +4,7 @@
 
 Aurora is intended to be a complete Linux desktop environment written primarily in Rust. The design is Wayland-first and uses Smithay as a compositor building-block library.
 
-This document describes the proposed architecture. It is not a claim that these components or APIs have already been implemented. Dependency versions and API details must be checked against the selected release before implementation.
+This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace now has `aurora-core` and a source implementation of `aurora-compositor` using Smithay 0.7.0's Winit nested backend and calloop. That source has not yet been compiled or run in this environment; see [Implementation status](IMPLEMENTATION_STATUS.md) for verified facts, limitations, and the exact API/release research performed. Do not interpret the proposed component model or repository tree below as implemented.
 
 ## 2. Architectural principles
 
@@ -62,7 +62,7 @@ Use two backend stages:
 1. **Nested development backend:** run the compositor inside an existing graphical session. This makes iteration safer and keeps a failed development build from taking over the physical display.
 2. **Direct session backend:** add DRM/KMS and udev-backed operation after the nested compositor is stable. Use the session/seat APIs supplied by Smithay and the Linux environment.
 
-The nested backend is a development and test harness; it does not make Aurora an X11 desktop. Smithay's Anvil documentation is a useful reference for available development and direct-session backends.
+The nested backend is a development and test harness; it does not make Aurora an X11 desktop. The initial source implementation selects Smithay's Winit nested backend (hosted in either an X11 or Wayland session) and does not enable direct DRM/KMS. It has not yet been runtime-validated. Smithay's Anvil documentation is a useful reference for available development and direct-session backends.
 
 Do not require root for normal compositor operation. Use logind or a correctly configured seat-management service.
 
