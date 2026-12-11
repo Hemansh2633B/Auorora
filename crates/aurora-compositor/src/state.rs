@@ -96,7 +96,7 @@ impl AppState {
         running: Arc<AtomicBool>,
     ) -> Self {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
-        let xdg_shell_state = XdgShellState::new::<Self>(&display_handle);
+        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(&display_handle, []);
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new();
 
@@ -315,6 +315,8 @@ impl AppState {
                 continue;
             }
             top.with_pending_state(|state| {
+                // Activation alone is not a request to resize back to the initial suggestion.
+                state.size = None;
                 if active {
                     state.states.set(xdg_toplevel::State::Activated);
                 } else {
@@ -329,6 +331,17 @@ impl AppState {
             .map(|role| role.top.wl_surface().clone());
         self.keyboard.clone().set_focus(self, target, serial);
         self.dirty = true;
+    }
+
+    fn decline_mode_change(&self, top: &ToplevelSurface) {
+        if let Some(id) = self.id_for(top.wl_surface()) {
+            if matches!(
+                self.windows.get(id),
+                Ok((WindowState::Configured | WindowState::Mapped, _))
+            ) {
+                top.send_configure();
+            }
+        }
     }
 
     fn remove_root(&mut self, surface: &WlSurface) {
@@ -476,7 +489,10 @@ impl XdgShellHandler for AppState {
     fn ack_configure(&mut self, surface: WlSurface, configure: Configure) {
         if let (Some(id), Configure::Toplevel(ack)) = (self.id_for(&surface), configure) {
             let role = self.roles.get_mut(&id).unwrap();
-            if role.initial_serial == Some(ack.serial) {
+            if role
+                .initial_serial
+                .is_some_and(|initial| ack.serial.is_no_older_than(&initial))
+            {
                 self.windows
                     .configure(id)
                     .expect("initial configure acknowledgment");
@@ -487,6 +503,20 @@ impl XdgShellHandler for AppState {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         self.remove_root(surface.wl_surface());
+    }
+
+    // Refuse unsupported modes with an unchanged configure. Before the initial empty
+    // commit, that response must be folded into the initial configure, not sent early.
+    fn maximize_request(&mut self, top: ToplevelSurface) {
+        self.decline_mode_change(&top);
+    }
+
+    fn fullscreen_request(
+        &mut self,
+        top: ToplevelSurface,
+        _: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        self.decline_mode_change(&top);
     }
 
     fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {

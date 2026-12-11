@@ -27,6 +27,14 @@ def until(description, condition, process):
     raise TimeoutError(description)
 
 
+def acknowledged_frame(trace):
+    data = trace.read_bytes()
+    for frame in re.finditer(rb'wl_surface[@#]\d+\.frame\(new id (wl_callback[@#]\d+)\)', data):
+        if frame[1] + b'.done(' in data[frame.end():]:
+            return True
+    return False
+
+
 def start(stack, name, args, env):
     log = work / f'{len(logs)}-{name}.log'
     logs.append(log)
@@ -74,16 +82,15 @@ def scenario(stack, restart):
         Image.new('RGB', (180, 160), (28, 62, 156)).save(work/'test.png')
         for argv in (['weston-image', work/'test.png'], ['weston-simple-shm']):
             ordinary, trace = start(stack, argv[0], argv, dict(client, WAYLAND_DEBUG='client'))
-            until('ordinary client frame callback', lambda: re.search(
-                rb'wl_callback[@#]\d+\.done\(', trace.read_bytes().partition(b'.attach(')[2]), ordinary)
+            until('ordinary client frame callback', lambda: acknowledged_frame(trace), ordinary)
             until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
             # Click the exposed strip of the lower window. Its content must now occlude the client.
             before = log.stat().st_size
             sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
             until('click raises lower window', lambda: pixels(100, 90, green), pattern)
             until('activation and button routed to exposed client',
-                  lambda: all(token in log.read_bytes()[before:] for token in
-                              [b'active\n', b'keyboard enter', b'button 272 1', b'button 272 0']), pattern)
+                  lambda: all(token in b'\n' + log.read_bytes()[before:] for token in
+                              [b'\nactive\n', b'keyboard enter', b'button 272 1', b'button 272 0']), pattern)
             ordinary.kill()  # disconnect without role destruction requests
             ordinary.wait(timeout=5)
         sp.run(['xdotool', 'key', 'a', 'ctrl+q'], check=True, timeout=5)

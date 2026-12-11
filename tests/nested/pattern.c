@@ -127,6 +127,7 @@ int main(void) {
     struct xdg_toplevel *top = xdg_surface_get_toplevel(xdg);
     xdg_surface_add_listener(xdg, &(const struct xdg_surface_listener){configure}, NULL);
     xdg_toplevel_add_listener(top, &(const struct xdg_toplevel_listener){.configure=size,.close=closed}, NULL);
+    assert(wl_display_roundtrip(display) >= 0 && configured == 0);
     initial();
     draw(128);
     for (;;) {
