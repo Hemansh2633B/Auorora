@@ -69,5 +69,112 @@ impl AppState {
     }
 }
 impl ServerDndGrabHandler for AppState {}
-smithay::delegate_data_device!(AppState);
-smithay::delegate_primary_selection!(AppState);
+
+// Smithay 0.7 delegates focus policy for selection writes, but its request
+// handlers ignore set_selection.serial. Keep its transfer/offer implementation
+// and validate the input evidence before forwarding only the device requests.
+use smithay::reexports::{
+    wayland_protocols::wp::primary_selection::zv1::server::{
+        zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1 as PrimaryManager,
+        zwp_primary_selection_device_v1::{
+            Request as PrimaryRequest, ZwpPrimarySelectionDeviceV1 as Primary,
+        },
+        zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1 as PrimarySource,
+    },
+    wayland_server::{
+        delegate_dispatch, delegate_global_dispatch,
+        protocol::{
+            wl_data_device::{Request, WlDataDevice},
+            wl_data_device_manager::WlDataDeviceManager,
+        },
+        Client, DataInit, Dispatch, DisplayHandle,
+    },
+};
+use smithay::wayland::selection::{
+    data_device::{DataDeviceUserData, DataSourceUserData},
+    primary_selection::{
+        PrimaryDeviceManagerGlobalData, PrimaryDeviceUserData, PrimarySourceUserData,
+    },
+};
+impl AppState {
+    pub(super) fn remember_serial(&mut self, focus: Option<WlSurface>, serial: Serial) {
+        if let Some(surface) = focus {
+            if self.selection_serials.len() == 32 {
+                self.selection_serials.pop_front();
+            }
+            self.selection_serials
+                .push_back((surface, serial, std::time::Instant::now()));
+        }
+    }
+    fn allows_selection(&self, client: &Client, serial: u32) -> bool {
+        let serial = Serial::from(serial);
+        let owns = |s: &WlSurface| s.client().is_some_and(|c| c.id() == client.id());
+        self.host_focused
+            && self.keyboard.current_focus().as_ref().is_some_and(owns)
+            && (self.keyboard.last_enter() == Some(serial)
+                || self
+                    .selection_serials
+                    .iter()
+                    .any(|(s, n, t)| *n == serial && t.elapsed().as_secs() < 60 && owns(s)))
+    }
+}
+delegate_global_dispatch!(AppState:[WlDataDeviceManager:()]=>DataDeviceState);
+delegate_dispatch!(AppState:[WlDataDeviceManager:()]=>DataDeviceState);
+delegate_dispatch!(AppState:[WlDataSource:DataSourceUserData]=>DataDeviceState);
+impl Dispatch<WlDataDevice, DataDeviceUserData> for AppState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        device: &WlDataDevice,
+        req: Request,
+        data: &DataDeviceUserData,
+        dh: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        match &req {
+            Request::SetSelection { serial, .. } if !state.allows_selection(client, *serial) => {
+                return
+            }
+            Request::StartDrag { origin, serial, .. } => {
+                let ptr = &state.pointer;
+                if !state.host_focused
+                    || !ptr.has_grab((*serial).into())
+                    || !ptr
+                        .grab_start_data()
+                        .and_then(|v| v.focus)
+                        .is_some_and(|(s, _)| {
+                            s == *origin && s.client().is_some_and(|c| c.id() == client.id())
+                        })
+                {
+                    return;
+                }
+            }
+            _ => (),
+        }
+        <DataDeviceState as Dispatch<WlDataDevice, DataDeviceUserData, Self>>::request(
+            state, client, device, req, data, dh, init,
+        );
+    }
+}
+delegate_global_dispatch!(AppState:[PrimaryManager:PrimaryDeviceManagerGlobalData]=>PrimarySelectionState);
+delegate_dispatch!(AppState:[PrimaryManager:()]=>PrimarySelectionState);
+delegate_dispatch!(AppState:[PrimarySource:PrimarySourceUserData]=>PrimarySelectionState);
+impl Dispatch<Primary, PrimaryDeviceUserData> for AppState {
+    fn request(
+        state: &mut Self,
+        client: &Client,
+        device: &Primary,
+        req: PrimaryRequest,
+        data: &PrimaryDeviceUserData,
+        dh: &DisplayHandle,
+        init: &mut DataInit<'_, Self>,
+    ) {
+        if matches!(&req,PrimaryRequest::SetSelection{serial,..} if !state.allows_selection(client,*serial))
+        {
+            return;
+        }
+        <PrimarySelectionState as Dispatch<Primary, PrimaryDeviceUserData, Self>>::request(
+            state, client, device, req, data, dh, init,
+        );
+    }
+}

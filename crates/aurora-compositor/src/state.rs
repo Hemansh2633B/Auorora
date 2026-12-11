@@ -113,6 +113,7 @@ pub struct AppState {
     popup_grab: Option<(PopupGrab<Self>, Instant)>,
     input_token: Option<(Serial, WlSurface, Instant)>,
     dragging: Option<WindowId>,
+    selection_serials: std::collections::VecDeque<(WlSurface, Serial, Instant)>,
     client_drag: bool,
     drag_icon: Option<WlSurface>,
     pub keyboard: KeyboardHandle<Self>,
@@ -209,6 +210,7 @@ impl AppState {
             popup_grab: None,
             input_token: None,
             dragging: None,
+            selection_serials: Default::default(),
             client_drag: false,
             drag_icon: None,
             keyboard,
@@ -326,6 +328,7 @@ impl AppState {
                             return FilterResult::Forward;
                         }
                         if action != Action::Cancel
+                            || state.client_drag
                             || state.dragging.is_some()
                             || state.popup_grab.is_some()
                         {
@@ -337,6 +340,9 @@ impl AppState {
                 FilterResult::Forward
             },
         );
+        if action.is_none() {
+            self.remember_serial(keyboard.current_focus(), serial);
+        }
         if let Some(Some(act)) = action {
             self.shortcut(act, serial);
         } else if pressed && action.is_none() {
@@ -372,6 +378,7 @@ impl AppState {
         if state == ButtonState::Pressed && self.dragging.is_none() {
             self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
         }
+        self.remember_serial(pointer.current_focus(), serial);
         self.dirty |= self.popup_grab.is_some();
         pointer.button(
             self,
@@ -974,6 +981,7 @@ impl SeatHandler for AppState {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        self.selection_serials.clear();
         let dh = &self.display_handle;
         let client = focused.and_then(|surface| dh.get_client(surface.id()).ok());
         set_data_device_focus(dh, seat, client.clone());
