@@ -1,5 +1,9 @@
 # Aurora Development Roadmap
 
+## 0.3.1 qualification
+
+The [reliability audit](RELIABILITY_AUDIT.md) records what changed from main; the [compatibility matrix](COMPATIBILITY_MATRIX.md) separates exercised toolkit and service paths from untested ones. Use the [release checklist](RELEASE_CHECKLIST.md) before promoting this development build. Winit remains the default; physical display recovery and sandbox document grants are not qualified.
+
 ## 0.3 release gates
 
 Ship validated slices rather than equating D-Bus name ownership with compatibility. Current [desktop integration evidence](IMPLEMENTATION_STATUS.md) precedes wider app/hardware and denial-path testing. Screen capture remains unavailable pending an isolated compositor capability, protected-surface exclusions, trusted source selection and revocation tests. Do not advertise the login entry as stable.

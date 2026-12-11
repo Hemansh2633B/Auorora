@@ -1,5 +1,9 @@
 # Aurora
 
+## 0.3.1 reliability preview
+
+The [reliability audit](docs/RELIABILITY_AUDIT.md) records what changed from main; the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) separates exercised toolkit and service paths from untested ones. Use the [release checklist](docs/RELEASE_CHECKLIST.md) before promoting this development build. Winit remains the default; physical display recovery and sandbox document grants are not qualified.
+
 ## 0.3 desktop integration · development, not a release
 
 Aurora remains a Rust/Smithay compositor with a separate SCTK shell. Optional desktop clients add [authenticated X11](docs/XWAYLAND.md), [clipboard and drag-and-drop](docs/CLIPBOARD.md), a [notification center](docs/NOTIFICATIONS.md), [file chooser and appearance portals](docs/PORTALS.md), and [Settings](docs/SETTINGS.md). Settings talks to [PipeWire](docs/AUDIO.md), [NetworkManager](docs/NETWORK.md), [BlueZ](docs/BLUETOOTH.md), [UPower and logind](docs/POWER.md); none is reimplemented inside the compositor. See the [service architecture](docs/DBUS_ARCHITECTURE.md) and [tested scope](docs/IMPLEMENTATION_STATUS.md). **No screenshot or ScreenCast grant is implemented.**

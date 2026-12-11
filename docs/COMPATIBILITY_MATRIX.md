@@ -1,0 +1,23 @@
+# 0.3.1 development compatibility matrix
+
+PASS means the named fixture passed, **not** that all applications using the protocol work. PARTIAL means narrower evidence than the feature name. NOT TESTED means no qualifying run. No physical combination is release-qualified.
+
+Environment **N**: [e08d788 nested suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48824463672/job/150121794946), Ubuntu 24.04 x86_64, Xvfb hosting Winit/llvmpipe, Smithay 0.7.0, optional satellite `6f6b617`. Exact distribution revisions in `nested-framebuffer/packages.txt` (short-lived CI artifact). **S**: [private services](https://github.com/Hemansh2633B/Auorora/actions/runs/48825196361), Ubuntu 24.04, Xvfb, disposable session/system buses and virtual audio. **D**: [native backend](https://github.com/Hemansh2633B/Auorora/actions/runs/48825196371), no GPU/input seat. The tests in these rows are automated unless marked manual.
+
+| Client / path | Result | Evidence and limits |
+|---|---|---|
+| GTK 3 owner → GTK 4 reader | PASS N | Real focused windows, repeated UTF-8 clipboard and primary pastes larger than a pipe buffer. Not arbitrary binary formats. |
+| Qt 5 / QtWayland | PASS N | Small PyQt5 window launch, focus, key, close. Not Qt 6, IME or a Qt application suite. |
+| Weston XDG clients, layer-shell | PASS N | Map, configure, input, popup, stacking, panel and launcher pixels, shell restart; not protocol conformance certification. |
+| GTK X11 / XWayland | PARTIAL N | Cookie rejection, transient parent and dismissal, fullscreen/workspaces, restart while Wayland client remains. Generic modal policy and legacy applications not qualified. |
+| X11 selections | PARTIAL N | Small two-way clipboard/primary, forced 1 MiB X→Wayland INCR. No lifetime or throughput guarantee for a stalled bridge. See [adapter details](XWAYLAND_COMPATIBILITY.md). |
+| Wayland drag and drop | PARTIAL N | Pointer drop and Escape cancel. Target/source loss during delivery and non-GTK targets need evidence. |
+| Multiple outputs / HiDPI | PARTIAL N/D | Virtual pair and scale preview, timed rollback, killed editor; no panels at distinct physical DPIs or real GPU recreation tested. |
+| Keyboard layouts / accessibility | PARTIAL N/S | Launcher keys, named GTK field, chooser AT-SPI traversal. Full layout switching, screen-reader session and large-text walkthrough: NOT TESTED (manual). |
+| Public FileChooser / Settings portal | PARTIAL S | Real frontend and backend on private bus, Open/Save/Close, request limits, peer exit. Not a sandbox document-grant or imported-parent qualification. Screen capture unsupported. |
+| Notifications / Settings | PASS N/S | Notify burst and capabilities, bounded history, profile validation, revision conflict; not all specification hints or third-party clients. |
+| NM / BlueZ / UPower / logind / policy | PARTIAL S | Synthetic providers, name transitions, timeout and denied calls. Real radio, pairing, battery and privileged prompt: NOT TESTED (manual). |
+| PipeWire + WirePlumber | PARTIAL S | Virtual sink and mixer; no hardware audio path or session handoff validation. |
+| DRM/GBM, libinput | PARTIAL D | Build, policy tests, no-seat refusal and inventory. Live modeset, GPU reset, VT switch and device loss: NOT TESTED (manual). |
+
+To reproduce, use the dependency steps from `.github/workflows/{ci,services,native}.yml`; [fault oracles](FAULT_INJECTION.md) and [release gates](RELEASE_CHECKLIST.md) distinguish simulated and physical checks. Keep results tied to a revision, not just a toolkit name.
