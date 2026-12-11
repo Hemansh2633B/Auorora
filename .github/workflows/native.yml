@@ -16,9 +16,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Compile native compositor
         run: |
-          if ! cargo clippy --locked --workspace --all-targets -- -D warnings > /tmp/check 2>&1; then
+          if ! cargo clippy --color never --locked --workspace --all-targets -- -D warnings > /tmp/check 2>&1; then
             cat /tmp/check
-            tail -c 13000 /tmp/check | python3 -c 'import sys; print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            tail -c 4100 /tmp/check | python3 -c 'import sys; print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
       - run: cargo build --locked --workspace && cargo test --locked --workspace

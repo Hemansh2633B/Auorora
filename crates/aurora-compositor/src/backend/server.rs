@@ -31,7 +31,7 @@ pub(super) fn new(
     let display_handle = display.handle();
     let running = running_flag();
     let signal_flag = running.clone();
-    let mut event_loop = EventLoop::<AppState>::try_new()?;
+    let event_loop = EventLoop::<AppState>::try_new()?;
     let signal = event_loop.get_signal();
     ctrlc::set_handler(move || {
         signal_flag.store(false, Ordering::Relaxed);

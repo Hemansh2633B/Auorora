@@ -20,23 +20,23 @@ use smithay::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
     sync::atomic::Ordering,
     time::Instant,
 };
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[derive(Default)]
 struct Events {
     cards: BTreeMap<u64, PathBuf>,
     selected: Option<u64>,
     rescan: bool,
     reopen: bool,
-    flips: BTreeSet<crtc::Handle>,
+    flips: HashSet<crtc::Handle>,
     fault: Option<String>,
 }
-pub fn run(config: Config) -> Result<()> {
+pub fn run(config: Config) -> NativeResult<()> {
     let(session,notifier)=LibSeatSession::new().map_err(|e|format!("libseat acquisition failed: {e}; start from an active local VT under logind or an authorized seatd session"))?;
     let seat = session.seat();
     let udev = UdevBackend::new(&seat)?;

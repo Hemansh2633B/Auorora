@@ -29,7 +29,7 @@ impl Drop for Lease {
     }
 }
 pub(super) struct Gpu {
-    pub heads: BTreeMap<crtc::Handle, render::Head>,
+    pub heads: HashMap<crtc::Handle, render::Head>,
     pub renderer: GlesRenderer,
     gbm: GbmDevice<DrmDeviceFd>,
     pub drm: DrmDevice,
@@ -37,7 +37,10 @@ pub(super) struct Gpu {
 }
 impl Gpu {
     #[allow(unsafe_code)]
-    pub fn open(path: &Path, mut session: LibSeatSession) -> Result<(Self, DrmDeviceNotifier)> {
+    pub fn open(
+        path: &Path,
+        mut session: LibSeatSession,
+    ) -> NativeResult<(Self, DrmDeviceNotifier)> {
         let fd = session.open(
             path,
             OFlags::RDWR | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
@@ -55,7 +58,7 @@ impl Gpu {
         let renderer = unsafe { GlesRenderer::new(context) }?;
         Ok((
             Self {
-                heads: BTreeMap::new(),
+                heads: HashMap::new(),
                 renderer,
                 gbm,
                 drm,
@@ -64,7 +67,7 @@ impl Gpu {
             notifier,
         ))
     }
-    pub fn scan(&mut self, s: &mut AppState) -> Result<()> {
+    pub fn scan(&mut self, s: &mut AppState) -> NativeResult<()> {
         let res = self.drm.resource_handles()?;
         let mut connected = vec![];
         for h in res.connectors() {
@@ -130,7 +133,7 @@ impl Gpu {
             if self.heads.values().any(|h| h.name == p.name) {
                 continue;
             }
-            let result = (|| -> Result<()> {
+            let result = (|| -> NativeResult<()> {
                 let current = c
                     .current_encoder()
                     .and_then(|e| self.drm.get_encoder(e).ok())

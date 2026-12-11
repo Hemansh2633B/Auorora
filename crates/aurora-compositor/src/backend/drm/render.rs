@@ -91,7 +91,12 @@ pub(super) struct Head {
     pub last_flip: Option<Instant>,
 }
 impl Head {
-    pub fn render(&mut self, r: &mut GlesRenderer, s: &AppState, cursor: &Cursor) -> Result<()> {
+    pub fn render(
+        &mut self,
+        r: &mut GlesRenderer,
+        s: &AppState,
+        cursor: &Cursor,
+    ) -> NativeResult<()> {
         if !self.gate.start() {
             return Ok(());
         }
@@ -187,7 +192,7 @@ impl Head {
         }
         Ok(())
     }
-    pub fn finish(&mut self, s: &AppState, elapsed: std::time::Duration) -> Result<()> {
+    pub fn finish(&mut self, s: &AppState, elapsed: std::time::Duration) -> NativeResult<()> {
         if let Some(roots) = self.queue.frame_submitted()? {
             self.gate.complete();
             let out = &s.monitors[&self.id].output;
