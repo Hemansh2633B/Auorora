@@ -27,7 +27,7 @@ strip = "debuginfo"
 unsafe_code = "deny"
 
 [workspace.lints.clippy]
-all = "warn"
+all = { level = "warn", priority = -1 }
 module_name_repetitions = "allow"
 doc_markdown = "allow"
 missing_errors_doc = "allow"
