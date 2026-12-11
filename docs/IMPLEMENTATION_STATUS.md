@@ -28,12 +28,12 @@ The compositor uses Smithay protocol state and handlers in `state.rs`; `backend/
 
 ## Dependency versions and features
 
-- **Smithay 0.7.0** (`=0.7.0`), pinned to the upstream release tag; upstream `Cargo.toml` declares Rust 1.80.1 minimum.
+- **Smithay 0.7.0** (`=0.7.0`), pinned to the published upstream release; that release's `Cargo.toml` declares Rust 1.80.1 minimum. The repository's supplied `smithay-master.zip` is a separate upstream working-tree snapshot at commit `18f064c34da9d5d4aa32f0ba44408e5934f2475c`; its manifest reports Rust 1.88, so it is cited as reference material, not the compiled dependency.
 - Selected Smithay features: `backend_winit`, `wayland_frontend`, `renderer_gl`; Smithay default features are disabled. This avoids the unneeded direct DRM/udev/libinput, Vulkan, XWayland, and multi-renderer paths.
 - `calloop 0.14`, `clap 4.5`, `ctrlc 3.4`, `tracing 0.1`, `tracing-subscriber 0.3`, `serde 1.0`, `toml 0.8`, `thiserror 2.0`; resolved transitive versions are recorded in the committed `Cargo.lock`.
 - No Tokio dependency.
 
-Smithay references checked against the tagged upstream source: `examples/minimal.rs`, `anvil/README.md`, `anvil/src/winit.rs`, `anvil/src/state.rs`, and the Smithay 0.7.0 feature declarations. Winit was chosen over Smithay's X11-specific backend because the Winit backend can nest under either Wayland or X11 hosts and uses the same upstream-rendering pathway; it is the only advertised Aurora backend in this milestone. The Anvil implementation was used as an API and architecture reference, not copied as a compositor policy.
+Smithay references checked against the v0.7.0 release and the supplied `smithay-master.zip` snapshot (upstream commit `18f064c34da9d5d4aa32f0ba44408e5934f2475c`): `examples/minimal.rs`, `anvil/README.md`, `anvil/src/winit.rs`, `anvil/src/state.rs`, and Smithay's feature declarations. Winit was chosen over Smithay's X11-specific backend because it can nest under either Wayland or X11 hosts and uses the upstream rendering pathway; it is the only advertised Aurora backend in this milestone. The Anvil implementation was used as an API and architecture reference, not copied as a compositor policy.
 
 ## Native system dependencies
 

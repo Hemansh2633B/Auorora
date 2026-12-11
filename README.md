@@ -97,9 +97,10 @@ The initial target is an idle session with a combined persistent-process proport
 
 ## Upstream references
 
-- [Smithay v0.7.0 source](https://github.com/Smithay/smithay/tree/v0.7.0) — upstream Rust building blocks used by Aurora’s compositor; pinned in `crates/aurora-compositor/Cargo.toml`.
+- [Smithay v0.7.0 source](https://github.com/Smithay/smithay/tree/v0.7.0) — published upstream release pinned in `crates/aurora-compositor/Cargo.toml`.
 - [Smithay v0.7.0 API documentation](https://docs.rs/smithay/0.7.0/smithay/) — version-matched compositor APIs.
-- [Smithay Anvil at v0.7.0](https://github.com/Smithay/smithay/tree/v0.7.0/anvil) — upstream reference compositor consulted for backend and API patterns; Aurora’s window policy is its own.
+- [Smithay source archive in this repository](https://github.com/Hemansh2633B/Auorora/blob/main/smithay-master.zip) — the supplied source snapshot identifies upstream commit [`18f064c`](https://github.com/Smithay/smithay/commit/18f064c34da9d5d4aa32f0ba44408e5934f2475c) (2026-12-09). It was opened and consulted as source/reference material; Aurora continues to build against the published v0.7.0 crate, not a vendored copy of this moving-branch snapshot.
+- [Smithay Anvil at the archived snapshot](https://github.com/Smithay/smithay/tree/18f064c34da9d5d4aa32f0ba44408e5934f2475c/anvil) — upstream reference compositor consulted for backend and API patterns; Aurora’s window policy is its own.
 - [Smithay Client Toolkit](https://github.com/Smithay/client-toolkit) — utilities for Wayland clients.
 - [SCTK layer-shell documentation](https://docs.rs/smithay-client-toolkit/latest/smithay_client_toolkit/shell/index.html) — desktop surfaces such as panels and backgrounds.
 - [Iced](https://github.com/iced-rs/iced) — candidate Rust GUI toolkit for conventional applications.
