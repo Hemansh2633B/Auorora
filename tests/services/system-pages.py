@@ -40,7 +40,7 @@ class SystemPages(dbusmock.DBusTestCase):
             proc, obj = self.spawn_server_template(name, props or {}, stdout=subprocess.DEVNULL)
             self.addCleanup(proc.wait)
             self.addCleanup(proc.terminate)
-            return proc, dbus.Interface(obj, dbusmock.MOCK_IFACE)
+            return proc, dbus.Interface(obj, 'org.bluez.Mock' if name == 'bluez5' else dbusmock.MOCK_IFACE)
 
         for p in [network, blue, power, login]:
             expect(p, 'unavailable')

@@ -11,6 +11,8 @@ use thiserror::Error;
 pub struct Config {
     /// Missing in beta profiles; version one is backwards compatible.
     pub schema_version: u16,
+    pub privacy: Privacy,
+    pub notifications: Notifications,
     pub native: crate::native::Native,
     pub xwayland: bool,
     pub outputs: OutputConfig,
@@ -29,6 +31,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             schema_version: 1,
+            privacy: Default::default(),
+            notifications: Default::default(),
             xwayland: false,
             native: Default::default(),
             outputs: Default::default(),
@@ -42,6 +46,40 @@ impl Default for Config {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Privacy {
+    pub clipboard_entries: u8,
+    pub clipboard_max_bytes: u32,
+    pub clipboard_persist: bool,
+}
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            clipboard_entries: 16,
+            clipboard_max_bytes: 16384,
+            clipboard_persist: false,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub history_limit: u8,
+    pub normal_expiry_ms: u32,
+    pub do_not_disturb: bool,
+    pub muted_apps: Vec<String>,
+}
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            history_limit: 64,
+            normal_expiry_ms: 6000,
+            do_not_disturb: false,
+            muted_apps: Vec::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
@@ -134,6 +172,21 @@ impl Config {
         if self.schema_version != 1 {
             return Err(ConfigError::InvalidValue(
                 "unsupported configuration schema",
+            ));
+        }
+        if !(1..=32).contains(&self.privacy.clipboard_entries)
+            || !(256..=65536).contains(&self.privacy.clipboard_max_bytes)
+            || !(1..=128).contains(&self.notifications.history_limit)
+            || !(500..=60000).contains(&self.notifications.normal_expiry_ms)
+            || self.notifications.muted_apps.len() > 128
+            || self
+                .notifications
+                .muted_apps
+                .iter()
+                .any(|s| s.is_empty() || s.len() > 96 || s.chars().any(char::is_control))
+        {
+            return Err(ConfigError::InvalidValue(
+                "invalid clipboard or notification bounds",
             ));
         }
         self.native.validate()?;

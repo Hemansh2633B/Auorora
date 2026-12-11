@@ -3,6 +3,10 @@
 from collections import OrderedDict
 from datetime import datetime
 import re
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent / ("../settings" if Path(__file__).parent.name == "notifications" else "aurora")))
+from profile_client import Preferences
 
 import gi
 
@@ -37,10 +41,24 @@ class Center:
         self.muted = set()
         self.dnd = False
         self.retention = 64
+        self.expiry = 6000
+        self.preferences = Preferences(self.configure)
         self.toast = self.panel = None
         self.toast_id = self.toast_timer = 0
         for iface in API.interfaces:
             bus.register_object(PATH, iface, self.dispatch, None, None)
+
+    def configure(self, profile):
+        prefs = (profile or {}).get('notifications', {})
+        self.dnd = prefs.get('do_not_disturb', False)
+        self.expiry = prefs.get('normal_expiry_ms', 6000)
+        self.retention = prefs.get('history_limit', 64)
+        self.muted = set(prefs.get('muted_apps', []))
+        if self.dnd:
+            self.hide_toast()
+        while len(self.entries) > self.retention:
+            self.close(next(iter(self.entries)), 4, True)
+        self.refresh()
 
     def signal(self, sender, name, fmt, args):
         self.bus.emit_signal(sender, PATH, NAME, name, GLib.Variant(fmt, args))
@@ -107,7 +125,7 @@ class Center:
         while len(self.entries) > self.retention:
             self.close(next(iter(self.entries)), 4, True)
         if delay == -1:
-            delay = 0 if e['critical'] else 6000
+            delay = 0 if e['critical'] else self.expiry
         if delay:
             def expire():
                 e['timer'] = 0
@@ -121,7 +139,7 @@ class Center:
             self.toast.add(self.card(ident, e))
             self.toast_id = ident
             self.toast.show_all()
-            self.toast_timer = GLib.timeout_add(10000 if e['critical'] else 6000, self.hide_toast)
+            self.toast_timer = GLib.timeout_add(10000 if e['critical'] else self.expiry, self.hide_toast)
         call.return_value(GLib.Variant('(u)', (ident,)))
 
     @staticmethod

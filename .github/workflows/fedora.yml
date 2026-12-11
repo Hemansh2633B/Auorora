@@ -21,11 +21,11 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland}-0*.rpm
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config}-0*.rpm
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop
-          dnf remove -y aurora-desktop{,-portal,-notifications,-settings,-xwayland}
+          dnf remove -y aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config}
           test ! -e /usr/bin/aurora-settings && test ! -e /usr/libexec/aurora-portal
       - uses: actions/upload-artifact@v4
         with:
@@ -34,6 +34,7 @@ jobs:
             /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
           if-no-files-found: error

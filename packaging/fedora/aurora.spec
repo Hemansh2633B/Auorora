@@ -28,14 +28,21 @@ Optional GTK file selection backend. No screenshot or screen recording access.
 
 %package notifications
 Summary:        Optional notification toasts and center for Aurora
-Requires:       python3-gobject gtk3 gtk-layer-shell glib2
+Requires:       python3-gobject gtk3 gtk-layer-shell glib2 %{name}-config = %{version}-%{release}
 
 %description notifications
 User-session notification service with bounded, memory-only history.
 
+%package config
+Summary:        Aurora profile transaction service
+Requires:       python3-gobject
+
+%description config
+Serialized per-user TOML service with shared Rust validation.
+
 %package settings
 Summary:        Per-user Aurora settings and system device controls
-Requires:       python3-gobject gtk3 python3-tomlkit
+Requires:       python3-gobject gtk3 gtk4 python3-tomlkit %{name}-config = %{version}-%{release}
 
 %description settings
 Unprivileged graphical settings, a serialized profile service and shared Rust validator.
@@ -75,7 +82,10 @@ install -Dm644 services/settings/providers.py %{buildroot}%{_libexecdir}/aurora/
 mkdir -p %{buildroot}%{_bindir}
 ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
 install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
-install -Dm644 services/settings/*.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
+install -Dm755 services/settings/clipboard_history.py %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
+install -Dm644 services/settings/profile_client.py %{buildroot}%{_libexecdir}/aurora/profile_client.py
+install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir}/applications/aurora-clipboard.desktop
+install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
 install -Dm755 services/notifications/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
 install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
 install -Dm755 services/portal/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
@@ -127,11 +137,21 @@ target/release/aurora-compositor --backend winit --diagnose
 
 %files settings
 %license LICENSE
-%{_libexecdir}/aurora-config-check
-%{_libexecdir}/aurora-configd
-%{_libexecdir}/aurora/
+%{_libexecdir}/aurora/aurora-settings
+%{_libexecdir}/aurora/aurora-clipboard
+%{_libexecdir}/aurora/providers.py
+%{_libexecdir}/aurora/audio.py
+%{_libexecdir}/aurora/pairing.py
+%{_datadir}/applications/aurora-clipboard.desktop
 %{_bindir}/aurora-settings
 %{_datadir}/applications/aurora-settings.desktop
+
+%files config
+%license LICENSE
+%{_libexecdir}/aurora-config-check
+%{_libexecdir}/aurora-configd
+%dir %{_libexecdir}/aurora
+%{_libexecdir}/aurora/profile_client.py
 %{_datadir}/dbus-1/services/org.aurora.Settings1.service
 
 %files xwayland
