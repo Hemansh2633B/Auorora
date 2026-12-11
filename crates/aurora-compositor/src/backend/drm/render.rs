@@ -14,12 +14,15 @@ use smithay::{
             Bind,
         },
     },
-    desktop::utils::send_frames_surface_tree,
+    desktop::utils::with_surfaces_surface_tree,
     input::pointer::{CursorImageStatus, CursorImageSurfaceData},
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    reexports::wayland_server::{
+        protocol::{wl_callback::WlCallback, wl_surface::WlSurface},
+        Resource,
+    },
     render_elements,
     utils::{Point, Rectangle, Transform},
-    wayland::compositor::with_states,
+    wayland::compositor::{with_states, SurfaceAttributes},
 };
 use std::{io::Read, time::Instant};
 render_elements! {FrameElement<=GlesRenderer>;Window=CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>,Pointer=WaylandSurfaceRenderElement<GlesRenderer>,Arrow=MemoryRenderBufferRenderElement<GlesRenderer>,}
@@ -85,13 +88,7 @@ pub(super) struct Head {
     pub id: OutputId,
     pub name: String,
     pub mode: KMode,
-    pub queue: GbmBufferedSurface<
-        GbmAllocator<DrmDeviceFd>,
-        (
-            Vec<WlSurface>,
-            smithay::backend::renderer::element::RenderElementStates,
-        ),
-    >,
+    pub queue: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, Vec<(WlSurface, WlCallback)>>,
     pub damage: OutputDamageTracker,
     pub gate: FrameGate,
     pub last_flip: Option<Instant>,
@@ -190,28 +187,50 @@ impl Head {
             &elements,
             [0.055, 0.067, 0.085, 1.],
         )?;
-        if let Some(damage) = result.damage {
-            self.queue.queue_buffer(
-                Some(result.sync),
-                Some(damage.clone()),
-                (roots, result.states),
-            )?;
+        // Keep a watermark, not a mutable view of callbacks: clients may commit
+        // again between queue and vblank. A lost/revoked flip leaves callbacks
+        // in the surface state so the rebuilt renderer can complete them.
+        let mut callbacks = Vec::new();
+        for root in roots {
+            with_surfaces_surface_tree(&root, |w, d| {
+                if result.states.element_was_presented(Id::from(w)) {
+                    if let Some(last) = d
+                        .cached_state
+                        .get::<SurfaceAttributes>()
+                        .current()
+                        .frame_callbacks
+                        .last()
+                    {
+                        callbacks.push((w.clone(), last.clone()));
+                    }
+                }
+            });
+        }
+        if result.damage.is_some() || !callbacks.is_empty() {
+            self.queue
+                .queue_buffer(Some(result.sync), result.damage.cloned(), callbacks)?;
             self.gate.queued();
             self.queued_at = Some(Instant::now());
             tracing::debug!(output=%self.name,submit_us=start.elapsed().as_micros(),"queued KMS frame");
         }
         Ok(())
     }
-    pub fn finish(&mut self, s: &AppState, elapsed: std::time::Duration) -> NativeResult<()> {
-        if let Some((roots, states)) = self.queue.frame_submitted()? {
+    pub fn finish(&mut self, elapsed: std::time::Duration) -> NativeResult<()> {
+        if let Some(callbacks) = self.queue.frame_submitted()? {
             self.gate.complete();
             self.queued_at = None;
-            let out = &s.monitors[&self.id].output;
-            for w in roots {
-                send_frames_surface_tree(&w, out, elapsed, None, |w, _| {
-                    states
-                        .element_was_presented(Id::from(w))
-                        .then(|| out.clone())
+            for (w, last) in callbacks {
+                if !w.is_alive() {
+                    continue;
+                }
+                with_states(&w, |d| {
+                    let mut attributes = d.cached_state.get::<SurfaceAttributes>();
+                    let pending = &mut attributes.current().frame_callbacks;
+                    if let Some(index) = pending.iter().position(|cb| cb == &last) {
+                        for cb in pending.drain(..=index) {
+                            cb.done(elapsed.as_millis() as u32);
+                        }
+                    }
                 });
             }
             let now = Instant::now();

@@ -255,7 +255,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             if let Some(g) = card.as_mut() {
                 for c in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
-                        h.finish(&state, started.elapsed())?;
+                        h.finish(started.elapsed())?;
                     }
                 }
                 if e.rescan {
