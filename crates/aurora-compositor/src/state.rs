@@ -1,7 +1,7 @@
 mod interaction;
 mod popup;
 use aurora_core::floating::{Direction, Drag, Modes, Placement};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicBool, Arc};
 use std::time::Instant;
 
@@ -92,9 +92,11 @@ pub struct AppState {
     pub output: Output,
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
+    pressed_buttons: HashSet<u32>,
+    mapped_popups: HashSet<WlSurface>,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
-    suppressed_close_key: Option<Keycode>,
+    suppressed_key: Option<Keycode>,
     pub config: Config,
     pub running: Arc<AtomicBool>,
     pub dirty: bool,
@@ -165,9 +167,11 @@ impl AppState {
             output,
             windows: WindowManager::new(config.max_windows),
             roles: HashMap::new(),
+            pressed_buttons: HashSet::new(),
+            mapped_popups: HashSet::new(),
             pointer_time: None,
             pointer_target: None,
-            suppressed_close_key: None,
+            suppressed_key: None,
             config,
             running,
             dirty: true,
@@ -185,8 +189,10 @@ impl AppState {
                 let keyboard = self.keyboard.clone();
                 let keycode = event.key_code();
                 let key_state = event.state();
-                let was_suppressed = self.suppressed_close_key == Some(keycode);
+                let was_suppressed = self.suppressed_key == Some(keycode);
                 let mut close_focused = false;
+                let mut cancel = false;
+                let grabbing = self.dragging.is_some() || self.popup_grab.is_some();
                 let serial = SERIAL_COUNTER.next_serial();
                 keyboard.input::<(), _>(
                     self,
@@ -195,7 +201,13 @@ impl AppState {
                     serial,
                     event.time_msec(),
                     |_, modifiers, key| {
-                        if modifiers.ctrl
+                        if grabbing
+                            && key.modified_sym().raw() == keysyms::KEY_Escape
+                            && key_state == KeyState::Pressed
+                        {
+                            cancel = true;
+                            FilterResult::Intercept(())
+                        } else if modifiers.ctrl
                             && key.modified_sym().raw() == keysyms::KEY_q
                             && key_state == KeyState::Pressed
                         {
@@ -208,15 +220,21 @@ impl AppState {
                         }
                     },
                 );
-                if key_state == KeyState::Pressed && !close_focused {
+                if cancel {
+                    if let Some(id) = self.dragging {
+                        self.cancel_drag(id);
+                    }
+                    self.cancel_popup_grab();
+                }
+                if key_state == KeyState::Pressed && !close_focused && !cancel {
                     self.input_token = keyboard
                         .current_focus()
                         .map(|s| (serial, s, Instant::now()));
                 }
-                if close_focused {
-                    self.suppressed_close_key = Some(keycode);
+                if close_focused || cancel {
+                    self.suppressed_key = Some(keycode);
                 } else if was_suppressed && key_state == KeyState::Released {
-                    self.suppressed_close_key = None;
+                    self.suppressed_key = None;
                 }
                 if close_focused {
                     if let Some(role) = self.windows.focused().and_then(|id| self.roles.get(&id)) {
@@ -230,6 +248,11 @@ impl AppState {
                 self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
+                if event.state() == ButtonState::Pressed {
+                    self.pressed_buttons.insert(event.button_code());
+                } else if !self.pressed_buttons.remove(&event.button_code()) {
+                    return;
+                }
                 let serial = SERIAL_COUNTER.next_serial();
                 let pointer = self.pointer.clone();
                 if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
@@ -291,7 +314,7 @@ impl AppState {
             .flat_map(|(id, root, loc)| {
                 let root_origin = loc - surface_geometry(root).loc;
                 PopupManager::popups_for_surface(root)
-                    .filter(|(p, _)| mapped(p.wl_surface()))
+                    .filter(|(p, _)| self.mapped_popups.contains(p.wl_surface()))
                     .map(move |(p, offset)| {
                         (
                             id,
@@ -348,6 +371,10 @@ impl AppState {
 
     fn sync_focus(&mut self, previous: Option<WindowId>, serial: Serial) {
         let current = self.windows.focused();
+        if previous != current {
+            self.cancel_popup_grab();
+            self.input_token = None;
+        }
         if previous == current {
             return;
         }
@@ -367,6 +394,8 @@ impl AppState {
                 // Activation alone is not a request to resize back to the initial suggestion.
                 if !state.states.contains(xdg_toplevel::State::Resizing)
                     && self.roles[&id].placement.requested.floating()
+                    && self.roles[&id].placement.committed.floating()
+                    && self.roles[&id].resize.is_none()
                 {
                     state.size = None;
                 }
@@ -415,6 +444,18 @@ impl AppState {
         self.output.set_preferred(mode);
         self.windows
             .constrain_origins((size.0 as u32, size.1 as u32));
+        for (id, role) in &self.roles {
+            if !role.placement.requested.floating()
+                && self
+                    .windows
+                    .get(*id)
+                    .is_ok_and(|(s, _)| s == WindowState::Mapped)
+            {
+                role.top.with_pending_state(|s| s.size = Some(size.into()));
+                role.top.send_pending_configure();
+            }
+            self.reactive_popups(role.top.wl_surface());
+        }
         self.dirty = true;
     }
 
@@ -603,7 +644,8 @@ impl XdgShellHandler for AppState {
     ) {
         self.reposition(surface, positioner, token);
     }
-    fn popup_destroyed(&mut self, _: PopupSurface) {
+    fn popup_destroyed(&mut self, p: PopupSurface) {
+        self.mapped_popups.remove(p.wl_surface());
         self.dirty = true;
     }
 }

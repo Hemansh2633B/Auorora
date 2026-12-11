@@ -212,13 +212,29 @@ impl AppState {
     }
     pub fn host_blur(&mut self) {
         self.input_token = None;
+        let time = self.pointer_time.unwrap_or(0);
+        // Winit need not send releases after the host loses focus. Balance Smithay's
+        // pressed set and ignore subsequent unmatched host releases.
+        let buttons = std::mem::take(&mut self.pressed_buttons);
         if let Some(id) = self.dragging {
             self.cancel_drag(id);
         }
+        for button in buttons {
+            self.pointer.clone().button(
+                self,
+                &ButtonEvent {
+                    button,
+                    state: ButtonState::Released,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+        }
+        self.pointer.clone().frame(self);
         self.cancel_popup_grab();
         let keyboard = self.keyboard.clone();
         for code in keyboard.pressed_keys() {
-            let hidden = self.suppressed_close_key == Some(code);
+            let hidden = self.suppressed_key == Some(code);
             keyboard.input::<(), _>(
                 self,
                 code,
@@ -234,7 +250,7 @@ impl AppState {
                 },
             );
         }
-        self.suppressed_close_key = None;
+        self.suppressed_key = None;
     }
     pub fn flush_resize(&self) {
         if let Some(role) = self.dragging.and_then(|id| self.roles.get(&id)) {
@@ -259,7 +275,7 @@ impl PointerGrab<AppState> for WindowGrab {
         &mut self,
         data: &mut AppState,
         handle: &mut Inner<'_>,
-        _: Option<PointerTarget>,
+        _: Option<super::PointerTarget>,
         event: &MotionEvent,
     ) {
         handle.motion(data, None, event);
@@ -326,7 +342,7 @@ impl PointerGrab<AppState> for WindowGrab {
         &mut self,
         _: &mut AppState,
         _: &mut Inner<'_>,
-        _: Option<PointerTarget>,
+        _: Option<super::PointerTarget>,
         _: &RelativeMotionEvent,
     ) {
     }

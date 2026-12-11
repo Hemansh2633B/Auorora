@@ -16,7 +16,7 @@ impl AppState {
         let (_, rect) = self.windows.get(self.id_for(&root)?).ok()?;
         let origin = Point::from((rect.x, rect.y)) + get_popup_toplevel_coords(&kind);
         Some(Rectangle::new(
-            (0 - origin.x, 0 - origin.y).into(),
+            (-origin.x, -origin.y).into(),
             self.output_size().into(),
         ))
     }
@@ -24,7 +24,9 @@ impl AppState {
     pub(super) fn track_popup(&mut self, p: PopupSurface, pos: PositionerState) {
         // Validate the immediate parent before walking any protocol-supplied chain.
         let parent = p.get_parent_surface();
-        if !self.scene().any(|(_, s, _)| Some(s) == parent) {
+        if self.xdg_shell_state.popup_surfaces().len() > 64
+            || !self.scene().any(|(_, s, _)| Some(s) == parent)
+        {
             p.send_popup_done();
             return;
         }
@@ -71,7 +73,17 @@ impl AppState {
         self.popups.commit(s);
         if let Some(PopupKind::Xdg(p)) = self.popups.find_popup(s) {
             if mapped(s) {
-                p.ensure_configured();
+                if p.ensure_configured() && self.mapped_popups.insert(s.clone()) {
+                    self.output.enter(s);
+                }
+            } else if self.mapped_popups.remove(s) {
+                self.output.leave(s);
+                let kind = PopupKind::Xdg(p);
+                if let Ok(root) = find_popup_root_surface(&kind) {
+                    let _ = PopupManager::dismiss_popup(&root, &kind);
+                }
+                self.cancel_popup_grab();
+                return;
             } else if !p.is_initial_configure_sent() {
                 let _ = p.send_configure();
             }
@@ -81,7 +93,13 @@ impl AppState {
         }
     }
     pub(super) fn dismiss_descendants(&mut self, root: &WlSurface) {
-        self.cancel_popup_grab();
+        if self
+            .popup_grab
+            .as_ref()
+            .is_some_and(|(g, _)| g.keyboard_grab_start_data().focus.as_ref() == Some(root))
+        {
+            self.cancel_popup_grab();
+        }
         for (p, _) in PopupManager::popups_for_surface(root) {
             if root.is_alive() {
                 let _ = PopupManager::dismiss_popup(root, &p);
@@ -118,7 +136,7 @@ impl AppState {
             return;
         };
         let grab = grab.clone();
-        if grab.has_ended() {
+        if grab.has_ended() || grab.current_grab() == grab.keyboard_grab_start_data().focus {
             self.popup_grab = None;
             self.clear_popup_handles();
             return;
