@@ -134,6 +134,7 @@ static void paint(struct wl_surface *target, int width, int height, uint32_t col
     wl_shm_pool_destroy(pool);
     framed = 0;
     wl_buffer_add_listener(buf,&buffer_events,NULL);
+    if (target==surface) xdg_surface_set_window_geometry(root_xdg,0,0,width,height);
     wl_surface_attach(target, buf, 0, 0);
     wl_surface_damage(target, 0, 0, width, height);
     wl_callback_add_listener(wl_surface_frame(target), &frame_events, target);
@@ -180,6 +181,11 @@ int main(void) {
             puts("unmapped");
         }
         if (cmd == 'm') { initial(); draw(128); }
+        if (cmd == 'o' || cmd == 'O') {
+            if (cmd=='o') xdg_surface_set_window_geometry(root_xdg,6,4,120,88);
+            else xdg_surface_set_window_geometry(root_xdg,0,0,128,96);
+            wl_surface_commit(surface);
+        }
         if (cmd == 'I') follow_size=1;
         if (cmd == 'a') {request_drag=1; puts("armed move");}
         if (cmd == 'b') {request_drag=2; puts("armed resize");}

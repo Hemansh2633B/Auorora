@@ -27,14 +27,17 @@ def mouse(*args):
     subprocess.run(['xdotool', *map(str, args)], check=True, timeout=8)
 
 
-def run(pid, command, pixels, log, wait):
+def run(pid, command, pixels, log, wait, assert_quiescent):
     pink, green = (222, 49, 114), (33, 179, 84)
     blue, amber = (33, 52, 223), (255, 188, 17)
+    command('o')
+    wait('paint extends beyond declared window geometry', lambda: pixels(27, 29, pink))
     mouse('mousemove', 45, 45, 'click', 1)
     command('g')
     wait('popup relative to parent', lambda: pixels(52, 49, blue) and pixels(48, 46, pink))
     command('n')
     wait('nested over parent popup', lambda: log.read_text().count('popup frame') >= 2 and pixels(62, 57, amber) and pixels(52, 49, blue))
+    assert_quiescent()
     record('two_popups_pss_kib', pss(pid))
     command('t')
     wait('reposition token and nested tree follow', lambda: 'repositioned 73' in log.read_text()
@@ -47,7 +50,7 @@ def run(pid, command, pixels, log, wait):
     command('v')
     wait('invalid serial dismissed without mapping', lambda: 'popup done 0' in log.read_text()[before:]
          and 'popup geometry' not in log.read_text()[before:])
-    command('dI')
+    command('dOI')
 
     # Abort one live move by moving X11 keyboard focus off the Winit window.
     root = re.search(r'Window id: (0x[0-9a-f]+)', subprocess.check_output(

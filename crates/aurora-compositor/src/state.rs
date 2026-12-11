@@ -716,8 +716,7 @@ impl XdgShellHandler for AppState {
         self.reposition(surface, positioner, token);
     }
     fn popup_destroyed(&mut self, p: PopupSurface) {
-        self.mapped_popups.retain(|s| s != p.wl_surface());
-        self.dirty = true;
+        self.remove_popup(p);
     }
 }
 

@@ -25,7 +25,9 @@ impl AppState {
         // Validate the immediate parent before walking any protocol-supplied chain.
         let parent = p.get_parent_surface();
         if self.xdg_shell_state.popup_surfaces().len() > 64
-            || !self.scene().any(|(_, s, _)| Some(s) == parent)
+            || !parent.is_some_and(|parent| {
+                self.id_for(&parent).is_some() || self.popups.find_popup(&parent).is_some()
+            })
         {
             p.send_popup_done();
             return;
@@ -69,10 +71,43 @@ impl AppState {
             }
         }
     }
+    /// Smithay drops a dead parent's subtree during cleanup. Notify still-live
+    /// children first; they may outlive their parent's role during teardown.
+    pub(super) fn remove_popup(&mut self, p: PopupSurface) {
+        self.mapped_popups.retain(|s| s != p.wl_surface());
+        if let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(p.clone())) {
+            let mut orphaned = false;
+            for child in self.xdg_shell_state.popup_surfaces() {
+                if child.alive() && child.get_parent_surface().as_ref() == Some(p.wl_surface()) {
+                    let _ = PopupManager::dismiss_popup(&root, &PopupKind::Xdg(child.clone()));
+                    orphaned = true;
+                }
+            }
+            if orphaned
+                && self.popup_grab.as_ref().is_some_and(|(g, _)| {
+                    g.keyboard_grab_start_data().focus.as_ref() == Some(&root)
+                })
+            {
+                self.cancel_popup_grab();
+            }
+        }
+        self.dirty = true;
+    }
     pub(super) fn popup_commit(&mut self, s: &WlSurface) {
         self.popups.commit(s);
         if let Some(PopupKind::Xdg(p)) = self.popups.find_popup(s) {
             if mapped(s) {
+                // Role creation may precede parent mapping, content may not.
+                if !p
+                    .get_parent_surface()
+                    .is_some_and(|parent| self.scene().any(|(_, s, _)| s == parent))
+                {
+                    let kind = PopupKind::Xdg(p);
+                    if let Ok(root) = find_popup_root_surface(&kind) {
+                        let _ = PopupManager::dismiss_popup(&root, &kind);
+                    }
+                    return;
+                }
                 if p.ensure_configured() && !self.mapped_popups.contains(s) {
                     self.mapped_popups.push(s.clone());
                     self.output.enter(s);
@@ -87,6 +122,11 @@ impl AppState {
                 self.cancel_popup_grab();
                 return;
             } else if !p.is_initial_configure_sent() {
+                if let Some(area) = self.popup_target(&p) {
+                    p.with_pending_state(|s| {
+                        s.geometry = s.positioner.get_unconstrained_geometry(area)
+                    });
+                }
                 let _ = p.send_configure();
             }
             if let Ok(root) = find_popup_root_surface(&PopupKind::Xdg(p)) {
@@ -192,13 +232,21 @@ impl AppState {
         let recent = self.input_token.as_ref().is_some_and(|(s, focus, time)| {
             *s == serial && time.elapsed().as_secs() < 2 && Some(xdg_root(focus.clone())) == parent
         });
-        if Seat::from_resource(&seat).as_ref() != Some(&self.seat)
+        let compatible = !self.pointer.is_grabbed()
+            || self.pointer.has_grab(serial)
+            || self.popup_grab.as_ref().is_some_and(|(g, _)| {
+                g.current_grab() == parent && self.pointer.has_grab(g.serial())
+            });
+        if !self.host_focused
+            || !compatible
+            || Seat::from_resource(&seat).as_ref() != Some(&self.seat)
             || self.dragging.is_some()
             || self.id_for(&root) != self.windows.focused()
             || !(nested || recent)
             || (self.popup_grab.is_none() && parent.as_ref() != Some(&root))
         {
             let _ = PopupManager::dismiss_popup(&root, &kind);
+            self.dirty = true;
             return;
         }
         if let Ok(grab) = self.popups.grab_popup(root, kind, &self.seat, serial) {

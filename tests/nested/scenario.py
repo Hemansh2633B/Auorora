@@ -54,6 +54,14 @@ def start(stack, name, args, env):
     return proc, log
 
 
+def assert_quiescent(log):
+    time.sleep(.35)  # Allow configuration and submission to settle on software EGL.
+    frames = log.read_text().count('nested frame submitted')
+    assert frames, 'frame instrumentation disabled'
+    time.sleep(.25)
+    assert log.read_text().count('nested frame submitted') == frames, 'static scene redrew'
+
+
 def scenario(stack, restart):
     config = work/'aurora.toml'
     config.write_text('max_windows = 2\n')
@@ -63,10 +71,7 @@ def scenario(stack, restart):
     sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
            check=True, timeout=5)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
-    time.sleep(.35)  # finish the initial host expose; a static scene must go quiescent
-    frames = server_log.read_text().count('nested frame submitted')
-    time.sleep(.25)
-    assert server_log.read_text().count('nested frame submitted') == frames
+    assert_quiescent(server_log)
     interaction.record('idle_pss_kib', interaction.pss(aurora.pid))
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)
 
@@ -116,7 +121,8 @@ def scenario(stack, restart):
         sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=5)
         assert terminal.wait(timeout=5) == 0 and b'.close()' in trace.read_bytes()
     else:
-        interaction.run(aurora.pid, command, pixels, log, lambda desc, check: until(desc, check, pattern))
+        interaction.run(aurora.pid, command, pixels, log, lambda desc, check: until(desc, check, pattern),
+                        lambda: assert_quiescent(server_log))
     command('q')
     assert pattern.wait(timeout=5) == 0
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
@@ -156,6 +162,6 @@ try:
         with ExitStack() as stack:
             scenario(stack, restart)
 except BaseException:
-    for log in reversed(logs):
+    for log in logs:
         print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)
     raise

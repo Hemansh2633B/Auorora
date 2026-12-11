@@ -17,6 +17,13 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub(crate) fn constrain_origin(&mut self, output: (u32, u32)) {
+        let edge = |length: u32, content| {
+            i32::try_from(length.saturating_sub(content)).unwrap_or(i32::MAX)
+        };
+        self.x = self.x.clamp(0, edge(output.0, self.width));
+        self.y = self.y.clamp(0, edge(output.1, self.height));
+    }
     /// Place a client in a deterministic cascading stack while keeping it on-screen.
     #[must_use]
     pub fn floating(index: usize, window: (u32, u32), output: (u32, u32)) -> Self {
@@ -205,12 +212,8 @@ impl WindowManager {
     /// client-owned buffer shrank or changing the stack.
     pub fn constrain_origins(&mut self, output: (u32, u32)) {
         for window in &mut self.windows {
-            let rect = &mut window.geometry;
-            let edge = |length: u32, content| {
-                i32::try_from(length.saturating_sub(content)).unwrap_or(i32::MAX)
-            };
-            rect.x = rect.x.clamp(0, edge(output.0, rect.width));
-            rect.y = rect.y.clamp(0, edge(output.1, rect.height));
+            window.geometry.constrain_origin(output);
+            window.placement.constrain_restore(output);
         }
     }
 
