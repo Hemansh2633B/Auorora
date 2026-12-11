@@ -61,8 +61,8 @@ class Backend:
     def close(self, bus, sender, path, iface, method, args, call):
         if sender != self.front:
             return denied(call)
-        self.finish(path, 1)
         call.return_value(None)
+        self.finish(path, 1)
 
     def dispatch(self, bus, sender, path, iface, method, args, call):
         if sender != self.front:

@@ -26,6 +26,13 @@ Requires:       python3-gobject gtk3 xdg-desktop-portal
 %description portal
 Optional GTK file selection backend. No screenshot or screen recording access.
 
+%package notifications
+Summary:        Optional notification toasts and center for Aurora
+Requires:       python3-gobject gtk3 gtk-layer-shell glib2
+
+%description notifications
+User-session notification service with bounded, memory-only history.
+
 %prep
 %autosetup -n aurora-%{upstream} -a 1
 mkdir -p .cargo
@@ -44,6 +51,8 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 services/notifications/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
+install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
 install -Dm755 services/portal/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
 install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop-portal/portals/aurora.portal
 install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-desktop-portal/aurora-portals.conf
@@ -85,3 +94,8 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service
 %{_datadir}/xdg-desktop-portal/portals/aurora.portal
 %{_datadir}/xdg-desktop-portal/aurora-portals.conf
+
+%files notifications
+%license LICENSE
+%{_libexecdir}/aurora-notifications
+%{_datadir}/applications/aurora-notifications.desktop

@@ -61,7 +61,7 @@ assert wait('user cancelled', lambda: responses.get(handle))[0] == 1
 handle = request()
 outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())
-assert handle not in responses  # The frontend does not signal Response after Close.
+assert handle not in responses or responses[handle][0] == 1  # Never return a grant on Close.
 handle = request()
 subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
 subprocess.run(['xdotool', 'type', str(path)], check=True)

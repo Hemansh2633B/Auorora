@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Notification Center
+Comment=Review and manage Aurora notifications
+Icon=preferences-system-notifications
+Type=Application
+OnlyShowIn=Aurora;
+Exec=gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.aurora.NotificationCenter1.Show
