@@ -1,10 +1,22 @@
 # Aurora Architecture
 
+## Nested desktop preview · 0.1.0-alpha
+
+```text
+Winit host → calloop + Smithay → one composed GLES canvas
+                   ↕ aurora-core (topology, workspaces, placement)
+      native apps ← Wayland → aurora-shell (panel, background, launcher)
+                                  ↕ private datagrams: requests / snapshots
+                              authoritative compositor
+```
+See [outputs](OUTPUTS.md), [layer ordering](LAYER_SHELL.md) and [control](DESKTOP_SHELL.md). The broader architecture below includes future components.
+
+
 ## 1. Scope and status
 
 Aurora is intended to be a complete Linux desktop environment written primarily in Rust. The design is Wayland-first and uses Smithay as a compositor building-block library.
 
-This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace has `aurora-core` and `aurora-compositor`, using Smithay 0.7.0's Winit nested backend and calloop. `aurora-core::WindowManager` owns stable identities, lifecycle, root rectangles, stacking and focus. The compositor owns the `WindowId` → XDG role adapter, handshake serials, seat and renderer. CI exercises this boundary with native Wayland clients under Xvfb, independently checking the host framebuffer. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact verification and current limitations. Do not interpret the proposed component model or repository tree below as implemented.
+This document describes Aurora's target architecture; most components remain planned. The server and policy crates are `aurora-compositor` and `aurora-core`; the server uses Smithay 0.7.0’s Winit nested backend and calloop. `aurora-shell` is a Wayland client, not a compositor dependency. `aurora-core::WindowManager` owns stable identities, lifecycle, root rectangles, stacking and focus. The compositor owns the `WindowId` → XDG role adapter, handshake serials, seat and renderer. CI exercises this boundary with native Wayland clients under Xvfb, independently checking the host framebuffer. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact verification and current limitations. Do not interpret the proposed component model or repository tree below as implemented.
 
 ### Implemented workspace policy (0.0.4)
 

@@ -74,6 +74,7 @@ static void caps(void *d, struct wl_seat *seat, uint32_t caps) {
 }
 static const struct wl_seat_listener seat_listener = {.capabilities=caps};
 
+#include "outputs.h"
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 1);
     if (!strcmp(iface, "wl_seat")) {
@@ -81,6 +82,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
         input_seat=seat;
         wl_seat_add_listener(seat, &seat_listener, NULL);
     }
+    if (!strcmp(iface,"wl_output")) output_global(r,name,version);
     if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     if (!strcmp(iface, "xdg_wm_base")) shell = wl_registry_bind(r, name, &xdg_wm_base_interface, 3);
 }
@@ -162,6 +164,7 @@ int main(void) {
     assert(wl_display_roundtrip(display) >= 0 && compositor && shm && shell);
     xdg_wm_base_add_listener(shell, &(const struct xdg_wm_base_listener){ping}, NULL);
     surface = wl_compositor_create_surface(compositor);
+    wl_surface_add_listener(surface,&members,NULL);
     struct xdg_surface *xdg = xdg_wm_base_get_xdg_surface(shell, surface);
     root_xdg=xdg;
     top = xdg_surface_get_toplevel(xdg);

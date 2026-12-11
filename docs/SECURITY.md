@@ -1,5 +1,10 @@
 # Aurora Security Model
 
+## Nested desktop preview · 0.1.0-alpha
+
+The [v1 control channel](DESKTOP_SHELL.md) is local and same-user, not a privilege boundary. It exposes no exec operation. The supervisor refuses root. Wayland clients are limited to 64 simultaneous connections and 256 surfaces per client; role-specific limits also apply. Desktop entries launch only on explicit selection. Nothing here authenticates hostile applications of the same UID or provides a sandbox.
+
+
 ## 1. Security objectives
 
 Aurora is a desktop environment and compositor. It handles application surfaces, input events, display access, session services, and user configuration. Security must be part of the architecture from the beginning.

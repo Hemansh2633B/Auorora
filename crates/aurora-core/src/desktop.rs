@@ -1,6 +1,7 @@
 //! Window lifecycle, workspace membership, geometry and focus, independent of Wayland.
 
 use crate::floating::Placement;
+use crate::output::OutputId;
 use crate::{
     layout::{self, Layout, Settings},
     workspace::{Workspace, WorkspaceId},
@@ -93,6 +94,7 @@ pub enum WindowError {
 
 #[derive(Clone, Debug)]
 struct Window {
+    output: Option<OutputId>,
     id: WindowId,
     state: WindowState,
     geometry: Rect,
@@ -136,6 +138,13 @@ impl WindowManager {
 
     /// Register a role without making it visible.
     pub fn create(&mut self, geometry: Rect) -> Result<WindowId, WindowError> {
+        self.create_on(geometry, Some(OutputId(1)))
+    }
+    pub fn create_on(
+        &mut self,
+        geometry: Rect,
+        output: Option<OutputId>,
+    ) -> Result<WindowId, WindowError> {
         if self.windows.len() >= self.limit {
             return Err(WindowError::LimitReached);
         }
@@ -146,6 +155,7 @@ impl WindowManager {
         let id = WindowId(self.next_id);
         self.spaces.get_mut(&self.active).unwrap().order.push(id);
         self.windows.push(Window {
+            output,
             workspace: self.active,
             exception: false,
             hidden: false,
@@ -237,7 +247,12 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .filter(|w| w.state == WindowState::Mapped && w.workspace == self.active && !w.hidden)
+            .filter(|w| {
+                w.state == WindowState::Mapped
+                    && w.workspace == self.active
+                    && w.output.is_some()
+                    && !w.hidden
+            })
             .map(|w| (w.id, w.geometry))
     }
 
@@ -266,7 +281,9 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .find(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+            .find(|w| {
+                w.output.is_some() && w.workspace == self.active && w.state == WindowState::Mapped
+            })
             .map(|w| w.id)
     }
 
@@ -453,6 +470,72 @@ impl WindowManager {
     /// Compute desired cells only on policy changes. Geometry dimensions always
     /// remain the committed dimensions. Return changed placement goals.
     pub fn reflow(&mut self, size: (i32, i32)) -> Vec<(WindowId, Rect)> {
+        self.reflow_output(
+            OutputId(1),
+            Rect {
+                x: 0,
+                y: 0,
+                width: size.0.max(1) as u32,
+                height: size.1.max(1) as u32,
+            },
+        )
+    }
+    pub fn focused_on(&self, output: OutputId) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| {
+                w.output == Some(output)
+                    && w.workspace == self.active
+                    && w.state == WindowState::Mapped
+            })
+            .map(|w| w.id)
+    }
+    /// Include inactive and unmapped roles in migration; a disconnected final
+    /// output parks its members rather than closing their client resources.
+    pub fn members_on(&self, output: Option<OutputId>) -> Vec<WindowId> {
+        self.windows
+            .iter()
+            .filter(|w| w.output == output)
+            .map(|w| w.id)
+            .collect()
+    }
+    pub fn output(&self, id: WindowId) -> Result<Option<OutputId>, WindowError> {
+        Ok(self.windows[self.index(id)?].output)
+    }
+    pub fn assign(
+        &mut self,
+        id: WindowId,
+        to: Option<OutputId>,
+        work: Rect,
+    ) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        let w = &mut self.windows[i];
+        w.output = to;
+        if to.is_none() {
+            return Ok(());
+        }
+        if let Some(r) = w.floating.as_mut() {
+            *r = work.fit(*r)
+        }
+        if let Some(r) = w.placement.saved() {
+            w.placement.set_restore(work.fit(r));
+        }
+        if w.placement.committed.floating() {
+            if let Some(slot) = w.slot {
+                w.geometry.x = slot.x;
+                w.geometry.y = slot.y;
+            } else {
+                w.geometry = work.fit(w.geometry);
+            }
+        } else if !w.placement.committed.fullscreen {
+            w.geometry.x = work.x;
+            w.geometry.y = work.y;
+        }
+        Ok(())
+    }
+    pub fn reflow_output(&mut self, output: OutputId, area: Rect) -> Vec<(WindowId, Rect)> {
+        let size = (area.width as i32, area.height as i32);
         let ws = &self.spaces[&self.active];
         let layout = ws.layout;
         let settings = ws.settings;
@@ -462,7 +545,7 @@ impl WindowManager {
             .copied()
             .filter(|id| {
                 let w = &self.windows[self.index(*id).unwrap()];
-                !w.exception && w.state == WindowState::Mapped
+                w.output == Some(output) && !w.exception && w.state == WindowState::Mapped
             })
             .collect();
         let mono = layout == Layout::Monocle
@@ -473,14 +556,17 @@ impl WindowManager {
             .windows
             .iter()
             .rev()
-            .find(|w| w.workspace == self.active && !w.exception && w.state == WindowState::Mapped)
+            .find(|w| {
+                w.workspace == self.active
+                    && w.output == Some(output)
+                    && !w.exception
+                    && w.state == WindowState::Mapped
+            })
             .map(|w| w.id);
         let mut changes = Vec::new();
-        for w in self
-            .windows
-            .iter_mut()
-            .filter(|w| w.workspace == self.active && w.state == WindowState::Mapped)
-        {
+        for w in self.windows.iter_mut().filter(|w| {
+            w.workspace == self.active && w.output == Some(output) && w.state == WindowState::Mapped
+        }) {
             let slot = if layout == Layout::Floating || w.exception {
                 None
             } else if mono {
@@ -493,6 +579,11 @@ impl WindowManager {
                     ids.iter().position(|v| *v == w.id).unwrap(),
                 )
             };
+            let slot = slot.map(|r| Rect {
+                x: r.x + area.x,
+                y: r.y + area.y,
+                ..r
+            });
             w.hidden = mono && !w.exception && Some(w.id) != front;
             if slot != w.slot {
                 if w.floating.is_none() {
@@ -717,6 +808,51 @@ mod workspace_tests {
         w.reflow(size);
         w.cycle_layout();
         assert_eq!(w.reflow(size), vec![(id, original)]);
+    }
+    #[test]
+    fn outputs_partition_and_retire_without_losing_members() {
+        use crate::output::Topology;
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 480,
+        };
+        let mut t = Topology::default();
+        let a = t.register("left".into(), area, 1).unwrap();
+        let b = t
+            .register("right".into(), Rect { x: 640, ..area }, 1)
+            .unwrap();
+        let mut w = WindowManager::new(4);
+        let first = add(&mut w);
+        let second = add(&mut w);
+        w.assign(second, Some(b), area).unwrap();
+        w.cycle_layout();
+        let reserved = Rect {
+            y: 30,
+            height: 450,
+            ..area
+        };
+        w.reflow_output(a, area);
+        w.reflow_output(b, reserved);
+        assert_eq!(w.focused_on(a), Some(first));
+        assert_eq!(
+            w.slot(first).unwrap().unwrap().width,
+            w.slot(second).unwrap().unwrap().width
+        );
+        assert_eq!(w.slot(second).unwrap().unwrap().y, 42);
+        w.transfer(second, WorkspaceId(2), false).unwrap();
+        let fallback = t.remove(b).unwrap();
+        for id in w.members_on(Some(b)) {
+            w.assign(id, fallback, area).unwrap();
+        }
+        assert_eq!(w.owner(second).unwrap(), WorkspaceId(2));
+        let fallback = t.remove(a).unwrap();
+        for id in w.members_on(Some(a)) {
+            w.assign(id, fallback, area).unwrap();
+        }
+        assert_eq!(w.focused(), None);
+        assert_eq!(w.members_on(None).len(), 2);
     }
     #[test]
     fn stable_tiles_and_floating_restore() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --locked -p aurora-compositor
+cargo build --locked -p aurora-compositor -p aurora-shell
 umask 077
 work=$(mktemp -d)
 cleanup() {
@@ -16,6 +16,10 @@ xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-
 wayland-scanner client-header "$xml" "$work/xdg-shell.h"
 wayland-scanner private-code "$xml" "$work/protocol.c"
 cc -Wall -I"$work" tests/nested/pattern.c "$work/protocol.c" -o "$work/pattern" $(pkg-config --cflags --libs wayland-client)
+layer_xml=tests/nested/protocol/wlr-layer-shell-unstable-v1.xml
+wayland-scanner client-header "$layer_xml" "$work/layer.h"
+wayland-scanner private-code "$layer_xml" "$work/layer.c"
+cc -Wall -I"$work" tests/nested/layer.c "$work/layer.c" "$work/protocol.c" -o "$work/layer" $(pkg-config --cflags --libs wayland-client)
 mkdir "$work/runtime"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export PYTHONDONTWRITEBYTECODE=1 RUST_LOG="${RUST_LOG:-info},aurora_compositor::backend::winit=debug"

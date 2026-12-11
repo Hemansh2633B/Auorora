@@ -9,6 +9,8 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub outputs: OutputConfig,
+    pub shell: ShellConfig,
     pub keybindings: crate::bindings::Keybindings,
     pub window_management: crate::layout::Settings,
     /// Suggested initial client toplevel width in logical pixels.
@@ -22,6 +24,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            outputs: Default::default(),
+            shell: Default::default(),
             keybindings: Default::default(),
             window_management: Default::default(),
             window_width: 960,
@@ -31,7 +35,77 @@ impl Default for Config {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    pub layout: crate::output::Axis,
+    pub primary_percent: u8,
+    pub secondary_scale: Option<u8>,
+    pub orientation: crate::output::Orientation,
+    pub primary_name: String,
+    pub secondary_name: String,
+    pub virtual_pair: bool,
+    pub scale: u8,
+}
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            layout: Default::default(),
+            primary_percent: 50,
+            secondary_scale: None,
+            orientation: Default::default(),
+            primary_name: "aurora-0".into(),
+            secondary_name: "aurora-1".into(),
+            virtual_pair: false,
+            scale: 1,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShellConfig {
+    pub panel_edge: PanelEdge,
+    pub panel_height: u16,
+    pub background: u32,
+    pub accent: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelEdge {
+    Top,
+    Bottom,
+}
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            panel_edge: PanelEdge::Top,
+            panel_height: 36,
+            background: 0x182b37,
+            accent: 0x85e0bd,
+        }
+    }
+}
 impl Config {
+    /// Resolve the same configuration for both session processes. Only an absent
+    /// implicit file falls back to defaults; unreadable/malformed files are errors.
+    pub fn load(explicit: Option<&Path>) -> Result<Self, ConfigError> {
+        use std::path::PathBuf;
+        if let Some(p) = explicit {
+            return Self::read(p);
+        }
+        let dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")));
+        if let Some(base) = dir {
+            match Self::read(&base.join("aurora/config.toml")) {
+                Err(ConfigError::Read { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound => {}
+                result => return result,
+            }
+        }
+        Ok(Self::default())
+    }
     /// Parse and validate TOML configuration text.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(text)?;
@@ -50,6 +124,34 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if !(1..=4).contains(&self.outputs.scale)
+            || !(24..=64).contains(&self.shell.panel_height)
+            || self.shell.background > 0xffffff
+            || self.shell.accent > 0xffffff
+        {
+            return Err(ConfigError::InvalidValue(
+                "scale 1..4, panel_height 24..64, colors 0..0xffffff",
+            ));
+        }
+        if !(10..=90).contains(&self.outputs.primary_percent)
+            || self
+                .outputs
+                .secondary_scale
+                .is_some_and(|v| !(1..=4).contains(&v))
+        {
+            return Err(ConfigError::InvalidValue(
+                "primary_percent 10..90, secondary_scale 1..4",
+            ));
+        }
+        if [&self.outputs.primary_name, &self.outputs.secondary_name]
+            .iter()
+            .any(|n| !crate::output::valid_name(n))
+            || self.outputs.primary_name == self.outputs.secondary_name
+        {
+            return Err(ConfigError::InvalidValue(
+                "output names must be distinct, 1..32 ASCII letters, digits or hyphens",
+            ));
+        }
         self.keybindings.compile().map_err(ConfigError::Binding)?;
         if !self.window_management.valid() {
             return Err(ConfigError::InvalidValue(
@@ -138,6 +240,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn desktop_example_and_invalid_shell_settings() {
+        Config::parse(include_str!("../../../examples/desktop.toml")).unwrap();
+        for invalid in [
+            "[outputs]\nscale=0",
+            "[outputs]\nprimary_name='aurora-1'",
+            "[outputs]\norientation='other'",
+            "[shell]\npanel_height=65535",
+            "[shell]\nbackground=0x1000000",
+            "[shell]\npanel_edge='middle'",
+            "[keybindings.bindings]\nlauncher='mod+o'",
+        ] {
+            assert!(Config::parse(invalid).is_err(), "{invalid}");
+        }
+    }
     #[test]
     fn malformed_toml_returns_a_typed_error() {
         assert!(matches!(

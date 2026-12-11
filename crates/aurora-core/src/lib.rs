@@ -6,4 +6,5 @@ pub mod floating;
 
 pub mod bindings;
 pub mod layout;
+pub mod output;
 pub mod workspace;

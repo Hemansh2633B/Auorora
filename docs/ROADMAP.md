@@ -1,12 +1,17 @@
 # Aurora Development Roadmap
 
+## Nested desktop preview · 0.1.0-alpha
+
+The nested desktop alpha integrates virtual output ownership, layer-shell and a separately restartable shell. Physical outputs, DRM/KMS, session/login integration and general toolkit compatibility remain future milestones. Do not treat nested tests as hardware validation.
+
+
 ## Status
 
 This roadmap is a proposed sequence, not a schedule commitment. Week counts are planning estimates for a focused developer or small team and will change with hardware coverage, contributor availability, and integration complexity.
 
 The governing rule is **one stable vertical slice at a time**. Do not begin a broad shell feature set while the compositor cannot reliably manage ordinary application windows.
 
-**Current progress (2026-12-11):** M0 workspace/tooling/CI and the first M1 nested-compositor implementation are present. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation. 0.0.2 added the nested-client runtime gate. 0.0.3 extends it to popup trees and grabs, interactive floating movement and resize, fullscreen/maximize and restore. 0.0.4 implements the nested M2 workspace and tiling foundation: nine numbered workspaces, master-stack and monocle, floating exceptions, keyboard navigation and real-client testing. It does not add the M3 shell. The hardware matrix and 30-minute soak remain outstanding; M1 is still in progress. See [Implementation status](IMPLEMENTATION_STATUS.md).
+**Historical progress through 0.0.4:** M0 workspace/tooling/CI and the first M1 nested-compositor implementation are present. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation. 0.0.2 added the nested-client runtime gate. 0.0.3 extends it to popup trees and grabs, interactive floating movement and resize, fullscreen/maximize and restore. 0.0.4 implements the nested M2 workspace and tiling foundation: nine numbered workspaces, master-stack and monocle, floating exceptions, keyboard navigation and real-client testing. It does not add the M3 shell. The hardware matrix and 30-minute soak remain outstanding; M1 is still in progress. See [Implementation status](IMPLEMENTATION_STATUS.md).
 
 ## Milestone overview
 

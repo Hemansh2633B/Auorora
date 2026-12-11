@@ -1,5 +1,32 @@
 # Aurora Performance Budgets and Benchmarking
 
+## Measured nested desktop preview · 0.1.0-alpha
+
+[Passing run 48774934374](https://github.com/Hemansh2633B/Auorora/actions/runs/48774934374), source `e338c64`, [two host framebuffer captures](https://github.com/Hemansh2633B/Auorora/actions/runs/48774934374/artifacts/16517803864) (Actions artifacts expire). Ubuntu 24.04 debug binaries, Xeon Platinum 8573C, 4 vCPUs, 16,366,484 KiB RAM, kernel `7.0.0-1020-azure`, 1280×800 Xvfb, llvmpipe LLVM 20.1.2. Two 640×800 virtual outputs at scale one, two SHM app clients and a separate shell with four layer roots. Measurements exclude Xvfb, the test driver and ordinary apps. PSS is sampled after interactive activity (not a fresh empty login).
+
+| Desktop measurement | Observation |
+|---|---:|
+| Compositor / shell / combined PSS | 131,508 / 10,183 / **141,691 KiB** |
+| Idle CPU, compositor / shell | 0.05% / 0.01% of one core over 125 s |
+| Idle submissions | 2 (panels update at minute boundaries) |
+| Mixed desktop build-through-submit, 100 frames | median 7.950 ms; p95 27.487 ms |
+| Compositor process start → both panels and background pixels | 0.305 s |
+| Compositor SIGINT → exit | 0.016 s |
+| Instrumented live Wayland clients / surfaces at idle | 3 / 6 |
+
+The frame sample includes layer changes, app movement, launcher interaction and host resize. It is **not** a presentation-latency distribution or a guarantee of 60 FPS. Startup includes shell launch, client discovery and framebuffer sampling; it excludes compilation. Shutdown measures the compositor, not a complete logout. The screenshot artifact contains the real Xvfb root at the launcher and after hotplug/transfer, not a reference design.
+
+### Compare the same bare-compositor workload
+
+| Previous workspace suite | [0.0.4 baseline](https://github.com/Hemansh2633B/Auorora/actions/runs/48772146296) | 0.1 alpha on the run above |
+|---|---:|---:|
+| Empty nine workspaces, compositor PSS | 100,946 KiB | 101,621 KiB |
+| Ten mapped clients, compositor PSS | 117,107 KiB | 120,026 KiB |
+| Submit median with 1 / 5 / 10 tiles (6 frames each) | 4.207 / 4.364 / 4.643 ms | 4.943 / 4.837 / 5.077 ms |
+| Twelve switches, CPU / configures per second | 14.6% / 8.4 | 14.6% / 8.4 |
+
+The reproduced baseline at `04f9d71` ran on an AMD EPYC 9V74, four vCPUs, 16,367,500 KiB RAM, same kernel and software renderer. These are comparable workloads on **different hosted CPUs**, not a controlled speed comparison. The new desktop sample adds panels, two backgrounds, a second output and a second process; do not interpret the difference from the ten-window run as the cost of the shell alone. Run the commands in [session startup](SESSION_STARTUP.md) to collect new numbers. No physical hardware or 30-minute run is reported here.
+
 ## 1. Purpose
 
 Aurora aims to be lightweight, but Rust alone does not guarantee low memory use, low power consumption, or smooth rendering. Every performance statement must be measured on a documented system.

@@ -1,0 +1,18 @@
+[package]
+name = "aurora-shell"
+description = "SCTK layer-shell client for Aurora's nested desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+aurora-core = { path = "../aurora-core" }
+smithay-client-toolkit = "=0.19.2"
+wayland-client = "0.31"
+ab_glyph = "0.2.32"
+font8x8 = "0.3.1"
+ctrlc = "3.4"
+
+[lints]
+workspace = true

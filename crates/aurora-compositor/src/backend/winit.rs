@@ -62,13 +62,22 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
+    let clients = std::rc::Rc::new(std::cell::RefCell::new(
+        Vec::<std::sync::Weak<ClientState>>::new(),
+    ));
+    let tracked = clients.clone();
     event_loop
         .handle()
-        .insert_source(listener, |stream, _, state| {
-            if let Err(error) = state
-                .display_handle
-                .insert_client(stream, std::sync::Arc::new(ClientState::default()))
-            {
+        .insert_source(listener, move |stream, _, state| {
+            let mut clients = tracked.borrow_mut();
+            clients.retain(|w| w.strong_count() > 0);
+            if clients.len() >= 64 {
+                warn!("client limit reached");
+                return;
+            }
+            let data = std::sync::Arc::new(ClientState::default());
+            clients.push(std::sync::Arc::downgrade(&data));
+            if let Err(error) = state.display_handle.insert_client(stream, data) {
                 warn!(%error, "Failed to register a Wayland client");
             }
         })?;
@@ -87,6 +96,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         },
     )?;
 
+    let control = crate::control::Control::install(event_loop.handle(), &socket_name)?;
     info!(
         wayland_display = %socket_name,
         width = output_size.w,
@@ -109,6 +119,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             WinitEvent::Redraw => state.dirty = true,
             WinitEvent::Focus(focused) => state.host_focus(focused),
         })?;
+    let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
+    let mut previous = None;
     while state.running.load(Ordering::Relaxed) {
         let frame = (state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0)
             .then(|| next_frame.saturating_duration_since(Instant::now()));
@@ -136,6 +148,20 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.
+        if measure {
+            let counts = clients
+                .borrow()
+                .iter()
+                .filter_map(|w| w.upgrade())
+                .fold((0, 0), |(n, s), c| {
+                    (n + 1, s + c.surfaces.load(Ordering::Relaxed))
+                });
+            if previous != Some(counts) {
+                tracing::debug!(clients = counts.0, surfaces = counts.1, "resource counts");
+                previous = Some(counts);
+            }
+        }
+        control.update(&state);
         state.display_handle.flush_clients()?;
     }
 
@@ -150,21 +176,17 @@ fn render_frame(
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
 
+    let scene = state.scene();
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =
             Vec::new();
-        for (id, surface, placement) in state.scene() {
-            let clip = state
-                .clip(id, &surface)
-                .map(|r| {
-                    Rectangle::new((r.x, r.y).into(), (r.width as i32, r.height as i32).into())
-                })
-                .unwrap_or(damage);
+        for (_, _, surface, placement, r) in &scene {
+            let clip = Rectangle::new((r.x, r.y).into(), (r.width as i32, r.height as i32).into());
             elements.extend(
                 render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
                     renderer,
-                    &surface,
+                    surface,
                     (placement.x, placement.y),
                     1.0,
                     1.0,
@@ -193,11 +215,10 @@ fn render_frame(
     backend
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
-    for (_, surface, _) in state.scene() {
-        send_frames_surface_tree(&surface, &state.output, elapsed, None, |s, _| {
-            submitted
-                .contains(&Id::from(s))
-                .then(|| state.output.clone())
+    for (_, id, surface, _, _) in scene {
+        let output = &state.monitors[&id].output;
+        send_frames_surface_tree(&surface, output, elapsed, None, |s, _| {
+            submitted.contains(&Id::from(s)).then(|| output.clone())
         });
     }
     Ok(())

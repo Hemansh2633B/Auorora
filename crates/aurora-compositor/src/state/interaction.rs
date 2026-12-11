@@ -99,7 +99,9 @@ impl AppState {
         };
         self.cancel_drag(id);
         let (state, rect) = self.windows.get(id).unwrap();
-        let output = self.output_size();
+        let Some(m) = self.monitor(id) else { return };
+        let work = m.work;
+        let output = (m.bounds.width as i32, m.bounds.height as i32);
         let role = self.roles.get_mut(&id).unwrap();
         let slot = self.windows.slot(id).unwrap();
         let placement = self.windows.placement_mut(id).unwrap();
@@ -113,6 +115,8 @@ impl AppState {
         placement.request(mode, rect);
         let target = if mode.floating() {
             slot.unwrap_or_else(|| placement.target(rect, output))
+        } else if !mode.fullscreen {
+            work
         } else {
             placement.target(rect, output)
         };
@@ -168,7 +172,11 @@ impl AppState {
         let rect = self.windows.get(id).unwrap().1;
         let action = match button {
             0x110 => Drag::Move,
-            0x111 => Drag::resize_at(rect, location.x, location.y),
+            0x111 => Drag::resize_at(
+                rect,
+                location.x - self.monitor(id).unwrap().bounds.x as f64,
+                location.y - self.monitor(id).unwrap().bounds.y as f64,
+            ),
             _ => return,
         };
         self.start_drag(
@@ -332,14 +340,15 @@ impl PointerGrab<AppState> for WindowGrab {
             let s = cached.current();
             (s.min_size, s.max_size)
         });
-        let next = self.session.update(
-            (delta.x, delta.y),
-            data.output_size(),
-            (min.w, min.h),
-            (max.w, max.h),
-        );
+        let Some(m) = data.monitor(self.id) else {
+            return;
+        };
+        let area = m.work;
+        let next = self
+            .session
+            .update_in((delta.x, delta.y), area, (min.w, min.h), (max.w, max.h));
         if self.session.kind == Drag::Move {
-            data.windows.set_geometry(self.id, next).unwrap();
+            data.windows.set_geometry(self.id, area.fit(next)).unwrap();
             data.reactive_popups(role.top.wl_surface());
         } else {
             role.top.with_pending_state(|s| {

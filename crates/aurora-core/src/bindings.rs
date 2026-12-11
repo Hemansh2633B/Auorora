@@ -19,6 +19,9 @@ impl Default for Keybindings {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Launcher,
+    MoveOutput,
+    ToggleOutput,
     Switch(WorkspaceId),
     Move(WorkspaceId, bool),
     Layout,
@@ -99,6 +102,9 @@ impl Keybindings {
             }
         }
         for (name, key, act) in [
+            ("launcher", "mod+d", Action::Launcher),
+            ("move_output", "mod+o", Action::MoveOutput),
+            ("virtual_hotplug", "mod+shift+o", Action::ToggleOutput),
             ("layout", "mod+space", Action::Layout),
             ("next", "mod+j", Action::Focus(true)),
             ("cycle", "mod+tab", Action::Focus(true)),
