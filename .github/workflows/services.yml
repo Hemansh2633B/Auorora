@@ -18,3 +18,8 @@ jobs:
             tail -c 3800 /tmp/portal.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+      - name: Test provider absence, arrival, removal and restart on disposable buses
+        run: |
+          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/system-pages.py
+          dbus-run-session -- scripts/test-audio.sh
