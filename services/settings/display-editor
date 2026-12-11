@@ -35,9 +35,9 @@ class Editor:
         self.try_button = Gtk.Button.new_with_mnemonic('_Preview')
         self.try_button.connect('clicked',self.preview)
         self.keep = Gtk.Button.new_with_mnemonic('_Keep')
-        self.keep.connect('clicked',lambda *_: self.send('keep'))
+        self.keep.connect('clicked',lambda *_: self.send('keep ' + self.sequence))
         self.revert = Gtk.Button.new_with_mnemonic('_Revert')
-        self.revert.connect('clicked',lambda *_: self.send('revert'))
+        self.revert.connect('clicked',lambda *_: self.send('revert ' + self.sequence))
         buttons=Gtk.Box(spacing=6);buttons.add(self.try_button);buttons.add(self.keep);buttons.add(self.revert)
         box.attach(buttons,0,8,2,1)
         self.pending(False)
@@ -69,12 +69,13 @@ class Editor:
             self.name.set_active(0)
             print('editor inventory ready',flush=True)
             self.note.set_text('Session-only preview. Unconfirmed changes revert after 15 seconds.')
-        elif msg==['preview']:
+        elif msg[0].startswith('preview '):
+            self.sequence=msg[0].split()[1]
             if self.timer: GLib.source_remove(self.timer)
             self.pending(True)
             self.note.set_text('Keep this configuration? Reverts in 15 seconds.')
             self.timer=GLib.timeout_add_seconds(16,self.resync)
-        elif msg in (['kept'],['reverted']):
+        elif msg in (['kept'],['reverted'],['stale']):
             if self.timer: GLib.source_remove(self.timer);self.timer=0
             self.pending(False);self.send('list')
         else:
