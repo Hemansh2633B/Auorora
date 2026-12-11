@@ -35,7 +35,14 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          if ! cargo clippy --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
+            cat "$RUNNER_TEMP/clippy.log"
+            detail=$(tail -c 3900 "$RUNNER_TEMP/clippy.log")
+            detail=${detail//'%'/'%25'}
+            echo "::error title=Rust diagnostics::${detail//$'\n'/'%0A'}"
+            exit 1
+          fi
       - name: Workspace check
         run: cargo check --workspace --all-targets
       - name: Unit tests
