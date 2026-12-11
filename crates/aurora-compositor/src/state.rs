@@ -1,7 +1,4 @@
-use std::sync::{
-    atomic::AtomicBool,
-    Arc,
-};
+use std::sync::{atomic::AtomicBool, Arc};
 
 use aurora_core::{config::Config, desktop::Rect};
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
