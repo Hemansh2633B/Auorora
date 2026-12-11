@@ -1,0 +1,114 @@
+# Aurora Security Model
+
+## 1. Security objectives
+
+Aurora is a desktop environment and compositor. It handles application surfaces, input events, display access, session services, and user configuration. Security must be part of the architecture from the beginning.
+
+Primary objectives:
+
+- Keep the compositor and privileged system boundary small.
+- Run user-facing components with the logged-in user's privileges.
+- Validate client requests and IPC messages.
+- Use system authorization services for privileged operations.
+- Avoid logging sensitive user activity.
+- Recover from non-critical component failure without granting extra privileges.
+
+## 2. Threat model
+
+Relevant threat sources include:
+
+- Malformed or misbehaving Wayland clients.
+- Malicious or compromised desktop applications.
+- Untrusted configuration files.
+- Forged or malformed local IPC requests.
+- Compromised user-session services.
+- Dependency vulnerabilities.
+- Resource exhaustion through excessive windows, surfaces, buffers, or requests.
+- Accidental privilege escalation in system integration code.
+
+Aurora cannot defend against a fully compromised kernel, malicious firmware, or an attacker who already controls the user's account. These limits should be stated clearly.
+
+## 3. Privilege boundaries
+
+- The compositor must not run as root during normal operation.
+- Use logind or an appropriate seat-management implementation for device/session access.
+- Do not create a custom privilege-escalation mechanism.
+- Use polkit for operations requiring authorization.
+- Separate privileged helpers from UI code if a narrowly scoped privileged operation is genuinely required.
+- Keep privileged interfaces minimal, typed, and auditable.
+- Avoid shelling out with user-controlled arguments.
+
+## 4. Wayland client handling
+
+- Validate protocol state transitions and object lifetimes.
+- Respect protocol-defined limits and reject invalid requests safely.
+- Bound memory and resource use per client where feasible.
+- Handle client disconnects without crashing the compositor.
+- Avoid exposing one client's private state to another.
+- Treat client-provided titles, app IDs, metadata, and file paths as untrusted input.
+- Do not assume an application identifier is proof of identity.
+
+## 5. IPC security
+
+- Restrict Unix socket access to the intended user/session.
+- Validate message schemas and version fields.
+- Set message-size limits and timeouts.
+- Return explicit errors for malformed or unauthorized requests.
+- Never provide a generic command-execution endpoint.
+- Do not expose compositor internals or raw pointers.
+- Do not treat a user-session D-Bus connection as authorization for privileged system actions.
+
+## 6. Configuration and filesystem safety
+
+- Resolve paths using XDG base-directory conventions.
+- Do not execute configuration values.
+- Validate numeric ranges, enum values, and path expectations.
+- Write settings atomically.
+- Avoid following unexpected symlinks for security-sensitive writes.
+- Set restrictive permissions on private runtime sockets and state files.
+- Do not store passwords, authentication tokens, or private keys in ordinary desktop configuration.
+- Keep user-controlled strings out of format-string and shell-command contexts.
+
+## 7. Logging and privacy
+
+Never log:
+
+- Keystroke contents.
+- Clipboard contents.
+- Passwords or authentication tokens.
+- Private document contents.
+- Full command lines when they may contain secrets.
+- Sensitive screen or window contents.
+
+Logs should focus on component lifecycle, errors, protocol failures, timing, and resource summaries. Provide a way to obtain diagnostics without exporting user content.
+
+## 8. Dependencies and supply chain
+
+- Prefer maintained upstream libraries.
+- Review dependency licenses for GPL-3.0 compatibility.
+- Track security advisories.
+- Update vulnerable dependencies promptly after compatibility testing.
+- Commit Cargo.lock for reproducible application builds.
+- Avoid downloading and executing build-time scripts from unreviewed sources.
+- Document native libraries and packaging provenance.
+
+## 9. Session failure and recovery
+
+- A shell crash should not terminate the compositor.
+- A settings application crash should not lose unsaved configuration silently.
+- Service restarts must be bounded to avoid restart loops.
+- Session shutdown must close sockets and release device/session resources.
+- A compositor crash must not leave the system in a state that requires unsafe manual recovery.
+
+## 10. Security release checklist
+
+- [ ] Compositor runs without root.
+- [ ] No generic command-execution IPC exists.
+- [ ] IPC messages are validated and size-bounded.
+- [ ] Client disconnects and malformed requests are tested.
+- [ ] polkit is used for privileged actions.
+- [ ] Logs exclude clipboard and input contents.
+- [ ] Configuration writes are atomic and permission-aware.
+- [ ] Dependencies and licenses are reviewed.
+- [ ] No secrets are committed.
+- [ ] Known critical/high-severity issues are resolved or explicitly documented with mitigation.
