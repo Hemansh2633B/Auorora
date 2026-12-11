@@ -48,17 +48,22 @@ impl WindowId {
 /// Lifecycle state independent of Wayland protocol objects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowState {
-    /// Created but not yet mapped with client content.
+    /// Role exists; no initial configure has been acknowledged.
+    Created,
+    /// Ready for the first content commit.
+    Configured,
+    /// Explicit null-buffer commit; remapping requires another handshake.
     Unmapped,
     /// Mapped and visible but not focused.
     Mapped,
-    /// The active keyboard-focused mapped window.
-    Focused,
 }
 
 /// Invalid transition or a reference to an unknown window.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum WindowError {
+    /// Registration would exceed the window or identity limit.
+    #[error("window limit reached")]
+    LimitReached,
     /// The ID is not present in this manager.
     #[error("unknown window")]
     UnknownWindow,
@@ -75,95 +80,120 @@ struct Window {
 }
 
 /// Basic focus and map/unmap policy used for unit-testable window transitions.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct WindowManager {
+    limit: usize,
     next_id: u64,
     windows: Vec<Window>,
     focused: Option<WindowId>,
 }
 
 impl WindowManager {
-    /// Register a newly-created, initially unmapped application window.
-    pub fn create(&mut self, geometry: Rect) -> WindowId {
-        self.next_id = self.next_id.saturating_add(1);
+    /// Create an empty stack with a hard limit on registered roles (including unmapped ones).
+    pub fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            next_id: 0,
+            windows: Vec::new(),
+            focused: None,
+        }
+    }
+
+    /// Register a role without making it visible.
+    pub fn create(&mut self, geometry: Rect) -> Result<WindowId, WindowError> {
+        if self.windows.len() >= self.limit {
+            return Err(WindowError::LimitReached);
+        }
+        self.next_id = self
+            .next_id
+            .checked_add(1)
+            .ok_or(WindowError::LimitReached)?;
         let id = WindowId(self.next_id);
         self.windows.push(Window {
             id,
-            state: WindowState::Unmapped,
+            state: WindowState::Created,
             geometry,
         });
-        id
+        Ok(id)
     }
 
-    /// Map a created/unmapped window and give it focus.
-    pub fn map(&mut self, id: WindowId) -> Result<(), WindowError> {
+    /// Record acknowledgment of the initial configure for this mapping cycle.
+    pub fn configure(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
-        if self.windows[index].state == WindowState::Focused {
-            return Ok(());
-        }
-        if self.windows[index].state == WindowState::Mapped {
-            return self.focus(id);
-        }
-        self.windows[index].state = WindowState::Mapped;
-        self.focus(id)
-    }
-
-    /// Focus a mapped window, moving focus away from the previous window.
-    pub fn focus(&mut self, id: WindowId) -> Result<(), WindowError> {
-        let index = self.index(id)?;
-        if self.windows[index].state == WindowState::Unmapped {
+        if !matches!(
+            self.windows[index].state,
+            WindowState::Created | WindowState::Unmapped
+        ) {
             return Err(WindowError::InvalidTransition);
         }
-        if let Some(previous) = self.focused.take() {
-            if let Ok(previous_index) = self.index(previous) {
-                self.windows[previous_index].state = WindowState::Mapped;
+        self.windows[index].state = WindowState::Configured;
+        Ok(())
+    }
+
+    /// First content commit raises and focuses; subsequent commits do not steal focus.
+    pub fn map(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let index = self.index(id)?;
+        match self.windows[index].state {
+            WindowState::Configured => {
+                self.windows[index].state = WindowState::Mapped;
+                self.focus(id)
             }
+            WindowState::Mapped => Ok(()),
+            _ => Err(WindowError::InvalidTransition),
         }
-        self.windows[index].state = WindowState::Focused;
+    }
+
+    /// Focus a visible window and raise it above the other windows.
+    pub fn focus(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let index = self.index(id)?;
+        if self.windows[index].state != WindowState::Mapped {
+            return Err(WindowError::InvalidTransition);
+        }
+        let window = self.windows.remove(index);
+        self.windows.push(window);
         self.focused = Some(id);
         Ok(())
     }
 
-    /// Unmap a window. If it had focus, focus the most recently registered mapped window.
+    /// Hide the window and fall back to the next visible window in stacking order.
     pub fn unmap(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
-        if self.windows[index].state == WindowState::Unmapped {
-            return Ok(());
+        if self.windows[index].state != WindowState::Mapped {
+            return Err(WindowError::InvalidTransition);
         }
-        let was_focused = self.focused == Some(id);
         self.windows[index].state = WindowState::Unmapped;
-        if was_focused {
-            self.focused = None;
-            if let Some(next) = self
-                .windows
-                .iter()
-                .rev()
-                .find(|window| window.id != id && window.state == WindowState::Mapped)
-                .map(|window| window.id)
-            {
-                self.focus(next)?;
-            }
-        }
+        self.restore_focus(id);
         Ok(())
     }
 
-    /// Close and remove a window from management.
+    /// Destruction is terminal: remove the entry rather than retaining tombstones.
     pub fn close(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
-        let was_focused = self.focused == Some(id);
         self.windows.remove(index);
-        if was_focused {
-            self.focused = None;
-            if let Some(next) = self
-                .windows
-                .iter()
-                .rev()
-                .find(|window| window.state == WindowState::Mapped)
-                .map(|window| window.id)
-            {
-                self.focus(next)?;
-            }
+        self.restore_focus(id);
+        Ok(())
+    }
+
+    fn restore_focus(&mut self, removed: WindowId) {
+        if self.focused == Some(removed) {
+            let next = self.visible().next().map(|(id, _)| id);
+            self.focused = next;
         }
+    }
+
+    /// Mapped windows from front to back, for rendering and input.
+    pub fn visible(&self) -> impl Iterator<Item = (WindowId, Rect)> + '_ {
+        self.windows
+            .iter()
+            .rev()
+            .filter(|w| w.state == WindowState::Mapped)
+            .map(|w| (w.id, w.geometry))
+    }
+
+    /// Update logical surface geometry without changing stacking order or focus.
+    pub fn set_geometry(&mut self, id: WindowId, rect: Rect) -> Result<(), WindowError> {
+        let index = self.index(id)?;
+        self.windows[index].geometry = rect;
         Ok(())
     }
 
@@ -215,20 +245,35 @@ mod tests {
 
     #[test]
     fn map_focus_unmap_and_close_preserve_single_focus() {
-        let mut manager = WindowManager::default();
-        let first = manager.create(Rect::default());
-        let second = manager.create(Rect {
-            x: 32,
-            y: 32,
-            width: 100,
-            height: 100,
-        });
+        let mut manager = WindowManager::new(2);
+        let first = manager.create(Rect::default()).unwrap();
+        let second = manager
+            .create(Rect {
+                x: 32,
+                y: 32,
+                width: 100,
+                height: 100,
+            })
+            .unwrap();
+        assert_eq!(
+            manager.create(Rect::default()),
+            Err(WindowError::LimitReached)
+        );
+        assert_eq!(manager.map(first), Err(WindowError::InvalidTransition));
+        manager.configure(first).unwrap();
+        manager.configure(second).unwrap();
         manager.map(first).unwrap();
         manager.map(second).unwrap();
         assert_eq!(manager.focused(), Some(second));
         assert_eq!(manager.get(first).unwrap().0, WindowState::Mapped);
 
+        manager.map(first).unwrap();
+        assert_eq!(manager.focused(), Some(second));
+        manager.focus(first).unwrap();
+        assert_eq!(manager.visible().next().unwrap().0, first);
+        manager.focus(second).unwrap();
         manager.unmap(second).unwrap();
+        assert_eq!(manager.map(second), Err(WindowError::InvalidTransition));
         assert_eq!(manager.focused(), Some(first));
         assert_eq!(manager.get(second).unwrap().0, WindowState::Unmapped);
         manager.close(first).unwrap();
@@ -238,8 +283,8 @@ mod tests {
 
     #[test]
     fn unmapped_window_cannot_be_focused() {
-        let mut manager = WindowManager::default();
-        let id = manager.create(Rect::default());
+        let mut manager = WindowManager::new(2);
+        let id = manager.create(Rect::default()).unwrap();
         assert_eq!(manager.focus(id), Err(WindowError::InvalidTransition));
     }
 }
