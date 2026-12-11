@@ -13,20 +13,31 @@ impl AppState {
     fn popup_target(&self, p: &PopupSurface) -> Option<Rectangle<i32, Logical>> {
         let kind = PopupKind::Xdg(p.clone());
         let root = find_popup_root_surface(&kind).ok()?;
-        let (_, rect) = self.windows.get(self.id_for(&root)?).ok()?;
+        let (rect, b) = if let Some(w) = self.id_for(&root) {
+            (self.windows.get(w).ok()?.1, self.monitor(w)?.bounds)
+        } else {
+            let l = self.layers.iter().find(|l| l.role.wl_surface() == &root)?;
+            (l.rect, self.topology.get(l.output).ok()?.bounds)
+        };
         let origin = Point::from((rect.x, rect.y)) + get_popup_toplevel_coords(&kind);
-        Some(Rectangle::new((-origin.x, -origin.y).into(), {
-            let b = self.monitor(self.id_for(&root)?)?.bounds;
-            (b.width as i32, b.height as i32).into()
-        }))
+        Some(Rectangle::new(
+            (-origin.x, -origin.y).into(),
+            (b.width as i32, b.height as i32).into(),
+        ))
     }
 
     pub(super) fn track_popup(&mut self, p: PopupSurface, pos: PositionerState) {
         // Validate the immediate parent before walking any protocol-supplied chain.
         let parent = p.get_parent_surface();
+        if parent.is_none() && self.xdg_shell_state.popup_surfaces().len() <= 64 {
+            p.with_pending_state(|s| s.positioner = pos);
+            return;
+        }
         if self.xdg_shell_state.popup_surfaces().len() > 64
             || !parent.is_some_and(|parent| {
-                self.id_for(&parent).is_some() || self.popups.find_popup(&parent).is_some()
+                self.id_for(&parent).is_some()
+                    || self.layers.iter().any(|l| l.role.wl_surface() == &parent)
+                    || self.popups.find_popup(&parent).is_some()
             })
         {
             p.send_popup_done();
@@ -103,7 +114,11 @@ impl AppState {
                         self.windows
                             .get(id)
                             .is_ok_and(|(state, _)| state == WindowState::Mapped)
-                    }) || self.mapped_popups.contains(&parent)
+                    }) || self
+                        .layers
+                        .iter()
+                        .any(|l| l.live && l.role.wl_surface() == &parent)
+                        || self.mapped_popups.contains(&parent)
                 }) {
                     let kind = PopupKind::Xdg(p);
                     if let Ok(root) = find_popup_root_surface(&kind) {
@@ -117,6 +132,12 @@ impl AppState {
                         if let Some(i) = self
                             .id_for(&root)
                             .and_then(|w| self.windows.output(w).ok().flatten())
+                            .or_else(|| {
+                                self.layers
+                                    .iter()
+                                    .find(|l| l.role.wl_surface() == &root)
+                                    .map(|l| l.output)
+                            })
                         {
                             self.enter_output(i, s);
                         }
@@ -181,7 +202,9 @@ impl AppState {
             .and_then(|id| self.roles.get(&id))
             .filter(|r| r.top.alive())
             .map(|r| r.top.wl_surface().clone());
-        self.keyboard.clone().set_focus(self, focus, serial);
+        self.keyboard
+            .clone()
+            .set_focus(self, self.layer_focus.clone().or(focus), serial);
         self.dirty = true;
     }
     pub fn popup_timeout(&self) -> Option<std::time::Duration> {
@@ -258,7 +281,13 @@ impl AppState {
             || !compatible
             || Seat::from_resource(&seat).as_ref() != Some(&self.seat)
             || self.dragging.is_some()
-            || self.id_for(&root) != self.windows.focused()
+            || !(self
+                .id_for(&root)
+                .is_some_and(|id| Some(id) == self.windows.focused())
+                || self
+                    .layers
+                    .iter()
+                    .any(|l| l.live && l.role.wl_surface() == &root))
             || !(nested || recent)
             || (self.popup_grab.is_none() && parent.as_ref() != Some(&root))
         {

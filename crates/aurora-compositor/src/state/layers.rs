@@ -5,8 +5,10 @@ use smithay::wayland::shell::wlr_layer::{
 pub(super) struct LayerRole {
     pub role: LayerSurface,
     pub output: OutputId,
-    rect: Rect,
-    live: bool,
+    pub(super) rect: Rect,
+    pub(super) live: bool,
+    initial: Option<Serial>,
+    acked: bool,
     started: bool,
 }
 impl LayerRole {
@@ -43,13 +45,40 @@ impl WlrLayerShellHandler for AppState {
                 output,
                 rect: Rect::default(),
                 live: false,
+                initial: None,
+                acked: false,
                 started: false,
             });
         } else {
             role.send_close();
         }
     }
+    fn new_popup(&mut self, parent: LayerSurface, popup: PopupSurface) {
+        if self.layers.iter().any(|l| l.role == parent) {
+            let pos = popup.with_pending_state(|s| s.positioner);
+            self.track_popup(popup, pos);
+        } else {
+            popup.send_popup_done();
+        }
+    }
+    fn ack_configure(
+        &mut self,
+        s: WlSurface,
+        c: smithay::wayland::shell::wlr_layer::LayerSurfaceConfigure,
+    ) {
+        if let Some(l) = self.layers.iter_mut().find(|l| l.role.wl_surface() == &s) {
+            if l.initial
+                .is_some_and(|serial| c.serial.is_no_older_than(&serial))
+            {
+                l.acked = true;
+            }
+        }
+    }
     fn layer_destroyed(&mut self, role: LayerSurface) {
+        self.dismiss_descendants(role.wl_surface());
+        if let Some(l) = self.layers.iter().find(|l| l.role == role) {
+            self.monitors[&l.output].output.leave(role.wl_surface());
+        }
         self.layers.retain(|l| l.role != role);
         self.arrange_layers();
         self.update_layer_focus();
@@ -62,6 +91,12 @@ impl AppState {
             return false;
         };
         let live = mapped(s);
+        if live && !l.acked {
+            l.role
+                .shell_surface()
+                .post_error(0u32, "buffer before initial configure acknowledgement");
+            return true;
+        }
         if live && !l.role.ensure_configured() {
             return true;
         }
@@ -71,7 +106,10 @@ impl AppState {
         l.live = live;
         l.started = !leave;
         if leave {
-            self.monitors[&output].output.leave(s)
+            l.acked = false;
+            l.initial = None;
+            self.monitors[&output].output.leave(s);
+            self.dismiss_descendants(s);
         }
         if enter {
             self.enter_output(output, s)
@@ -110,7 +148,11 @@ impl AppState {
                     l.role.with_pending_state(|s| {
                         s.size = Some((r.width as i32, r.height as i32).into())
                     });
-                    l.role.send_pending_configure();
+                    if l.initial.is_none() {
+                        l.initial = Some(l.role.send_configure());
+                    } else {
+                        l.role.send_pending_configure();
+                    }
                 }
             }
             if self.topology.set_work(id, work) == Ok(true) {
@@ -179,6 +221,18 @@ impl AppState {
                 .filter(|l| l.live && l.cached().layer == kind)
             {
                 let b = self.topology.get(l.output).unwrap().bounds;
+                let origin = Point::<i32, Logical>::from((l.rect.x + b.x, l.rect.y + b.y));
+                for (p, off) in PopupManager::popups_for_surface(l.role.wl_surface()) {
+                    if self.mapped_popups.contains(p.wl_surface()) {
+                        items.push((
+                            None,
+                            l.output,
+                            p.wl_surface().clone(),
+                            origin + off - surface_geometry(p.wl_surface()).loc,
+                            b,
+                        ));
+                    }
+                }
                 items.push((
                     None,
                     l.output,

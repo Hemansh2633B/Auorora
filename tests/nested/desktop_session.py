@@ -91,6 +91,54 @@ def run(stack, work, binary, runtime, start, until, quiet):
         "independent right work area",
         lambda: px(653, 48) == blue and px(1260, 780) == blue and px(13, 48) == red,
     )
+    wait(
+        "native wl_output membership",
+        lambda: "output enter aurora-0" in al.read_text()
+        and "output enter aurora-1" in bl.read_text(),
+    )
+    layer, ll = start(stack, "layer", [work / "layer"], env)
+    orange = (227, 151, 76)
+
+    def cmd(c):
+        layer.stdin.write(c.encode())
+        layer.stdin.flush()
+
+    wait(
+        "only right panel adds margin plus zone",
+        lambda: px(650, 42) == orange
+        and px(660, 70) == bg
+        and px(660, 78) == blue
+        and px(20, 60) == red,
+    )
+    mouse("mousemove", 740, 45, "click", 1, "key", "a")
+    wait("on-demand keyboard focus", lambda: "key 30 1" in ll.read_text())
+    cmd("p")
+    wait("layer XDG popup extends below panel", lambda: px(662, 72) == (33, 52, 223))
+    cmd("d")
+    cmd("u")
+    wait("null commit releases zone", lambda: px(660, 60) == blue)
+    cmd("m")
+    wait("new initial configure after layer unmap", lambda: px(650, 42) == orange)
+    for kind in [0, 1, 2, 3]:
+        cmd(str(kind))
+        wait(
+            f"layer {kind} relative to app",
+            lambda: px(740, 100) == (blue if kind < 2 else orange),
+        )
+    cmd("e")
+    mouse("key", "a")
+    wait("exclusive focus", lambda: ll.read_text().count("key 30 1") >= 2)
+    cmd("i")
+    mouse("mousemove", 740, 100, "click", 1)
+    wait(
+        "empty input region passes pointer through",
+        lambda: "button 272 1" in bl.read_text(),
+    )
+    cmd("q")
+    assert layer.wait(timeout=5) == 0
+    wait("layer destruction erases surface", lambda: px(740, 100) == blue)
+    mouse("key", "a")
+    wait("keyboard restored to application", lambda: "key 30 1" in bl.read_text())
     mouse("mousemove", 780, 180, "click", 1)
     wait("pointer delivered to right app", lambda: "button 272 1" in bl.read_text())
     mouse("mousemove", 96 + 28 + 7, 15, "click", 1)
@@ -111,30 +159,35 @@ def run(stack, work, binary, runtime, start, until, quiet):
         "move focused client left",
         lambda: px(660, 60) == bg and px(616, 770) == blue and px(16, 770) == red,
     )
+    wait(
+        "leave B and enter A",
+        lambda: "output leave aurora-1" in bl.read_text()
+        and "output enter aurora-0" in bl.read_text(),
+    )
     key("o")
     wait("transfer back", lambda: px(660, 60) == blue and px(616, 770) == red)
     mouse("mousemove", 660, 12, "click", 1)
     wait(
         "launcher opens on panel output",
-        lambda: px(720, 264) == panel or px(720, 263) == panel,
+        lambda: px(720, 273) == panel or px(720, 274) == panel,
     )
     mouse("key", "Escape")
-    wait("overlay gone", lambda: px(720, 264) == blue)
+    wait("overlay gone", lambda: px(720, 273) == blue)
     mouse("mousemove", 760, 150, "click", 1)
     key("d")
-    wait("shortcut overlay", lambda: px(720, 264) == panel or px(720, 263) == panel)
+    wait("shortcut overlay", lambda: px(720, 273) == panel or px(720, 274) == panel)
     mouse("type", "no-results")
     mouse("key", "Return")
     assert not marker.exists()
     mouse("key", "Escape")
-    wait("restore app focus", lambda: px(720, 264) == blue)
+    wait("restore app focus", lambda: px(720, 273) == blue)
     key("d")
-    wait("reopen launcher", lambda: px(720, 264) == panel or px(720, 263) == panel)
+    wait("reopen launcher", lambda: px(720, 273) == panel or px(720, 274) == panel)
     mouse("type", "preview")
     mouse("key", "Down", "Return")
     wait("selected real desktop entry executes", marker.exists)
     assert not (work / "launched-bad").exists()
-    wait("launcher closes on activation", lambda: px(720, 264) == blue)
+    wait("launcher closes on activation", lambda: px(720, 273) == blue)
     for _ in range(2):
         shell.send_signal(signal.SIGINT)
         assert shell.wait(timeout=5) == 0

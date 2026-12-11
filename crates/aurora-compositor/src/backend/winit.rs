@@ -62,13 +62,18 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
+    let mut clients = Vec::<std::sync::Weak<ClientState>>::new();
     event_loop
         .handle()
-        .insert_source(listener, |stream, _, state| {
-            if let Err(error) = state
-                .display_handle
-                .insert_client(stream, std::sync::Arc::new(ClientState::default()))
-            {
+        .insert_source(listener, move |stream, _, state| {
+            clients.retain(|w| w.strong_count() > 0);
+            if clients.len() >= 64 {
+                warn!("client limit reached");
+                return;
+            }
+            let data = std::sync::Arc::new(ClientState::default());
+            clients.push(std::sync::Arc::downgrade(&data));
+            if let Err(error) = state.display_handle.insert_client(stream, data) {
                 warn!(%error, "Failed to register a Wayland client");
             }
         })?;

@@ -64,6 +64,7 @@ use tracing::{info, warn};
 /// Per-client compositor bookkeeping required by Smithay's compositor protocol handler.
 #[derive(Default)]
 pub struct ClientState {
+    surfaces: std::sync::atomic::AtomicUsize,
     compositor: CompositorClientState,
 }
 
@@ -243,6 +244,12 @@ impl AppState {
                                 .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
                                 .copied()
                             {
+                                if state.layer_focus.is_some()
+                                    && action != Action::Launcher
+                                    && state.popup_grab.is_none()
+                                {
+                                    return FilterResult::Forward;
+                                }
                                 if action != Action::Cancel
                                     || state.dragging.is_some()
                                     || state.popup_grab.is_some()
@@ -588,6 +595,19 @@ impl CompositorHandler for AppState {
             .compositor
     }
 
+    fn new_surface(&mut self, s: &WlSurface) {
+        if let Some(c) = s.client() {
+            if let Some(data) = c.get_data::<ClientState>() {
+                if data
+                    .surfaces
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    >= 256
+                {
+                    s.post_error(0u32, "Aurora per-client surface limit reached");
+                }
+            }
+        }
+    }
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         if self.layer_commit(surface) {
@@ -603,6 +623,10 @@ impl CompositorHandler for AppState {
                 root = s;
             }
         }
+        self.dirty |= self
+            .layers
+            .iter()
+            .any(|l| l.live && l.role.wl_surface() == &root);
         self.dirty |= self.id_for(&root).is_some_and(|id| {
             self.windows.owner(id).ok() == Some(self.windows.active())
                 && (self.windows.get(id).unwrap().0 != WindowState::Mapped
@@ -716,6 +740,12 @@ impl CompositorHandler for AppState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        if let Some(c) = surface.client() {
+            if let Some(data) = c.get_data::<ClientState>() {
+                data.surfaces
+                    .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
         self.mapped_popups.retain(|s| s != surface);
         self.remove_root(surface);
     }
