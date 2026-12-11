@@ -140,13 +140,24 @@ def scenario(stack, restart):
     if not restart:
         env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
         probe = Path(__file__).with_name('gtk_selection.py')
+        t0 = time.monotonic()
         owner, owner_log = start(stack, 'gtk3-copy', [sys.executable, probe, 'owner'], env)
         until('GTK3 owner has keyboard focus', lambda: 'owner focused' in owner_log.read_text(), owner)
+        interaction.record(f'GTK3 spawn to observed focus {(time.monotonic()-t0)*1000:.1f}ms')
         sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
         until('GTK3 published both selections', lambda: 'published' in owner_log.read_text(), owner)
         reader, reader_log = start(stack, 'gtk4-paste', [sys.executable, probe, 'reader'], env)
         until('GTK4 reader has keyboard focus', lambda: 'reader focused' in reader_log.read_text(), reader)
+        # Sample the compositor separately; this is not buffer allocation tracing or
+        # a peak from the client processes. Report the interval rather than infer zero copy cost.
+        start_pss = interaction.pss(aurora.pid)
+        samples = [start_pss]
         sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
+        deadline = time.monotonic() + 12
+        while reader.poll() is None and time.monotonic() < deadline:
+            samples.append(interaction.pss(aurora.pid))
+            time.sleep(.01)
+        interaction.record(f'Wayland paste compositor PSS base={start_pss} sampled_max={max(samples)} KiB n={len(samples)} (includes reader exit)')
         assert reader.wait(timeout=12) == 0 and 'both verified' in reader_log.read_text()
         owner.terminate()
         owner.wait(timeout=5)

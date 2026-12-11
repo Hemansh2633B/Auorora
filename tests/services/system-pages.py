@@ -22,6 +22,8 @@ class SystemPages(dbusmock.DBusTestCase):
 
     def test_services(self):
         pages = {name: Gtk.Box() for name in ('Network', 'Power', 'Bluetooth')}
+        window = Gtk.Window()
+        window.add(pages['Bluetooth'])
         network, blue, power, login = providers.attach(pages)
         ctx = GLib.MainContext.default()
 
@@ -52,6 +54,23 @@ class SystemPages(dbusmock.DBusTestCase):
         expect(blue, 'No Bluetooth adapter')
         bt.AddAdapter('hci0', 'Test adapter')
         expect(blue, 'Test adapter')
+        addr = '02:00:00:00:00:01'
+        bt.AddDevice('hci0', addr, 'Fixture device')
+        bt.PairDevice('hci0', addr)
+        expect(blue, 'Trust device')
+        def choose(title, response):
+            def answer():
+                dialog = next(w for w in Gtk.Window.list_toplevels() if isinstance(w, Gtk.MessageDialog))
+                self.assertEqual(dialog.get_property('secondary-text'), 'Fixture device')
+                dialog.response(response)
+                return False
+            GLib.idle_add(answer)
+            next(w for w in blue.body.get_children() if w.get_label() == title).clicked()
+        choose('Trust device', Gtk.ResponseType.CANCEL)
+        choose('Trust device', Gtk.ResponseType.OK)
+        expect(blue, 'Stop trusting device')
+        choose('Stop trusting device', Gtk.ResponseType.OK)
+        expect(blue, 'Trust device')
         proc.terminate(); proc.wait(timeout=3)
         expect(blue, 'unavailable')
         mock('bluez5')

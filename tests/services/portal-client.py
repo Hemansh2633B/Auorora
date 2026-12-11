@@ -42,16 +42,18 @@ def wait(message, check):
     raise TimeoutError(message)
 
 
-def window():
-    proc = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Aurora — Open file$'],
+def window(title="Open file"):
+    proc = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Aurora — ' + title + '$'],
                           capture_output=True)
     return proc.stdout.decode().splitlines() if proc.returncode == 0 else []
 
 
-def request():
-    handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', 'OpenFile',
-                      GLib.Variant('(ssa{sv})', ('', 'Select a test file', {'handle_token': GLib.Variant('s', 'test' + str(next(tokens))), 'current_folder': GLib.Variant('ay', os.fsencode(path.parent) + b'\x00')}))).unpack()
-    win = wait('user-visible chooser', window)[-1]
+def request(method='OpenFile', title='Open file', **extra):
+    options = {'handle_token': GLib.Variant('s', 'test' + str(next(tokens))),
+               'current_folder': GLib.Variant('ay', os.fsencode(path.parent) + b'\x00'), **extra}
+    handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', method,
+                      GLib.Variant('(ssa{sv})', ('', 'Synthetic file request', options))).unpack()
+    win = wait('user-visible chooser', lambda: window(title))[-1]
     subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle
 
@@ -71,11 +73,11 @@ assert handle not in responses or responses[handle][0] == 1  # Never return a gr
 handle = request()
 # Select the actual displayed row rather than timing text entry against GTK's
 # asynchronous folder completion. Full UI runs on the synthetic Xvfb display.
-def fixture_cell():
+def visible_node(name):
     desktop = pyatspi.Registry.getDesktop(0)
     for app in desktop:
         try:
-            cell = pyatspi.findDescendant(app, lambda node: node.name == path.name and
+            cell = pyatspi.findDescendant(app, lambda node: node.name == name and
                                           node.getState().contains(pyatspi.STATE_SHOWING))
             if cell:
                 rect = cell.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
@@ -83,11 +85,19 @@ def fixture_cell():
                     return rect
         except (RuntimeError, LookupError, NotImplementedError):
             pass
-rect = wait('file row visible in GTK chooser', fixture_cell)
+rect = wait('file row visible in GTK chooser', lambda: visible_node(path.name))
 subprocess.run(['xdotool', 'mousemove', str(rect.x + min(20, rect.width // 2)), str(rect.y + rect.height // 2),
                 'click', '--repeat', '2', '1'], check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
+# Accept the prefilled save name in the synthetic folder. Selection is not a write.
+target = path.with_name('new-file.txt')
+handle = request('SaveFile', 'Save file', current_name=GLib.Variant('s', target.name))
+rect = wait('save accept button', lambda: visible_node('Save file'))
+subprocess.run(['xdotool', 'mousemove', str(rect.x + rect.width // 2), str(rect.y + rect.height // 2),
+                'click', '1'], check=True)
+code, values = wait('user-authorized save destination', lambda: responses.get(handle))
+assert code == 0 and values.get('uris') == [target.as_uri()] and not target.exists()
 try:
     outward(backend, root, 'org.freedesktop.impl.portal.FileChooser', 'OpenFile',
             GLib.Variant('(osssa{sv})', (handle, 'forged.app', '', 'Fake', {})))
@@ -95,4 +105,4 @@ except GLib.Error as err:
     assert 'AccessDenied' in str(err)
 else:
     raise AssertionError('backend accepted an application as portal frontend')
-print('Frontend file selection, user cancel, Request.Close and direct call rejection passed')
+print('Frontend OpenFile and SaveFile, user cancel, Request.Close and direct call rejection passed')

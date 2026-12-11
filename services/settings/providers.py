@@ -38,6 +38,7 @@ class Provider:
         if getattr(self, "inhibitor", None) is not None:
             os.close(self.inhibitor)
         self.inhibitor = None
+        self.inhibit_pending = False
         self.owner = None
         for sub in self.subs:
             self.bus.signal_unsubscribe(sub)
@@ -112,7 +113,7 @@ class Provider:
     def label(self, text):
         self.body.add(Gtk.Label(label=text, xalign=0, wrap=True, selectable=True))
 
-    def action(self, title, path, iface, method, params=None, confirm=False):
+    def action(self, title, path, iface, method, params=None, confirm=False, detail=None):
         button = Gtk.Button(label=title)
         owner = self.owner
         def click(_):
@@ -121,10 +122,13 @@ class Provider:
             if confirm:
                 dialog = Gtk.MessageDialog(transient_for=self.box.get_toplevel(), modal=True,
                                            message_type=Gtk.MessageType.QUESTION, text=title + '?')
+                if detail:
+                    dialog.format_secondary_text(detail)
                 dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, title, Gtk.ResponseType.OK)
+                dialog.set_default_response(Gtk.ResponseType.CANCEL)
                 answer = dialog.run()
                 dialog.destroy()
-                if answer != Gtk.ResponseType.OK or owner != self.owner:
+                if answer != Gtk.ResponseType.OK or owner != self.owner or button.get_parent() != self.body:
                     return
             button.set_sensitive(False)
             def done(value):
@@ -168,7 +172,13 @@ def bluetooth(p, value):
             else:
                 p.action('Disconnect' if d.get('Connected') else 'Connect', dev, 'org.bluez.Device1',
                          'Disconnect' if d.get('Connected') else 'Connect')
-                p.action('Forget device', path, iface, 'RemoveDevice', GLib.Variant('(o)', (dev,)), True)
+                alias = d.get('Alias', 'Device')[:96]
+                trusted = d.get('Trusted')
+                if type(trusted) is bool:
+                    p.action('Stop trusting device' if trusted else 'Trust device', dev, PROPS, 'Set',
+                             GLib.Variant('(ssv)', ('org.bluez.Device1', 'Trusted', GLib.Variant('b', not trusted))),
+                             True, alias)
+                p.action('Forget device', path, iface, 'RemoveDevice', GLib.Variant('(o)', (dev,)), True, alias)
 
 
 def network(p, value):
@@ -189,6 +199,8 @@ def network(p, value):
         p.label(('Wired' if kind == 1 else 'Wi-Fi') + (' · Active' if d.get('State') == 100 else ' · Inactive'))
         if d.get('State') == 100:
             p.action('Disconnect', dev, NM + '.Device', 'Disconnect')
+        elif kind == 1 and d.get('AvailableConnections'):
+            p.action('Connect wired network', NMROOT, NM, 'ActivateConnection', GLib.Variant('(ooo)', ('/', dev, '/')))
         wifi = item.get(NM + '.Device.Wireless', {})
         if kind == 2 and wireless:
             p.action('Scan', dev, NM + '.Device.Wireless', 'RequestScan', GLib.Variant('(a{sv})', ({},)))
@@ -239,23 +251,36 @@ def power(p, value):
 def session_actions(p, _):
     button = Gtk.CheckButton(label='Inhibit idle sleep while Settings is open')
     button.set_active(p.inhibitor is not None)
+    button.set_sensitive(not p.inhibit_pending)
     owner = p.owner
     def toggle(widget):
+        if p.owner != owner or p.inhibit_pending:
+            return
         if not widget.get_active():
             if p.inhibitor is not None:
                 os.close(p.inhibitor)
                 p.inhibitor = None
             return
+        p.inhibit_pending = True
         widget.set_sensitive(False)
         def reply(bus, result):
             try:
                 value, fds = bus.call_with_unix_fd_list_finish(result)
-                if owner == p.owner:
+                if owner != p.owner:
+                    return
+                if p.inhibitor is None:
                     p.inhibitor = fds.get(value.unpack()[0])
             except GLib.Error:
-                widget.set_active(False)
+                if owner != p.owner:
+                    return
                 p.note.set_text('Idle inhibition denied or unavailable')
-            widget.set_sensitive(True)
+                p.inhibit_pending = False
+                p.clear()
+                session_actions(p, ())
+                p.body.show_all()
+                return
+            p.inhibit_pending = False
+            p.schedule()
         p.bus.call_with_unix_fd_list(owner, '/org/freedesktop/login1', LOGIN+'.Manager', 'Inhibit',
             GLib.Variant('(ssss)', ('idle', 'Aurora Settings', 'User requested idle inhibition', 'block')),
             GLib.VariantType.new('(h)'), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 10000, None, None, reply)
