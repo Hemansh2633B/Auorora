@@ -128,6 +128,12 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn valid_workspace(&self, id: aurora_core::workspace::WorkspaceId) -> bool {
+        self.windows.workspace(id).is_ok()
+    }
+    pub fn active_workspace(&self) -> u8 {
+        self.windows.active().0
+    }
     /// Initialize the protocol globals and a single nested output/seat.
     pub fn new(
         display_handle: DisplayHandle,

@@ -1,0 +1,143 @@
+//! V1 local desktop session channel. One subscribed peer in the private runtime
+//! directory; datagrams preserve message boundaries and require no stream parser.
+use crate::state::AppState;
+use aurora_core::{bindings::Action, output::OutputId, workspace::WorkspaceId};
+use calloop::{generic::Generic, Interest, LoopHandle, Mode, PostAction};
+use smithay::utils::SERIAL_COUNTER;
+use std::{
+    cell::RefCell,
+    fs, io,
+    os::unix::{fs::PermissionsExt, net::UnixDatagram},
+    path::PathBuf,
+    rc::Rc,
+};
+struct Subscription {
+    peer: Option<PathBuf>,
+    last: String,
+}
+pub struct Control {
+    socket: UnixDatagram,
+    path: PathBuf,
+    sub: Rc<RefCell<Subscription>>,
+}
+impl Drop for Control {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+impl Control {
+    pub fn install(
+        handle: LoopHandle<'_, AppState>,
+        name: &str,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime directory")?);
+        if fs::metadata(&dir)?.permissions().mode() & 0o077 != 0 {
+            return Err("control requires a private (0700) XDG_RUNTIME_DIR".into());
+        }
+        let path = dir.join(format!("{name}.control"));
+        let socket = UnixDatagram::bind(&path)?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        socket.set_nonblocking(true)?;
+        let ctl = Self {
+            socket,
+            path,
+            sub: Rc::new(RefCell::new(Subscription {
+                peer: None,
+                last: String::new(),
+            })),
+        };
+        let sub = ctl.sub.clone();
+        let prefix = format!("{name}.shell.");
+        handle.insert_source(
+            Generic::new(ctl.socket.try_clone()?, Interest::READ, Mode::Level),
+            move |_, sock, state| {
+                let mut buf = [0u8; 128];
+                for _ in 0..16 {
+                    let (n, addr) = match sock.recv_from(&mut buf) {
+                        Ok(v) => v,
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(e) => return Err(e),
+                    };
+                    let Some(peer) = addr.as_pathname() else {
+                        continue;
+                    };
+                    if peer.parent() != Some(dir.as_path())
+                        || !peer
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .and_then(|s| s.strip_prefix(&prefix))
+                            .is_some_and(|n| n.parse::<u32>().is_ok())
+                    {
+                        continue;
+                    }
+                    let Ok(cmd) = std::str::from_utf8(&buf[..n]) else {
+                        continue;
+                    };
+                    let mut sub = sub.borrow_mut();
+                    if cmd == "1 hello" {
+                        sub.peer = Some(peer.to_owned());
+                        sub.last.clear();
+                        state.launcher = None;
+                        continue;
+                    }
+                    if sub.peer.as_deref() != Some(peer) {
+                        continue;
+                    }
+                    if let Some(n) = cmd
+                        .strip_prefix("1 workspace ")
+                        .and_then(|s| s.parse().ok())
+                    {
+                        if state.valid_workspace(WorkspaceId(n)) {
+                            state.shortcut(
+                                Action::Switch(WorkspaceId(n)),
+                                SERIAL_COUNTER.next_serial(),
+                            );
+                        }
+                    } else if let Some(i) = cmd
+                        .strip_prefix("1 launcher ")
+                        .and_then(|s| s.parse::<u64>().ok())
+                    {
+                        if i == 0 {
+                            state.launcher = None
+                        } else if state.topology.get(OutputId(i)).is_ok() {
+                            state.launcher = Some(OutputId(i));
+                        }
+                    }
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(ctl)
+    }
+    pub fn update(&self, state: &AppState) {
+        let mut sub = self.sub.borrow_mut();
+        let Some(peer) = sub.peer.as_ref() else {
+            return;
+        };
+        let mut msg = format!(
+            "1 state {} {}",
+            state.active_workspace(),
+            state.launcher.map_or(0, |i| i.0)
+        );
+        for (i, m) in state.topology.iter() {
+            use std::fmt::Write;
+            let b = m.bounds;
+            let _ = write!(
+                msg,
+                " {}:{}:{}:{}:{}:{}:{}",
+                i.0, m.name, b.x, b.y, b.width, b.height, m.scale
+            );
+        }
+        if msg == sub.last {
+            return;
+        }
+        match self.socket.send_to(msg.as_bytes(), peer) {
+            Ok(_) => sub.last = msg,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+            Err(e) => {
+                tracing::debug!(%e,"shell unsubscribed");
+                sub.peer = None;
+            }
+        }
+    }
+}

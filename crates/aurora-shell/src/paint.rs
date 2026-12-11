@@ -1,0 +1,93 @@
+use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
+use font8x8::UnicodeFonts;
+use std::{fs::File, io::Read};
+pub const PANEL: u32 = 0x15232d;
+pub const FG: u32 = 0xeaf2f2;
+pub const MUTED: u32 = 0x9eb4bc;
+pub const HOVER: u32 = 0x324b59;
+pub const BRAND: i32 = 96;
+pub const STEP: i32 = 28;
+pub fn font() -> Option<FontArc> {
+    for path in [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
+    ] {
+        if let Ok(f) = File::open(path) {
+            let mut b = Vec::new();
+            if f.take(8_000_001).read_to_end(&mut b).is_ok() && b.len() <= 8_000_000 {
+                if let Ok(f) = FontArc::try_from_vec(b) {
+                    return Some(f);
+                }
+            }
+        }
+    }
+    None
+}
+pub struct Canvas<'a> {
+    pub buf: &'a mut [u8],
+    pub w: i32,
+    pub h: i32,
+    pub font: Option<&'a FontArc>,
+}
+impl Canvas<'_> {
+    pub fn fill(&mut self, color: u32) {
+        for p in self.buf.chunks_exact_mut(4) {
+            p.copy_from_slice(&(0xff000000 | color).to_ne_bytes());
+        }
+    }
+    pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        for yy in y.max(0)..(y + h).min(self.h) {
+            for xx in x.max(0)..(x + w).min(self.w) {
+                self.dot(xx, yy, color, 1.);
+            }
+        }
+    }
+    fn dot(&mut self, x: i32, y: i32, col: u32, a: f32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let at = ((y * self.w + x) * 4) as usize;
+        let p = &mut self.buf[at..at + 4];
+        let bg = u32::from_ne_bytes(p.try_into().unwrap());
+        let mut v = 0xff000000;
+        for shift in [0, 8, 16] {
+            let s = ((col >> shift) & 255) as f32;
+            let d = ((bg >> shift) & 255) as f32;
+            v |= ((s * a + d * (1. - a)) as u32) << shift;
+        }
+        p.copy_from_slice(&v.to_ne_bytes());
+    }
+    pub fn text(&mut self, x: i32, y: i32, size: f32, text: &str, color: u32) {
+        let mut xx = x as f32;
+        for c in text.chars().take(100) {
+            if xx >= self.w as f32 {
+                break;
+            }
+            if let Some(f) = self.font {
+                let scale = PxScale::from(size);
+                let scaled = f.as_scaled(scale);
+                let id = f.glyph_id(c);
+                let g = id.with_scale_and_position(scale, point(xx, y as f32 + scaled.ascent()));
+                if let Some(out) = f.outline_glyph(g) {
+                    let b = out.px_bounds().min;
+                    out.draw(|x, y, a| {
+                        self.dot(b.x as i32 + x as i32, b.y as i32 + y as i32, color, a)
+                    });
+                }
+                xx += scaled.h_advance(id);
+            } else {
+                let glyph = font8x8::BASIC_FONTS.get(c).unwrap_or([0x7e; 8]);
+                for (row, bits) in glyph.iter().enumerate() {
+                    for bit in 0..8 {
+                        if bits & (1 << bit) != 0 {
+                            self.dot(xx as i32 + bit, y + row as i32 + 3, color, 1.)
+                        }
+                    }
+                }
+                xx += 9.;
+            }
+        }
+    }
+}

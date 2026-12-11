@@ -36,7 +36,7 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Clippy
         run: |
-          if ! cargo clippy --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
+          if ! cargo clippy --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
             cat "$RUNNER_TEMP/clippy.log"
             detail=$(tail -c 3900 "$RUNNER_TEMP/clippy.log")
             detail=${detail//'%'/'%25'}

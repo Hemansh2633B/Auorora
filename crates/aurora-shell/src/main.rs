@@ -1,0 +1,726 @@
+//! Separate SCTK client; no compositor or renderer internals are linked here.
+mod apps;
+mod paint;
+use aurora_core::config::{Config, ShellConfig};
+use smithay_client_toolkit::reexports::{
+    calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
+    calloop_wayland_source::WaylandSource,
+};
+use smithay_client_toolkit::{
+    compositor::{CompositorHandler, CompositorState},
+    delegate_compositor, delegate_keyboard, delegate_layer, delegate_output, delegate_pointer,
+    delegate_registry, delegate_seat, delegate_shm,
+    output::{OutputHandler, OutputState},
+    registry::{ProvidesRegistryState, RegistryState},
+    registry_handlers,
+    seat::{
+        keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers},
+        pointer::{PointerEvent, PointerEventKind, PointerHandler},
+        Capability, SeatHandler, SeatState,
+    },
+    shell::{
+        wlr_layer::{
+            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
+            LayerSurfaceConfigure,
+        },
+        WaylandSurface,
+    },
+    shm::{slot::SlotPool, Shm, ShmHandler},
+};
+use std::{
+    collections::HashMap,
+    error::Error,
+    fs,
+    os::unix::net::UnixDatagram,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use wayland_client::{
+    globals::registry_queue_init,
+    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_shm, wl_surface},
+    Connection, QueueHandle,
+};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Background,
+    Panel,
+    Launcher,
+}
+struct Pane {
+    role: LayerSurface,
+    out: wl_output::WlOutput,
+    kind: Kind,
+    size: (u32, u32),
+    dirty: bool,
+    hover: Option<i32>,
+    pressed: bool,
+}
+struct Shell {
+    registry_state: RegistryState,
+    seat_state: SeatState,
+    output_state: OutputState,
+    shm: Shm,
+    pool: SlotPool,
+    compositor: CompositorState,
+    layers: LayerShell,
+    panes: Vec<Pane>,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    ctl: UnixDatagram,
+    settings: ShellConfig,
+    font: Option<ab_glyph::FontArc>,
+    workspace: u8,
+    outputs: HashMap<String, u64>,
+    launcher: u64,
+    query: String,
+    selected: usize,
+    apps: Vec<apps::App>,
+    minute: u64,
+    children: Vec<std::process::Child>,
+}
+struct SocketPath(PathBuf);
+impl Drop for SocketPath {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let config = match args.next() {
+        Some(flag) if flag == "--config" => {
+            Config::read(&PathBuf::from(args.next().ok_or("missing config path")?))?
+        }
+        None => Config::default(),
+        _ => return Err("usage: aurora-shell [--config PATH]".into()),
+    };
+    let running = Arc::new(AtomicBool::new(true));
+    let wake: Arc<Mutex<Option<LoopSignal>>> = Default::default();
+    let r = running.clone();
+    let w = wake.clone();
+    ctrlc::set_handler(move || {
+        r.store(false, Ordering::Relaxed);
+        if let Some(s) = w.lock().unwrap().as_ref() {
+            s.wakeup()
+        }
+    })?;
+    while running.load(Ordering::Relaxed) {
+        if let Err(e) = session(config.shell.clone(), &running, &wake) {
+            eprintln!("aurora-shell: {e}");
+        }
+        *wake.lock().unwrap() = None;
+        if running.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(600));
+        }
+    }
+    Ok(())
+}
+fn session(
+    settings: ShellConfig,
+    running: &AtomicBool,
+    wake: &Mutex<Option<LoopSignal>>,
+) -> Result<()> {
+    let conn = Connection::connect_to_env()?;
+    let (globals, queue) = registry_queue_init(&conn)?;
+    let qh = queue.handle();
+    let mut ev = EventLoop::<Shell>::try_new()?;
+    *wake.lock().unwrap() = Some(ev.get_signal());
+    WaylandSource::new(conn.clone(), queue).insert(ev.handle())?;
+    let name = std::env::var("WAYLAND_DISPLAY")?;
+    if name.contains('/') {
+        return Err("expected a nested Wayland socket basename".into());
+    }
+    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime directory")?);
+    let path = dir.join(format!("{name}.shell.{}", std::process::id()));
+    let ctl = UnixDatagram::bind(&path)?;
+    let _guard = SocketPath(path);
+    ctl.connect(dir.join(format!("{name}.control")))?;
+    ctl.set_nonblocking(true)?;
+    ctl.send(b"1 hello")?;
+    ev.handle().insert_source(
+        Generic::new(ctl.try_clone()?, Interest::READ, Mode::Level),
+        |_, s, state| {
+            let mut buf = [0u8; 1024];
+            match s.recv(&mut buf) {
+                Ok(n) => {
+                    if let Ok(text) = std::str::from_utf8(&buf[..n]) {
+                        state.receive(text)
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                Err(e) => return Err(e),
+            }
+            Ok(PostAction::Continue)
+        },
+    )?;
+    let shm = Shm::bind(&globals, &qh)?;
+    let mut app = Shell {
+        pool: SlotPool::new(4096, &shm)?,
+        shm,
+        registry_state: RegistryState::new(&globals),
+        seat_state: SeatState::new(&globals, &qh),
+        output_state: OutputState::new(&globals, &qh),
+        compositor: CompositorState::bind(&globals, &qh)?,
+        layers: LayerShell::bind(&globals, &qh)?,
+        panes: vec![],
+        keyboard: None,
+        pointer: None,
+        ctl,
+        settings,
+        font: paint::font(),
+        workspace: 1,
+        outputs: HashMap::new(),
+        launcher: 0,
+        query: String::new(),
+        selected: 0,
+        apps: vec![],
+        minute: 0,
+        children: vec![],
+    };
+    while running.load(Ordering::Relaxed) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+        if app.minute != now / 60 {
+            app.minute = now / 60;
+            app.invalidate(Kind::Panel);
+        }
+        app.sync_launcher(&qh);
+        app.render()?;
+        conn.flush()?;
+        ev.dispatch(Some(Duration::from_secs(60 - now % 60)), &mut app)?;
+        if let Some(e) = conn.backend().last_error() {
+            return Err(e.into());
+        }
+        app.children
+            .retain_mut(|c| matches!(c.try_wait(), Ok(None)));
+    }
+    Ok(())
+}
+impl Shell {
+    fn receive(&mut self, msg: &str) {
+        let mut f = msg.split_whitespace();
+        if f.next() != Some("1") || f.next() != Some("state") {
+            return;
+        }
+        let Some(ws) = f.next().and_then(|v| v.parse::<u8>().ok()) else {
+            return;
+        };
+        let Some(launcher) = f.next().and_then(|v| v.parse().ok()) else {
+            return;
+        };
+        self.outputs.clear();
+        for out in f.take(8) {
+            let mut fields = out.split(':');
+            if let (Some(id), Some(name)) =
+                (fields.next().and_then(|v| v.parse().ok()), fields.next())
+            {
+                self.outputs.insert(name.into(), id);
+            }
+        }
+        if self.workspace != ws {
+            self.workspace = ws;
+            self.invalidate(Kind::Panel);
+        }
+        self.launcher = launcher;
+    }
+    fn send(&self, cmd: String) {
+        if let Err(e) = self.ctl.send(cmd.as_bytes()) {
+            eprintln!("aurora-shell control: {e}")
+        }
+    }
+    fn invalidate(&mut self, kind: Kind) {
+        for p in &mut self.panes {
+            p.dirty |= p.kind == kind;
+        }
+    }
+    fn create(&mut self, qh: &QueueHandle<Self>, out: wl_output::WlOutput, kind: Kind) {
+        if self.panes.len() >= 24 {
+            return;
+        }
+        let (l, anchor, size, key, zone) = match kind {
+            Kind::Background => (
+                Layer::Bottom,
+                Anchor::all(),
+                (0, 0),
+                KeyboardInteractivity::None,
+                -1,
+            ),
+            Kind::Panel => (
+                Layer::Top,
+                Anchor::TOP | Anchor::LEFT | Anchor::RIGHT,
+                (0, self.settings.panel_height as u32),
+                KeyboardInteractivity::None,
+                self.settings.panel_height as i32,
+            ),
+            Kind::Launcher => (
+                Layer::Overlay,
+                Anchor::empty(),
+                (500, 310),
+                KeyboardInteractivity::Exclusive,
+                0,
+            ),
+        };
+        let role = self.layers.create_layer_surface(
+            qh,
+            self.compositor.create_surface(qh),
+            l,
+            Some("aurora-shell"),
+            Some(&out),
+        );
+        role.set_anchor(anchor);
+        role.set_size(size.0, size.1);
+        role.set_exclusive_zone(zone);
+        role.set_keyboard_interactivity(key);
+        role.commit();
+        self.panes.push(Pane {
+            role,
+            out,
+            kind,
+            size: (0, 0),
+            dirty: false,
+            hover: None,
+            pressed: false,
+        });
+    }
+    fn id(&self, out: &wl_output::WlOutput) -> Option<u64> {
+        self.outputs
+            .get(&self.output_state.info(out)?.name?)
+            .copied()
+    }
+    fn sync_launcher(&mut self, qh: &QueueHandle<Self>) {
+        let target = self
+            .output_state
+            .outputs()
+            .find(|out| self.id(out) == Some(self.launcher) && self.launcher != 0);
+        self.panes
+            .retain(|p| p.kind != Kind::Launcher || Some(&p.out) == target.as_ref());
+        if let Some(out) = target {
+            if !self.panes.iter().any(|p| p.kind == Kind::Launcher) {
+                self.query.clear();
+                self.selected = 0;
+                self.apps = apps::discover();
+                self.create(qh, out, Kind::Launcher);
+            }
+        }
+    }
+    fn filtered(&self) -> Vec<usize> {
+        let q = self.query.to_lowercase();
+        self.apps
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.search.contains(&q))
+            .map(|(i, _)| i)
+            .collect()
+    }
+    fn render(&mut self) -> Result<()> {
+        use paint::*;
+        let results = if self.launcher != 0 {
+            self.filtered()
+        } else {
+            vec![]
+        };
+        for pane in &mut self.panes {
+            let (w, h) = pane.size;
+            if !pane.dirty || w == 0 || h == 0 {
+                continue;
+            }
+            if w > 16384 || h > 16384 || u64::from(w) * u64::from(h) > 16_777_216 {
+                return Err("shell surface exceeds SHM budget".into());
+            }
+            let w = w as i32;
+            let h = h as i32;
+            let (buffer, buf) = self
+                .pool
+                .create_buffer(w, h, w * 4, wl_shm::Format::Xrgb8888)?;
+            let mut c = Canvas {
+                buf,
+                w,
+                h,
+                font: self.font.as_ref(),
+            };
+            let accent = self.settings.accent;
+            match pane.kind {
+                Kind::Background => {
+                    c.fill(self.settings.background);
+                }
+                Kind::Panel => {
+                    c.fill(PANEL);
+                    let y = (h - 18) / 2;
+                    if pane.hover == Some(0) {
+                        c.rect(0, 2, BRAND - 4, h - 4, HOVER)
+                    }
+                    c.text(12, y, 18., "Aurora", accent);
+                    for i in 1..=9 {
+                        let x = BRAND + (i - 1) * STEP;
+                        if pane.hover == Some(i) {
+                            c.rect(
+                                x,
+                                3,
+                                STEP - 2,
+                                h - 6,
+                                if pane.pressed { accent } else { HOVER },
+                            );
+                        }
+                        if i == self.workspace as i32 {
+                            c.rect(x, h - 3, STEP - 2, 3, accent);
+                        }
+                        c.text(
+                            x + 8,
+                            y,
+                            17.,
+                            &i.to_string(),
+                            if i == self.workspace as i32 {
+                                accent
+                            } else {
+                                MUTED
+                            },
+                        );
+                    }
+                    if w > BRAND + 9 * STEP + 100 {
+                        c.text(
+                            w - 90,
+                            y,
+                            16.,
+                            &format!("{:02}:{:02} UTC", (self.minute / 60) % 24, self.minute % 60),
+                            FG,
+                        );
+                    }
+                }
+                Kind::Launcher => {
+                    c.fill(PANEL);
+                    c.rect(0, 0, w, 3, accent);
+                    c.text(18, 15, 20., "Applications", FG);
+                    c.rect(16, 47, w - 32, 34, HOVER);
+                    c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
+                    if results.is_empty() {
+                        c.text(24, 105, 16., "No matching applications", MUTED);
+                    }
+                    let start = self.selected.saturating_sub(4);
+                    for (row, &idx) in results.iter().skip(start).take(5).enumerate() {
+                        let y = 92 + row as i32 * 40;
+                        if start + row == self.selected {
+                            c.rect(16, y, w - 32, 38, HOVER);
+                            c.rect(16, y, 3, 38, accent);
+                        }
+                        c.text(26, y + 1, 17., &self.apps[idx].name, FG);
+                        c.text(26, y + 20, 13., &self.apps[idx].description, MUTED);
+                    }
+                }
+            }
+            pane.role.wl_surface().damage_buffer(0, 0, w, h);
+            buffer.attach_to(pane.role.wl_surface())?;
+            pane.role.commit();
+            pane.dirty = false;
+        }
+        Ok(())
+    }
+}
+impl CompositorHandler for Shell {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _new_factor: i32,
+    ) {
+        // Not needed for this example.
+    }
+
+    fn transform_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _new_transform: wl_output::Transform,
+    ) {
+        // Not needed for this example.
+    }
+
+    fn frame(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _time: u32,
+    ) {
+    }
+
+    fn surface_enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+        // Not needed for this example.
+    }
+
+    fn surface_leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+        // Not needed for this example.
+    }
+}
+
+impl OutputHandler for Shell {
+    fn output_state(&mut self) -> &mut OutputState {
+        &mut self.output_state
+    }
+
+    fn new_output(&mut self, _conn: &Connection, qh: &QueueHandle<Self>, out: wl_output::WlOutput) {
+        self.create(qh, out.clone(), Kind::Background);
+        self.create(qh, out, Kind::Panel);
+    }
+
+    fn update_output(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _output: wl_output::WlOutput,
+    ) {
+    }
+
+    fn output_destroyed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        out: wl_output::WlOutput,
+    ) {
+        self.panes.retain(|p| p.out != out);
+    }
+}
+
+impl LayerShellHandler for Shell {
+    fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, role: &LayerSurface) {
+        self.panes.retain(|p| &p.role != role);
+    }
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        role: &LayerSurface,
+        c: LayerSurfaceConfigure,
+        _: u32,
+    ) {
+        if let Some(p) = self.panes.iter_mut().find(|p| &p.role == role) {
+            p.size = c.new_size;
+            p.dirty = true;
+        }
+    }
+}
+impl SeatHandler for Shell {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_none() {
+            let keyboard = self
+                .seat_state
+                .get_keyboard(qh, &seat, None)
+                .expect("Failed to create keyboard");
+            self.keyboard = Some(keyboard);
+        }
+
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            let pointer = self
+                .seat_state
+                .get_pointer(qh, &seat)
+                .expect("Failed to create pointer");
+            self.pointer = Some(pointer);
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _conn: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Keyboard && self.keyboard.is_some() {
+            self.keyboard.take().unwrap().release();
+        }
+
+        if capability == Capability::Pointer && self.pointer.is_some() {
+            self.pointer.take().unwrap().release();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+}
+
+impl KeyboardHandler for Shell {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+        _: &[u32],
+        _: &[Keysym],
+    ) {
+    }
+    fn leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: &wl_surface::WlSurface,
+        _: u32,
+    ) {
+    }
+    fn press_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        e: KeyEvent,
+    ) {
+        if self.launcher == 0 {
+            return;
+        }
+        match e.keysym {
+            Keysym::Escape => self.send("1 launcher 0".into()),
+            Keysym::Down => {
+                self.selected = (self.selected + 1).min(self.filtered().len().saturating_sub(1))
+            }
+            Keysym::Up => self.selected = self.selected.saturating_sub(1),
+            Keysym::BackSpace => {
+                self.query.pop();
+                self.selected = 0;
+            }
+            Keysym::Return => {
+                if self.children.len() < 64 {
+                    if let Some(&i) = self.filtered().get(self.selected) {
+                        match self.apps[i].launch() {
+                            Ok(c) => {
+                                self.children.push(c);
+                                self.send("1 launcher 0".into());
+                            }
+                            Err(e) => eprintln!("cannot start {}: {e}", self.apps[i].name),
+                        }
+                    }
+                }
+            }
+            _ => {
+                if let Some(t) = e.utf8 {
+                    if self.query.len() + t.len() <= 128 && !t.chars().any(char::is_control) {
+                        self.query.push_str(&t);
+                        self.selected = 0;
+                    }
+                }
+            }
+        }
+        self.invalidate(Kind::Launcher);
+    }
+    fn release_key(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: KeyEvent,
+    ) {
+    }
+    fn update_modifiers(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        _: u32,
+        _: Modifiers,
+        _: u32,
+    ) {
+    }
+}
+impl PointerHandler for Shell {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        for e in events {
+            let Some(p) = self
+                .panes
+                .iter_mut()
+                .find(|p| p.kind == Kind::Panel && p.role.wl_surface() == &e.surface)
+            else {
+                continue;
+            };
+            let x = e.position.0 as i32;
+            let target = if x < paint::BRAND {
+                0
+            } else {
+                1 + (x - paint::BRAND) / paint::STEP
+            };
+            let hover = (target <= 9 && !matches!(e.kind, PointerEventKind::Leave { .. }))
+                .then_some(target);
+            p.dirty |= p.hover != hover;
+            p.hover = hover;
+            match e.kind {
+                PointerEventKind::Press { button: 0x110, .. } => {
+                    p.pressed = true;
+                    p.dirty = true;
+                }
+                PointerEventKind::Release { button: 0x110, .. } if p.pressed => {
+                    p.pressed = false;
+                    p.dirty = true;
+                    let out = p.out.clone();
+                    if hover == Some(0) {
+                        if let Some(i) = self.id(&out) {
+                            self.send(format!("1 launcher {i}"));
+                        }
+                    } else if let Some(ws) = hover {
+                        self.send(format!("1 workspace {ws}"));
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+}
+impl ShmHandler for Shell {
+    fn shm_state(&mut self) -> &mut Shm {
+        &mut self.shm
+    }
+}
+
+delegate_compositor!(Shell);
+delegate_output!(Shell);
+delegate_shm!(Shell);
+
+delegate_seat!(Shell);
+delegate_keyboard!(Shell);
+delegate_pointer!(Shell);
+
+delegate_layer!(Shell);
+
+delegate_registry!(Shell);
+
+impl ProvidesRegistryState for Shell {
+    fn registry(&mut self) -> &mut RegistryState {
+        &mut self.registry_state
+    }
+    registry_handlers![OutputState, SeatState];
+}

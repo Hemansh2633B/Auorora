@@ -87,6 +87,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         },
     )?;
 
+    let control = crate::control::Control::install(event_loop.handle(), &socket_name)?;
     info!(
         wayland_display = %socket_name,
         width = output_size.w,
@@ -136,6 +137,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.
+        control.update(&state);
         state.display_handle.flush_clients()?;
     }
 

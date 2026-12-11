@@ -189,7 +189,7 @@ impl AppState {
         self.layout_dirty = true;
         self.dirty = true;
     }
-    fn monitor(&self, id: WindowId) -> Option<&aurora_core::output::Monitor> {
+    pub(super) fn monitor(&self, id: WindowId) -> Option<&aurora_core::output::Monitor> {
         self.topology.get(self.windows.output(id).ok()??).ok()
     }
 }

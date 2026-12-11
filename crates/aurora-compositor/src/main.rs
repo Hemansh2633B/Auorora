@@ -1,5 +1,6 @@
 mod backend;
 mod cli;
+mod control;
 mod state;
 
 use std::{error::Error, path::PathBuf};
