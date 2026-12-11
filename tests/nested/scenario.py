@@ -43,7 +43,9 @@ def start(stack, name, args, env):
 
 
 def scenario(stack, restart):
-    aurora, _ = start(stack, 'aurora', [binary], os.environ.copy())
+    config = work/'aurora.toml'
+    config.write_text('max_windows = 2\n')
+    aurora, _ = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
     socket = until('socket', lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None), aurora)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)
@@ -73,13 +75,21 @@ def scenario(stack, restart):
                 rb'wl_callback[@#]\d+\.done\(', trace.read_bytes().partition(b'.attach(')[2]), ordinary)
             until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
             # Click the exposed strip of the lower window. Its content must now occlude the client.
+            before = log.stat().st_size
             sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
             until('click raises lower window', lambda: pixels(100, 90, green), pattern)
+            until('activation and button routed to exposed client',
+                  lambda: all(token in log.read_bytes()[before:] for token in
+                              [b'active\n', b'keyboard enter', b'button 272 1', b'button 272 0']), pattern)
             ordinary.kill()  # disconnect without role destruction requests
             ordinary.wait(timeout=5)
-        sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=5)
+        sp.run(['xdotool', 'key', 'a', 'ctrl+q'], check=True, timeout=5)
         until('keyboard shortcut delivered close to focused role',
               lambda: b'close requested' in log.read_bytes(), pattern)
+        events = log.read_text().splitlines()
+        assert 'enter 13 13' in events or 'motion 13 13' in events
+        assert 'key 30 1' in events and 'key 30 0' in events  # KEY_A
+        assert 'key 16 1' not in events and 'key 16 0' not in events  # intercepted KEY_Q
     command('q')
     assert pattern.wait(timeout=5) == 0
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)

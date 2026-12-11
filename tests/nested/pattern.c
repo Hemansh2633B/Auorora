@@ -18,8 +18,53 @@ static struct xdg_wm_base *shell;
 static struct wl_surface *surface;
 static int configured, framed;
 
+/* Bind v1 so the listener set is fixed regardless of the host libwayland version. */
+static struct wl_keyboard *keyboard;
+static struct wl_pointer *pointer;
+static void keymap(void *d, struct wl_keyboard *k, uint32_t fmt, int fd, uint32_t bytes) { close(fd); }
+static void enter_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s, struct wl_array *keys) {
+    assert(serial && s == surface);
+    puts("keyboard enter");
+}
+static void leave_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { puts("keyboard leave"); }
+static void key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t ms, uint32_t code, uint32_t state) {
+    assert(serial);
+    printf("key %u %u\n", code, state);
+}
+static void mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {}
+static void enter_ptr(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
+    assert(serial && s == surface);
+    printf("enter %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+static void leave_ptr(void *d, struct wl_pointer *p, uint32_t serial, struct wl_surface *s) {}
+static void move_ptr(void *d, struct wl_pointer *p, uint32_t ms, wl_fixed_t x, wl_fixed_t y) {
+    printf("motion %d %d\n", wl_fixed_to_int(x), wl_fixed_to_int(y));
+}
+static void button(void *d, struct wl_pointer *p, uint32_t serial, uint32_t ms, uint32_t btn, uint32_t state) {
+    assert(serial);
+    printf("button %u %u\n", btn, state);
+}
+static void axis(void *d, struct wl_pointer *p, uint32_t ms, uint32_t axis, wl_fixed_t value) {}
+static const struct wl_pointer_listener ptr_listener = {enter_ptr, leave_ptr, move_ptr, button, axis};
+static const struct wl_keyboard_listener key_listener = {keymap, enter_key, leave_key, key, mods};
+static void caps(void *d, struct wl_seat *seat, uint32_t caps) {
+    if (!keyboard && (caps & WL_SEAT_CAPABILITY_KEYBOARD)) {
+        keyboard = wl_seat_get_keyboard(seat);
+        wl_keyboard_add_listener(keyboard, &key_listener, NULL);
+    }
+    if (!pointer && (caps & WL_SEAT_CAPABILITY_POINTER)) {
+        pointer = wl_seat_get_pointer(seat);
+        wl_pointer_add_listener(pointer, &ptr_listener, NULL);
+    }
+}
+static const struct wl_seat_listener seat_listener = {.capabilities=caps};
+
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 1);
+    if (!strcmp(iface, "wl_seat")) {
+        struct wl_seat *seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
+        wl_seat_add_listener(seat, &seat_listener, NULL);
+    }
     if (!strcmp(iface, "wl_shm")) shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     if (!strcmp(iface, "xdg_wm_base")) shell = wl_registry_bind(r, name, &xdg_wm_base_interface, 1);
 }
