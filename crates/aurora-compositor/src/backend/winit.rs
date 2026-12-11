@@ -37,7 +37,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let (mut backend, mut winit) = winit::init::<GlesRenderer>()?;
     let output_size = backend.window_size();
 
-    let mut display: Display<AppState> = Display::new()?;
+    let display: Display<AppState> = Display::new()?;
     let display_handle = display.handle();
     let running = running_flag();
     let signal_flag = running.clone();
@@ -164,7 +164,7 @@ fn render_frame(
             .map_err(|error| error.to_string())?;
         draw_render_elements(&mut frame, 1.0, &elements, &[damage])
             .map_err(|error| error.to_string())?;
-        frame.finish().map_err(|error| error.to_string())?;
+        let _ = frame.finish().map_err(|error| error.to_string())?;
     }
 
     backend
