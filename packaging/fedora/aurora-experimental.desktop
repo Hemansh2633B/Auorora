@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Aurora (experimental DRM session)
+Comment=Experimental session; hardware validation required
+Type=Application
+Exec=/usr/bin/aurora-native-session
+TryExec=/usr/bin/aurora-native-session
+DesktopNames=Aurora

@@ -1,0 +1,22 @@
+name: Fedora package
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:44
+    steps:
+      - name: Install Fedora build tools and native headers
+        run: |
+          dnf install -y git cargo rust gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(egl)' 'pkgconfig(gl)' 'pkgconfig(x11-xcb)' 'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libinput)' 'pkgconfig(libudev)' 'pkgconfig(libseat)'
+      - uses: actions/checkout@v4
+      - name: Build locked offline RPM and inspect payload
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          if ! AURORA_RPM_DIR=/tmp/rpms scripts/build-fedora-rpm.sh >/tmp/rpm.log 2>&1; then
+            tail -120 /tmp/rpm.log
+            detail=$(tail -c 3800 /tmp/rpm.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
+          fi
+          rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm

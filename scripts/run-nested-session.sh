@@ -2,10 +2,13 @@
 # Keep the host connection separate from the private client runtime.
 set -euo pipefail
 (( EUID != 0 )) || { echo 'Run Aurora as a normal graphical-session user.' >&2; exit 1; }
-cd "$(dirname "$0")/.."
+here=$(cd "$(dirname "$0")" && pwd)
 args=()
-if [[ $# == 2 && $1 == --config ]]; then args=(--config "$2"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
-cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell
+if [[ $# == 2 && $1 == --config ]]; then args=(--config "$(realpath -- "$2")"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell
+  bin=${CARGO_TARGET_DIR:-target}/debug
+else bin=$here; fi
 umask 077
 parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
 work=$(mktemp -d -- "$parent/aurora-preview.XXXXXXXX")
@@ -24,7 +27,6 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-bin=${CARGO_TARGET_DIR:-target}/debug
 host=${WAYLAND_DISPLAY:-wayland-0}
 if [[ $host != /* ]]; then host=$parent/$host; fi
 export XDG_RUNTIME_DIR=$work

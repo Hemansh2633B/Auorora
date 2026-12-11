@@ -1,0 +1,23 @@
+# Safe automatic selection. This file is not installed as a user override.
+[native]
+drm_device = "auto"
+rendering = "gles"
+direct_scanout = false
+[native.input]
+xkb_layout = "" # system XKB defaults
+xkb_variant = ""
+xkb_options = ""
+repeat_rate = 25
+repeat_delay = 600
+cursor_theme = "default"
+cursor_size = 24
+# Optional exact per-connector override, using the connector name from --diagnose.
+# [[native.outputs]]
+# name = "DP-1"
+# mode = "1920x1080" # or "preferred"
+# refresh_mhz = 60000 # exact; e.g. 59940 is not 60000
+# enabled = true
+# scale = 1
+# transform = "normal"
+# x = 0
+# y = 0

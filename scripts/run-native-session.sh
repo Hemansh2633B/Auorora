@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Native seat supervisor. Keep the login runtime (D-Bus, audio, portals) intact.
+set -euo pipefail
+fail(){ echo "aurora-native-session: $*" >&2; exit 1; }
+(( EUID != 0 )) || fail 'refusing root'
+[[ -z ${WAYLAND_DISPLAY:-} && -z ${DISPLAY:-} && -z ${SSH_CONNECTION:-} ]] || fail 'start on a local VT or from an experimental display-manager session, not inside another desktop or SSH'
+runtime=${XDG_RUNTIME_DIR:?missing login runtime directory}
+[[ $runtime == /* && ! -L $runtime && -d $runtime && $(stat -Lc '%u:%a' -- "$runtime") == "$EUID:700" ]] || fail 'login runtime must be an owned 0700 directory'
+if [[ -n ${XDG_SESSION_ID:-} ]] && command -v loginctl >/dev/null && loginctl show-session "$XDG_SESSION_ID" >/dev/null 2>&1; then
+  [[ $(loginctl show-session "$XDG_SESSION_ID" -p Remote --value) == no && $(loginctl show-session "$XDG_SESSION_ID" -p Active --value) == yes ]] || fail 'logind session must be local and active'
+else
+  vt=$(tty 2>/dev/null || :); [[ $vt =~ ^/dev/tty[0-9]+$ ]] || fail 'no active local login session or Linux virtual terminal'
+fi
+args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
+here=$(cd "$(dirname "$0")" && pwd)
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell)
+  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
+else bin=$here; fi
+umask 077
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell=
+cleanup(){
+  trap - EXIT TERM INT HUP
+  for p in "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
+  for p in "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  if [[ -n ${AURORA_NATIVE_LOG_DIR:-} ]]; then mkdir -p -- "$AURORA_NATIVE_LOG_DIR"; cp -- "$logs/"*.log "$AURORA_NATIVE_LOG_DIR/"; fi
+  rm -rf -- "$logs"
+}
+trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+unset WAYLAND_SOCKET
+printf 'Aurora native session logs: %s\n' "$logs" >&2
+"$bin/aurora-compositor" --backend drm "${args[@]}" >"$logs/compositor.log" 2>&1 & comp=$!
+# Trust only our own child's readiness record (issued after first KMS queue).
+socket=
+for ((i=0;i<300;i++)); do
+  socket=$(sed -n 's/^AURORA_READY=\(wayland-[0-9][0-9]*\)$/\1/p' "$logs/compositor.log" | head -1)
+  [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] && break
+  kill -0 "$comp" 2>/dev/null || { cat "$logs/compositor.log" >&2; fail 'native backend exited before readiness'; }
+  sleep .1
+done
+[[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
+for ((i=0;i<4;i++)); do
+  "$bin/aurora-shell" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
+  if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
+  shell=; sleep .4
+done
+echo 'Shell restart limit reached; retaining native clients' >&2
+rc=0; wait "$comp" || rc=$?; comp=; exit "$rc"
