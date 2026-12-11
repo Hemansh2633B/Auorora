@@ -163,7 +163,6 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
     })?;
     let mut card: Option<gpu::Gpu> = None;
-    let mut token = None;
     let mut ready = false;
     let mut retried = false;
     let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
@@ -185,9 +184,6 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         if e.reopen {
-            if let Some(t) = token.take() {
-                handle.remove(t);
-            }
             if let Some(mut g) = card.take() {
                 if !session.is_active() {
                     g.drm.pause();
@@ -213,25 +209,33 @@ pub fn run(config: Config) -> NativeResult<()> {
                                 reason =
                                     format!("{}: connector discovery failed: {err}", p.display());
                                 tracing::warn!(%reason);
+                                drop(src);
                                 continue;
                             }
                             if !ready && gpu.heads.is_empty() {
                                 reason=format!("{} has no usable connected output (check mode, CRTC and GBM/EGL diagnostics)",p.display());
+                                drop(src);
                                 continue;
                             }
                             let ev = events.clone();
-                            token = Some(handle.insert_source(src, move |v, meta, _| {
-                                let mut e = ev.borrow_mut();
-                                match v {
-                                    DrmEvent::VBlank(c) => {
-                                        tracing::trace!(?c, ?meta, "KMS vblank");
-                                        e.flips.insert(c, *meta);
+                            let token = handle
+                                .insert_source(src, move |v, meta, _| {
+                                    let mut e = ev.borrow_mut();
+                                    match v {
+                                        DrmEvent::VBlank(c) => {
+                                            tracing::trace!(?c, ?meta, "KMS vblank");
+                                            e.flips.insert(c, *meta);
+                                        }
+                                        DrmEvent::Error(err) => {
+                                            e.card_error = Some(format!("DRM event error: {err}"))
+                                        }
                                     }
-                                    DrmEvent::Error(err) => {
-                                        e.card_error = Some(format!("DRM event error: {err}"))
-                                    }
-                                }
-                            })?);
+                                })
+                                .map_err(|e| format!("register DRM event source: {e}"))?;
+                            gpu.registration = Some(gpu::Registration {
+                                handle: handle.clone(),
+                                token,
+                            });
                             let mut acquired = phase.get();
                             acquired.activation();
                             acquired.ready();
@@ -338,9 +342,6 @@ pub fn run(config: Config) -> NativeResult<()> {
             &mut state,
         )?;
         state.cleanup_surfaces();
-    }
-    if let Some(t) = token {
-        handle.remove(t);
     }
     phase.set(SeatPhase::Stopping);
     drop(card);

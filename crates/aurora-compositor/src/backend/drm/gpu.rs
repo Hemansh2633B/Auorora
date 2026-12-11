@@ -28,7 +28,20 @@ impl Drop for Lease {
         }
     }
 }
+/// The notifier owns another Arc to the underlying DRM device. Unregister it
+/// before dropping swapchains/device and finally closing the broker lease, on
+/// both normal shutdown and every error return from the dispatch loop.
+pub(super) struct Registration {
+    pub handle: calloop::LoopHandle<'static, AppState>,
+    pub token: calloop::RegistrationToken,
+}
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.handle.remove(self.token);
+    }
+}
 pub(super) struct Gpu {
+    pub registration: Option<Registration>,
     pub heads: HashMap<crtc::Handle, render::Head>,
     pub renderer: GlesRenderer,
     gbm: GbmDevice<DrmDeviceFd>,
@@ -58,6 +71,7 @@ impl Gpu {
         let renderer = unsafe { GlesRenderer::new(context) }?;
         Ok((
             Self {
+                registration: None,
                 heads: HashMap::new(),
                 renderer,
                 gbm,
