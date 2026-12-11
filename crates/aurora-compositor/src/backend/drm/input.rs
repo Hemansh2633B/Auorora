@@ -6,10 +6,26 @@ use smithay::backend::{
 };
 pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState, d: &mut Devices) {
     match event {
-        InputEvent::DeviceAdded { device } => {
+        InputEvent::DeviceAdded { mut device } => {
             let id = device.sysname();
             if d.register(id) {
-                tracing::info!(id, "input device added");
+                use smithay::reexports::input::DeviceCapability;
+                let fingers = device.config_tap_finger_count();
+                tracing::info!(
+                    id,
+                    keyboard = device.has_capability(DeviceCapability::Keyboard),
+                    pointer = device.has_capability(DeviceCapability::Pointer),
+                    touch = device.has_capability(DeviceCapability::Touch),
+                    tap_fingers = fingers,
+                    "input device added"
+                );
+                if fingers > 0 {
+                    if let Some(enable) = s.config.native.input.tap_to_click {
+                        if let Err(e) = device.config_tap_set_enabled(enable) {
+                            tracing::warn!(?e, "touchpad rejected tap-to-click setting");
+                        }
+                    }
+                }
             } else {
                 tracing::warn!(id, "input admission limit");
             }

@@ -11,7 +11,9 @@ use aurora_core::{
 use smithay::{
     backend::{
         allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
-        drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, GbmBufferedSurface,
+        },
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::gles::GlesRenderer,
         session::{libseat::LibSeatSession, Event as SeatEvent, Session},
@@ -24,7 +26,7 @@ use smithay::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     rc::Rc,
     sync::atomic::Ordering,
@@ -37,7 +39,8 @@ struct Events {
     selected: Option<u64>,
     rescan: bool,
     reopen: bool,
-    flips: HashSet<crtc::Handle>,
+    flips: HashMap<crtc::Handle, Option<DrmEventMetadata>>,
+    card_error: Option<String>,
     fault: Option<String>,
 }
 pub fn run(config: Config) -> NativeResult<()> {
@@ -167,13 +170,18 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
-        if let Some(msg) = e.fault.take() {
-            if msg.starts_with("DRM event") && !retried {
-                tracing::warn!(%msg,"rebuilding DRM card after event error");
-                e.reopen = true;
-                retried = true;
+        if let Some(reason) = e.fault.take() {
+            return Err(reason.into());
+        }
+        if let Some(reason) = e.card_error.take() {
+            if !session.is_active() || e.reopen {
+                tracing::debug!(%reason,"discarded event from retiring card");
+            } else if retried {
+                return Err(reason.into());
             } else {
-                return Err(msg.into());
+                tracing::warn!(%reason,"recreating DRM device");
+                retried = true;
+                e.reopen = true;
             }
         }
         if e.reopen {
@@ -217,10 +225,10 @@ pub fn run(config: Config) -> NativeResult<()> {
                                 match v {
                                     DrmEvent::VBlank(c) => {
                                         tracing::trace!(?c, ?meta, "KMS vblank");
-                                        e.flips.insert(c);
+                                        e.flips.insert(c, *meta);
                                     }
                                     DrmEvent::Error(err) => {
-                                        e.fault = Some(format!("DRM event error: {err}"))
+                                        e.card_error = Some(format!("DRM event error: {err}"))
                                     }
                                 }
                             })?);
@@ -253,9 +261,9 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
         if phase.get().can_present() && session.is_active() {
             if let Some(g) = card.as_mut() {
-                for c in std::mem::take(&mut e.flips) {
+                for (c, meta) in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
-                        h.finish(started.elapsed())?;
+                        h.finish(started.elapsed(), meta)?;
                     }
                 }
                 if e.rescan {

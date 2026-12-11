@@ -192,6 +192,7 @@ impl Gpu {
                         gate: Default::default(),
                         last_flip: None,
                         queued_at: None,
+                        last_kernel_stamp: None,
                     },
                 );
                 tracing::info!(connector=%p.name,?crtc,?mode,"physical output enabled");

@@ -93,6 +93,7 @@ pub(super) struct Head {
     pub gate: FrameGate,
     pub last_flip: Option<Instant>,
     pub queued_at: Option<Instant>,
+    pub last_kernel_stamp: Option<(u32, std::time::Duration)>,
 }
 impl Head {
     pub fn render(
@@ -215,7 +216,11 @@ impl Head {
         }
         Ok(())
     }
-    pub fn finish(&mut self, elapsed: std::time::Duration) -> NativeResult<()> {
+    pub fn finish(
+        &mut self,
+        elapsed: std::time::Duration,
+        meta: Option<DrmEventMetadata>,
+    ) -> NativeResult<()> {
         if let Some(callbacks) = self.queue.frame_submitted()? {
             self.gate.complete();
             self.queued_at = None;
@@ -232,6 +237,17 @@ impl Head {
                         }
                     }
                 });
+            }
+            if let Some(DrmEventMetadata {
+                sequence,
+                time: DrmEventTime::Monotonic(stamp),
+            }) = meta.filter(|v| matches!(v.time,DrmEventTime::Monotonic(t) if !t.is_zero()))
+            {
+                if let Some((prev, time)) = self.last_kernel_stamp.replace((sequence, stamp)) {
+                    if let Some(dt) = stamp.checked_sub(time) {
+                        tracing::debug!(output=%self.name,kernel_flip_interval_us=dt.as_micros(),sequence_delta=sequence.wrapping_sub(prev),"monotonic DRM timestamps");
+                    }
+                }
             }
             let now = Instant::now();
             if let Some(last) = self.last_flip.replace(now) {

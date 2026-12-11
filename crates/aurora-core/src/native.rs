@@ -40,6 +40,7 @@ pub struct Input {
     pub repeat_delay: i32,
     pub cursor_size: u32,
     pub cursor_theme: String,
+    pub tap_to_click: Option<bool>,
 }
 impl Default for Input {
     fn default() -> Self {
@@ -51,6 +52,7 @@ impl Default for Input {
             repeat_delay: 600,
             cursor_size: 24,
             cursor_theme: "default".into(),
+            tap_to_click: None,
         }
     }
 }
