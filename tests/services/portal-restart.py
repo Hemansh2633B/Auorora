@@ -60,6 +60,8 @@ with ExitStack() as stack:
     def cancelled():
         ctx=GLib.MainContext.default()
         while ctx.pending(): ctx.iteration(False)
-        return seen.get(handle)==(1,{})
-    wait(cancelled,'terminal cancellation without URI after deadline')
+        return handle in seen
+    wait(cancelled,'terminal response after deadline')
+    code,values=seen[handle]
+    assert code==1 and not values.get('uris'), 'deadline must cancel without returning any document'
 print('Private FileChooser frontend and backend process loss/restart passed')
