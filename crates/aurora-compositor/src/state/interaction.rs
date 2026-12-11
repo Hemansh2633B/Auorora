@@ -371,7 +371,7 @@ impl PointerGrab<AppState> for WindowGrab {
         if let Some(anchor) = &mut role.resize {
             role.top.with_pending_state(|s| {
                 s.states.unset(xdg_toplevel::State::Resizing);
-                s.size = Some(target_size.into());
+                s.size = Some((target.width as i32, target.height as i32).into());
             });
             anchor.final_serial = Some(role.top.send_configure());
         } else if !self.released {
