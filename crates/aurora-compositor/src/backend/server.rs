@@ -16,6 +16,7 @@ use std::{
 use tracing::{error, warn};
 pub(super) struct Server {
     pub state: AppState,
+    pub adapter: Option<super::x11::Adapter>,
     pub event_loop: EventLoop<'static, AppState>,
     pub control: Control,
     pub socket_name: String,
@@ -76,7 +77,13 @@ pub(super) fn new(
     )?;
 
     let control = crate::control::Control::install(event_loop.handle(), &socket_name)?;
+    let adapter = if state.config.xwayland {
+        super::x11::Adapter::start(&socket_name)
+    } else {
+        None
+    };
     Ok(Server {
+        adapter,
         state,
         event_loop,
         control,

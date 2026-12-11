@@ -65,6 +65,7 @@ pub fn run(config: Config) -> NativeResult<()> {
     let super::server::Server {
         mut state,
         mut event_loop,
+        adapter: _adapter,
         control,
         socket_name,
         clients,

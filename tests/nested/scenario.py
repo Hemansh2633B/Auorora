@@ -12,6 +12,7 @@ import time
 import interaction
 import workspaces
 import desktop_session
+import x11
 from statistics import median
 
 from PIL import Image, ImageGrab
@@ -188,6 +189,9 @@ try:
         for restart in (False, True):
             with ExitStack() as stack:
                 scenario(stack, restart)
+    if os.environ.get("AURORA_TEST_X11"):
+        with ExitStack() as stack:
+            x11.run(stack, work, binary, runtime, start, until)
     with ExitStack() as stack:
         workspaces.run(stack, work, binary, runtime, start, until, assert_quiescent)
     with ExitStack() as stack:

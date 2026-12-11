@@ -101,6 +101,7 @@ pub struct AppState {
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
+    _viewporter: smithay::wayland::viewporter::ViewporterState,
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
     pub seat_state: SeatState<Self>,
@@ -185,6 +186,9 @@ impl AppState {
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            _viewporter: smithay::wayland::viewporter::ViewporterState::new::<Self>(
+                &display_handle,
+            ),
             data_device: DataDeviceState::new::<Self>(&display_handle),
             primary_selection: PrimarySelectionState::new::<Self>(&display_handle),
             display_handle,
@@ -997,3 +1001,5 @@ fn surface_geometry(s: &WlSurface) -> Rectangle<i32, Logical> {
 }
 
 smithay::delegate_layer_shell!(AppState);
+
+smithay::delegate_viewporter!(AppState);

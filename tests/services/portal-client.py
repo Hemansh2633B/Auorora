@@ -1,5 +1,6 @@
 """Public frontend integration. Only use inside test-portal.sh's isolated bus/X server."""
 import os
+import itertools
 from pathlib import Path
 import subprocess
 import time
@@ -12,6 +13,7 @@ root = '/org/freedesktop/portal/desktop'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 ctx = GLib.MainContext.default()
 responses = {}
+tokens = itertools.count()
 
 
 def response(bus, sender, path, interface, member, params, _):
@@ -47,7 +49,7 @@ def window():
 
 def request():
     handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', 'OpenFile',
-                      GLib.Variant('(ssa{sv})', ('', 'Select a test file', {}))).unpack()
+                      GLib.Variant('(ssa{sv})', ('', 'Select a test file', {'handle_token': GLib.Variant('s', 'test' + str(next(tokens)))}))).unpack()
     win = wait('user-visible chooser', window)[-1]
     subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle

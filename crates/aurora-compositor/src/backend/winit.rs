@@ -35,6 +35,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let super::server::Server {
         mut state,
         mut event_loop,
+        adapter: _adapter,
         control,
         socket_name,
         clients,

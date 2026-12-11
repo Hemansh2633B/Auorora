@@ -199,7 +199,11 @@ mod tests {
         let c =
             crate::config::Config::parse(include_str!("../../../examples/native.toml")).unwrap();
         assert_eq!(c.native.input.repeat_rate, 25);
-        assert!(crate::config::Config::parse("xwayland=true").is_err());
+        assert!(
+            crate::config::Config::parse("xwayland=true")
+                .unwrap()
+                .xwayland
+        );
         let r = crate::desktop::Rect {
             x: 0,
             y: 0,

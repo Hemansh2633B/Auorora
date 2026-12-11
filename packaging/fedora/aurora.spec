@@ -40,6 +40,13 @@ Requires:       python3-gobject gtk3 python3-tomlkit
 %description settings
 Unprivileged graphical settings, a serialized profile service and shared Rust validator.
 
+%package xwayland
+Summary:        Optional authenticated rootless X11 adapter
+Requires:       python3 xwayland-satellite xorg-x11-server-Xwayland /usr/bin/xdpyinfo
+
+%description xwayland
+Rootless X11 compatibility using the existing Wayland window policy.
+
 %prep
 %autosetup -n aurora-%{upstream} -a 1
 mkdir -p .cargo
@@ -58,6 +65,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 services/x11/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 services/settings/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
@@ -123,3 +131,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-settings
 %{_datadir}/applications/aurora-settings.desktop
 %{_datadir}/dbus-1/services/org.aurora.Settings1.service
+
+%files xwayland
+%license LICENSE
+%{_libexecdir}/aurora-xwayland

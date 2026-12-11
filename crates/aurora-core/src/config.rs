@@ -132,11 +132,8 @@ impl Config {
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
         if self.schema_version != 1 {
-            return Err(ConfigError::InvalidValue("unsupported configuration schema"));
-        }
-        if self.xwayland {
             return Err(ConfigError::InvalidValue(
-                "XWayland is disabled until an XWM adapter and selection bridge have been tested",
+                "unsupported configuration schema",
             ));
         }
         self.native.validate()?;

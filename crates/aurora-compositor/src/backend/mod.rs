@@ -2,6 +2,7 @@
 pub mod drm;
 mod server;
 mod winit;
+mod x11;
 
 use std::{error::Error, sync::atomic::AtomicBool, sync::Arc};
 
