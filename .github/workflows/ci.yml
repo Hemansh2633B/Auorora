@@ -47,6 +47,15 @@ jobs:
         run: cargo check --no-default-features --workspace --all-targets
       - name: Unit tests
         run: cargo test --no-default-features --workspace
+      - name: Explain nested startup without a host display
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
+          export XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
+          cargo build --locked --no-default-features -p aurora-compositor
+          if env -u DISPLAY -u WAYLAND_DISPLAY -u WAYLAND_SOCKET target/debug/aurora-compositor --backend winit 2>"$XDG_RUNTIME_DIR/error"; then exit 1; fi
+          grep -F 'caused by:' "$XDG_RUNTIME_DIR/error"
+          grep -F 'needs a reachable host display' "$XDG_RUNTIME_DIR/error"
       - name: Documentation
         run: cargo doc --no-default-features --workspace --no-deps
         env:
