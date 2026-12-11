@@ -150,7 +150,7 @@ impl AppState {
             ],
         );
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
-        let output_manager_state = OutputManagerState::new();
+        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(&display_handle);
 
         let layer_state = WlrLayerShellState::new::<Self>(&display_handle);
         let mut seat_state = SeatState::new();

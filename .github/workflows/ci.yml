@@ -32,11 +32,15 @@ jobs:
           components: rustfmt, clippy
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
+      - name: Resolve shell dependency graph
+        run: |
+          cargo metadata --format-version 1 > /dev/null
+          echo "::notice::lockdiff=$(git diff -- Cargo.lock | gzip -c | base64 -w0)"
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
         run: |
-          if ! cargo clippy --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
+          if ! cargo clippy --color never --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
             cat "$RUNNER_TEMP/clippy.log"
             detail=$(tail -c 3900 "$RUNNER_TEMP/clippy.log")
             detail=${detail//'%'/'%25'}

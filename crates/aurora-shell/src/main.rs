@@ -139,7 +139,7 @@ fn session(
     let path = dir.join(format!("{name}.shell.{}", std::process::id()));
     let ctl = UnixDatagram::bind(&path)?;
     let _guard = SocketPath(path);
-    ctl.connect(dir.join(format!("{name}.control")))?;
+    ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     ctl.send(b"1 hello")?;
     ev.handle().insert_source(

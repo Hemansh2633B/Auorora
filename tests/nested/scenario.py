@@ -11,6 +11,7 @@ import time
 
 import interaction
 import workspaces
+import desktop_session
 from statistics import median
 
 from PIL import Image, ImageGrab
@@ -173,6 +174,8 @@ try:
                 scenario(stack, restart)
     with ExitStack() as stack:
         workspaces.run(stack, work, binary, runtime, start, until, assert_quiescent)
+    with ExitStack() as stack:
+        desktop_session.run(stack, work, binary, runtime, start, until, assert_quiescent)
 except BaseException:
     for log in logs:
         print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)

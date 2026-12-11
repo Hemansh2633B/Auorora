@@ -1,0 +1,22 @@
+max_windows = 32
+[outputs]
+# A pair of independent wl_outputs inside ONE Winit host window (not DRM).
+virtual_pair = true
+scale = 1
+[window_management]
+default_workspace_count = 9
+default_layout = "master_stack"
+master_ratio = 0.55
+master_count = 1
+inner_gap = 8
+outer_gap = 12
+[shell]
+panel_height = 36
+background = 0x182b37
+accent = 0x85e0bd
+[keybindings]
+modifier = "super"
+[keybindings.bindings]
+launcher = "mod+d"
+move_output = "mod+o"
+virtual_hotplug = "mod+shift+o"

@@ -34,7 +34,7 @@ impl Control {
         if fs::metadata(&dir)?.permissions().mode() & 0o077 != 0 {
             return Err("control requires a private (0700) XDG_RUNTIME_DIR".into());
         }
-        let path = dir.join(format!("{name}.control"));
+        let path = dir.join(format!("aurora-control-{name}"));
         let socket = UnixDatagram::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
         socket.set_nonblocking(true)?;
