@@ -95,6 +95,7 @@ pub(super) struct Head {
     pub damage: OutputDamageTracker,
     pub gate: FrameGate,
     pub last_flip: Option<Instant>,
+    pub queued_at: Option<Instant>,
 }
 impl Head {
     pub fn render(
@@ -196,6 +197,7 @@ impl Head {
                 (roots, result.states),
             )?;
             self.gate.queued();
+            self.queued_at = Some(Instant::now());
             tracing::debug!(output=%self.name,submit_us=start.elapsed().as_micros(),"queued KMS frame");
         }
         Ok(())
@@ -203,6 +205,7 @@ impl Head {
     pub fn finish(&mut self, s: &AppState, elapsed: std::time::Duration) -> NativeResult<()> {
         if let Some((roots, states)) = self.queue.frame_submitted()? {
             self.gate.complete();
+            self.queued_at = None;
             let out = &s.monitors[&self.id].output;
             for w in roots {
                 send_frames_surface_tree(&w, out, elapsed, None, |w, _| {

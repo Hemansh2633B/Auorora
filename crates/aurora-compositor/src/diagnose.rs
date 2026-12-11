@@ -11,6 +11,28 @@ pub fn run(backend: crate::cli::Backend) -> Result<(), Box<dyn std::error::Error
     );
     let valid = runtime_valid();
     println!("runtime_owned_0700={valid} seat_hint={} logind_runtime={} seatd_socket={} (presence is not authorization)",std::env::var("XDG_SEAT").unwrap_or_else(|_|"seat0 (default)".into()),Path::new("/run/systemd/seats").exists(),Path::new("/run/seatd.sock").exists());
+    let maps = fs::read_to_string("/proc/self/maps")?;
+    for lib in [
+        "libdrm.so",
+        "libgbm.so",
+        "libEGL.so",
+        "libudev.so",
+        "libinput.so",
+        "libseat.so",
+        "libxkbcommon.so",
+    ] {
+        println!(
+            "library {lib}: {}",
+            if maps
+                .lines()
+                .any(|l| l.rsplit('/').next().is_some_and(|v| v.starts_with(lib)))
+            {
+                "loaded"
+            } else {
+                "not mapped (may load on demand)"
+            }
+        );
+    }
     for (dir, prefix) in [("/sys/class/drm", "card"), ("/sys/class/input", "event")] {
         let entries = fs::read_dir(dir);
         let mut count = 0;
@@ -22,6 +44,12 @@ pub fn run(backend: crate::cli::Backend) -> Result<(), Box<dyn std::error::Error
                     continue;
                 }
                 count += 1;
+                if prefix == "event" {
+                    let kind = fs::read_to_string(e.path().join("device/name")).unwrap_or_default();
+                    println!("input {n}: {}", kind.trim());
+                } else if let Ok(driver) = fs::read_link(e.path().join("device/driver")) {
+                    println!("{n} driver={:?}", driver.file_name());
+                }
                 let status = fs::read_to_string(e.path().join("status")).unwrap_or_default();
                 let modes = fs::read_to_string(e.path().join("modes")).unwrap_or_default();
                 println!(

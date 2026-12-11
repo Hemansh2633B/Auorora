@@ -288,6 +288,20 @@ impl AppState {
             Some((bounds.x, bounds.y).into()),
         );
         output.set_preferred(mode);
+        for obsolete in output.modes().into_iter().filter(|m| !all.contains(m)) {
+            output.delete_mode(obsolete);
+        }
+        for w in self.windows.members_on(Some(id)) {
+            let root = self.roles[&w].top.wl_surface();
+            if mapped(root) {
+                self.enter_output(id, root);
+                for (p, _) in PopupManager::popups_for_surface(root) {
+                    if mapped(p.wl_surface()) {
+                        self.enter_output(id, p.wl_surface());
+                    }
+                }
+            }
+        }
         self.canvas = self.topology.iter().fold((1, 1), |(w, h), (_, m)| {
             (
                 w.max(m.bounds.x + m.bounds.width as i32),

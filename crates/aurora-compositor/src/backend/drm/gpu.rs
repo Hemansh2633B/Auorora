@@ -191,6 +191,7 @@ impl Gpu {
                         damage,
                         gate: Default::default(),
                         last_flip: None,
+                        queued_at: None,
                     },
                 );
                 tracing::info!(connector=%p.name,?crtc,?mode,"physical output enabled");

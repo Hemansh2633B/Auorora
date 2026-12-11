@@ -190,6 +190,26 @@ impl FrameGate {
 mod tests {
     use super::*;
     #[test]
+    fn native_example_and_coordinate_conversion() {
+        let c =
+            crate::config::Config::parse(include_str!("../../../examples/native.toml")).unwrap();
+        assert_eq!(c.native.input.repeat_rate, 25);
+        assert!(crate::config::Config::parse("xwayland=true").is_err());
+        let r = crate::desktop::Rect {
+            x: 0,
+            y: 0,
+            width: 640,
+            height: 480,
+        };
+        let mut t = crate::output::Topology::default();
+        t.register("A".into(), r, 1).unwrap();
+        t.register("B".into(), crate::desktop::Rect { x: 740, ..r }, 2)
+            .unwrap();
+        assert_eq!(t.nearest(720., 20.), Some((740., 20.)));
+        assert_eq!(t.nearest(-50., -1.), Some((0., 0.)));
+        assert_eq!(t.nearest(750., 50.), Some((750., 50.)));
+    }
+    #[test]
     fn constraints() {
         let mut p = Connector::default();
         let m = [(3840, 2160, 60000, false), (1920, 1080, 59940, true)];

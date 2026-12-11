@@ -18,11 +18,11 @@ if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler=
 cleanup(){
   trap - EXIT TERM INT HUP
-  for p in "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
-  for p in "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  for p in "$sampler" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
+  for p in "$sampler" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} ]]; then mkdir -p -- "$AURORA_NATIVE_LOG_DIR"; cp -- "$logs/"*.log "$AURORA_NATIVE_LOG_DIR/"; fi
   rm -rf -- "$logs"
 }
@@ -30,7 +30,10 @@ trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HU
 unset WAYLAND_SOCKET
 printf 'Aurora native session logs: %s\n' "$logs" >&2
 "$bin/aurora-compositor" --backend drm "${args[@]}" >"$logs/compositor.log" 2>&1 & comp=$!
-# Trust only our own child's readiness record (issued after first KMS queue).
+if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -f $here/sample-native-resources.py ]]; then
+  python3 "$here/sample-native-resources.py" "$$" "$comp" >"$logs/resources.log" & sampler=$!
+fi
+# Trust only our own child's readiness record (issued after first KMS completion).
 socket=
 for ((i=0;i<300;i++)); do
   socket=$(sed -n 's/^AURORA_READY=\(wayland-[0-9][0-9]*\)$/\1/p' "$logs/compositor.log" | head -1)

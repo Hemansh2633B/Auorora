@@ -47,11 +47,18 @@ install -Dm644 examples/native.toml %{buildroot}%{_datadir}/aurora/examples/nati
 install -Dm644 packaging/fedora/aurora-experimental.desktop %{buildroot}%{_datadir}/aurora/staging/aurora-experimental.desktop
 %endif
 
+# Preserve bundled crate license notices in the installed offline build.
+mkdir -p .license-staging
+find vendor -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) -exec cp --parents '{}' --target-directory=.license-staging ';'
+install -d %{buildroot}%{_licensedir}/%{name}
+cp -a .license-staging/vendor %{buildroot}%{_licensedir}/%{name}/
+
 %check
 target/release/aurora-compositor --backend winit --diagnose
 
 %files
 %license LICENSE crates/aurora-shell/NOTICE
+%license %{_licensedir}/%{name}/vendor
 %doc README.md docs
 %{_bindir}/aurora-compositor
 %{_bindir}/aurora-shell

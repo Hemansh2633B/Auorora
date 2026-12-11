@@ -201,7 +201,12 @@ pub fn run(config: Config) -> NativeResult<()> {
                 for (d, p) in choices {
                     match gpu::Gpu::open(&p, session.clone()) {
                         Ok((mut gpu, src)) => {
-                            gpu.scan(&mut state)?;
+                            if let Err(err) = gpu.scan(&mut state) {
+                                reason =
+                                    format!("{}: connector discovery failed: {err}", p.display());
+                                tracing::warn!(%reason);
+                                continue;
+                            }
                             if !ready && gpu.heads.is_empty() {
                                 reason=format!("{} has no usable connected output (check mode, CRTC and GBM/EGL diagnostics)",p.display());
                                 continue;
@@ -251,7 +256,6 @@ pub fn run(config: Config) -> NativeResult<()> {
                 for c in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
                         h.finish(&state, started.elapsed())?;
-                        retried = false;
                     }
                 }
                 if e.rescan {
@@ -267,7 +271,12 @@ pub fn run(config: Config) -> NativeResult<()> {
                     state.dirty = false;
                 }
                 for h in g.heads.values_mut() {
-                    if let Err(err) = h.render(&mut g.renderer, &state, &cursor) {
+                    let result = if h.queued_at.is_some_and(|t| t.elapsed().as_secs() >= 3) {
+                        Err("page flip timed out".into())
+                    } else {
+                        h.render(&mut g.renderer, &state, &cursor)
+                    };
+                    if let Err(err) = result {
                         if retried {
                             return Err(format!(
                                 "{}: presentation still failing after renderer recreation: {err}",
@@ -281,7 +290,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                         break;
                     }
                 }
-                if !ready && !e.reopen && !g.heads.is_empty() {
+                if !ready && !e.reopen && g.heads.values().any(|h| h.last_flip.is_some()) {
                     println!("AURORA_READY={socket_name}");
                     ready = true;
                 }
@@ -309,7 +318,14 @@ pub fn run(config: Config) -> NativeResult<()> {
             if retry {
                 Some(std::time::Duration::ZERO)
             } else {
-                state.popup_timeout()
+                state
+                    .popup_timeout()
+                    .into_iter()
+                    .chain(card.iter().flat_map(|g| g.heads.values()).filter_map(|h| {
+                        h.queued_at
+                            .map(|t| std::time::Duration::from_secs(3).saturating_sub(t.elapsed()))
+                    }))
+                    .min()
             },
             &mut state,
         )?;

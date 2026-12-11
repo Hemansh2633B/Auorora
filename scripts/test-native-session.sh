@@ -12,5 +12,5 @@ umask 077; export AURORA_NATIVE_LOG_DIR; AURORA_NATIVE_LOG_DIR=$(mktemp -d -- "$
 { uname -srmo; pkg-config --modversion egl gbm libdrm libinput libseat; for d in /sys/class/drm/card*/device/driver; do readlink -f "$d"; done; } > "$AURORA_NATIVE_LOG_DIR/platform.txt"
 cargo run --locked -p aurora-compositor -- --backend drm --diagnose > "$AURORA_NATIVE_LOG_DIR/inventory.txt"
 args=(); if [[ $# == 2 ]]; then args=(--config "$2"); fi
-start=$(date +%s); rc=0; RUST_LOG=info,aurora_compositor::backend::drm=debug scripts/run-native-session.sh "${args[@]}" || rc=$?
+start=$(date +%s); rc=0; AURORA_RESOURCE_TRACE=1 RUST_LOG=info,aurora_compositor::backend::drm=debug scripts/run-native-session.sh "${args[@]}" || rc=$?
 printf 'start_epoch=%s stop_epoch=%s supervisor_exit=%s\n' "$start" "$(date +%s)" "$rc" > "$AURORA_NATIVE_LOG_DIR/result.txt"; exit "$rc"
