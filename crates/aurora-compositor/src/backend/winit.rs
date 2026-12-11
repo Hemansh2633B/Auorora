@@ -102,7 +102,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             }
             WinitEvent::CloseRequested => state.running.store(false, Ordering::Relaxed),
             WinitEvent::Redraw => state.dirty = true,
-            WinitEvent::Focus(_) => {}
+            WinitEvent::Focus(focused) => state.host_focus(focused),
         }) {
             PumpStatus::Continue => {}
             PumpStatus::Exit(_) => state.running.store(false, Ordering::Relaxed),
@@ -128,7 +128,13 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         let size = backend.window_size();
         if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
             next_frame = Instant::now() + interval;
+            state.flush_resize();
+            let submitting = Instant::now();
             render_frame(&mut backend, &state, started.elapsed())?;
+            tracing::debug!(
+                render_us = submitting.elapsed().as_micros(),
+                "nested frame submitted"
+            );
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.
@@ -152,7 +158,7 @@ fn render_frame(
         for (_, surface, placement) in state.scene() {
             elements.extend(render_elements_from_surface_tree(
                 renderer,
-                surface.wl_surface(),
+                &surface,
                 (placement.x, placement.y),
                 1.0,
                 1.0,
@@ -179,17 +185,11 @@ fn render_frame(
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
     for (_, surface, _) in state.scene() {
-        send_frames_surface_tree(
-            surface.wl_surface(),
-            &state.output,
-            elapsed,
-            None,
-            |s, _| {
-                submitted
-                    .contains(&Id::from(s))
-                    .then(|| state.output.clone())
-            },
-        );
+        send_frames_surface_tree(&surface, &state.output, elapsed, None, |s, _| {
+            submitted
+                .contains(&Id::from(s))
+                .then(|| state.output.clone())
+        });
     }
     Ok(())
 }

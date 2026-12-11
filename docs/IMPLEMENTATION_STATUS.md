@@ -1,4 +1,15 @@
-# Implementation status: Aurora 0.0.2
+# Implementation status: Aurora 0.0.3
+
+**Verified 2026-12-11:** [PR check 48766855058](https://github.com/Hemansh2633B/Auorora/actions/runs/48766855058) passed formatting, Clippy with warnings denied, all-targets check, unit tests, rustdoc and two full nested runtime rounds for `6cc3672`. This was a software-rendered Ubuntu runner, not the development sandbox.
+
+Aurora remains a single-output, nested Smithay 0.7.0 compositor. No desktop shell or direct DRM backend has been added.
+
+- XDG popups belong to a managed root, not the floating window list. The same transient tree is used for drawing, frame callback delivery and hit testing. Positioners, nested grabs, reposition tokens, outside-click dismissal and parent teardown are implemented.
+- Super+left moves and Super+right resizes from a press snapshot. Client move/resize requests require the correct seat and an active implicit click grab on that toplevel's surface tree. Resize configures are coalesced to the frame loop; committed content sets the visible extent.
+- Fullscreen and maximized are distinct requested and committed flags. They currently have the same target size because there is one output and no reserved panel area. Leaving fullscreen need not unmaximize. The original floating geometry survives both modes.
+- Validation covers native clients and Xvfb framebuffer pixels, not just protocol roundtrips. See [test instructions and evidence](COMPOSITOR_TESTING.md), [compatibility](COMPATIBILITY.md) and [measured costs](PERFORMANCE.md). The 30-minute soak and hardware matrix remain outstanding.
+
+## Historical milestone: Aurora 0.0.2
 
 **Verified 2026-12-11:** [GitHub Actions run 48763086424](https://github.com/Hemansh2633B/Auorora/actions/runs/48763086424) passed formatting, Clippy, all-targets check, unit tests, docs and the nested runtime test on Ubuntu 24.04. Runtime evidence is from the Actions runner, not a graphical login on the development sandbox.
 

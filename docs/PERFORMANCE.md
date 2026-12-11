@@ -4,9 +4,27 @@
 
 Aurora aims to be lightweight, but Rust alone does not guarantee low memory use, low power consumption, or smooth rendering. Every performance statement must be measured on a documented system.
 
-The values below are **proposed engineering targets**. They are not measurements of the current repository or guarantees for future releases.
+Section 2 reports runtime measurements. The budgets in later sections are engineering targets, not measurements or guarantees.
 
-## 2. Prototype baseline status (2026-12-11)
+## 2. Nested 0.0.3 observation (2026-12-11)
+
+[PR run 48766855058](https://github.com/Hemansh2633B/Auorora/actions/runs/48766855058), source `6cc3672`, Ubuntu 24.04, kernel `7.0.0-1020-azure`, AMD EPYC 9V74, four available vCPUs, 16,371,780 KiB guest RAM. Debug build, Mesa llvmpipe (LLVM 20.1.2, 256 bits), Winit on one 1280×800×24 Xvfb screen, 60 Hz frame cap. No physical GPU, shell panel or desktop services. The table reports round one of two successful rounds. These are short samples of the CI scenario, **not** the five-minute release benchmark proposed below.
+
+| Sample | Observed value |
+|---|---:|
+| Idle PSS, first launch / restart | 106,579 / 100,474 KiB |
+| Probe + `weston-image` / probe + `weston-simple-shm` | 113,990 / 114,219 KiB PSS |
+| Probe with two nested popups on restart | 105,486 KiB PSS |
+| Super move / resize | 9.6% / 16.8% CPU; 0.0 / 26.5 toplevel configures/s |
+| Client-requested move / resize | 8.6% / 18.4% CPU; 0.0 / 27.0 toplevel configures/s |
+| Frame build through submit, application scenario (32 frames) | median 2.798 ms; p95 26.295 ms |
+| Frame build through submit, interaction scenario (170 frames) | median 1.198 ms; p95 4.049 ms |
+
+Method: the [nested test](COMPOSITOR_TESTING.md) reads the compositor's `Pss:` from `/proc/PID/smaps_rollup` (not the sum of client memory or Xvfb). It waits 350 ms for startup and observes another 250 ms of quiescence before sampling idle PSS. The two-window samples use the same compositor; the popup sample uses the restarted one. CPU is the change in process user + system ticks from `/proc/PID/stat`, divided by elapsed monotonic time; 100% represents one core. Each drag has 20 synthetic motion steps about 35 ms apart, one measurement per operation over 0.82–0.83 s. Configure rate counts the test client's `xdg_toplevel.configure` events over the same interval. Moving requires no global-position configure. These rates do **not** measure input saturation.
+
+The debug `render_us` timer covers building the scene, GLES drawing/submission and queuing frame callbacks on the compositor thread. Aggregates include startup frames. They do not measure vsync, photon latency or the time the GPU took to present a buffer. Samples vary between CI hosts; the maximum/p95 is not a latency guarantee. The job prints fresh measurements and the runner description on each execution.
+
+### Historical 0.0.1 baseline
 
 No Aurora process could be built or started in the available sandbox; therefore PSS, RSS, idle CPU, startup time, output renderer at runtime, and connected client count are **not measured**. No value is inferred from the project's target bands below.
 

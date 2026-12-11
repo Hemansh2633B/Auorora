@@ -1,5 +1,9 @@
-use std::collections::HashMap;
+mod interaction;
+mod popup;
+use aurora_core::floating::{Direction, Drag, DragSession, Modes, Placement};
+use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Instant;
 
 use aurora_core::{
     config::Config,
@@ -15,7 +19,10 @@ use smithay::{
         renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
     delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
-    desktop::{utils::under_from_surface_tree, WindowSurfaceType},
+    desktop::{
+        utils::{bbox_from_surface_tree, under_from_surface_tree},
+        PopupGrab, PopupKind, PopupManager, WindowSurfaceType,
+    },
     input::{
         keyboard::{keysyms, FilterResult, KeyboardHandle, Keycode},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle},
@@ -24,17 +31,17 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::{wl_buffer, wl_surface::WlSurface},
+        protocol::{wl_buffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
         Client, DisplayHandle, Resource,
     },
-    utils::{Logical, Point, Serial, Transform, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, Serial, Transform, SERIAL_COUNTER},
     wayland::{
         buffer::BufferHandler,
-        compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
         shell::xdg::{
-            Configure, PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler,
-            XdgShellState,
+            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+            XdgShellHandler, XdgShellState,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -61,6 +68,7 @@ impl ClientData for ClientState {
 struct Role {
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
+    resize: Option<interaction::ResizeAnchor>,
 }
 
 type PointerTarget = (WlSurface, Point<f64, Logical>);
@@ -73,15 +81,22 @@ pub struct AppState {
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Self>,
-    pub _seat: Seat<Self>,
+    pub seat: Seat<Self>,
+    popups: PopupManager,
+    popup_grab: Option<(PopupGrab<Self>, Instant)>,
+    input_token: Option<(Serial, WlSurface, Instant)>,
+    dragging: Option<WindowId>,
     pub keyboard: KeyboardHandle<Self>,
     pub pointer: PointerHandle<Self>,
     pub output: Output,
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
+    pressed_buttons: HashSet<u32>,
+    mapped_popups: Vec<WlSurface>,
+    host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
-    suppressed_close_key: Option<Keycode>,
+    suppressed_key: Option<Keycode>,
     pub config: Config,
     pub running: Arc<AtomicBool>,
     pub dirty: bool,
@@ -96,7 +111,13 @@ impl AppState {
         running: Arc<AtomicBool>,
     ) -> Self {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
-        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(&display_handle, []);
+        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
+            &display_handle,
+            [
+                xdg_toplevel::WmCapabilities::Maximize,
+                xdg_toplevel::WmCapabilities::Fullscreen,
+            ],
+        );
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new();
 
@@ -136,15 +157,22 @@ impl AppState {
             shm_state,
             output_manager_state,
             seat_state,
-            _seat: seat,
+            seat,
+            popups: PopupManager::default(),
+            popup_grab: None,
+            input_token: None,
+            dragging: None,
             keyboard,
             pointer,
             output,
             windows: WindowManager::new(config.max_windows),
             roles: HashMap::new(),
+            pressed_buttons: HashSet::new(),
+            mapped_popups: Vec::new(),
+            host_focused: true,
             pointer_time: None,
             pointer_target: None,
-            suppressed_close_key: None,
+            suppressed_key: None,
             config,
             running,
             dirty: true,
@@ -157,21 +185,36 @@ impl AppState {
         event: InputEvent<smithay::backend::winit::WinitInput>,
         size: (i32, i32),
     ) {
+        if !self.host_focused {
+            return;
+        }
         match event {
             InputEvent::Keyboard { event } => {
                 let keyboard = self.keyboard.clone();
                 let keycode = event.key_code();
                 let key_state = event.state();
-                let was_suppressed = self.suppressed_close_key == Some(keycode);
+                if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+                    return;
+                }
+                let was_suppressed = self.suppressed_key == Some(keycode);
                 let mut close_focused = false;
+                let mut cancel = false;
+                let grabbing = self.dragging.is_some() || self.popup_grab.is_some();
+                let serial = SERIAL_COUNTER.next_serial();
                 keyboard.input::<(), _>(
                     self,
                     keycode,
                     key_state,
-                    SERIAL_COUNTER.next_serial(),
+                    serial,
                     event.time_msec(),
                     |_, modifiers, key| {
-                        if modifiers.ctrl
+                        if grabbing
+                            && key.modified_sym().raw() == keysyms::KEY_Escape
+                            && key_state == KeyState::Pressed
+                        {
+                            cancel = true;
+                            FilterResult::Intercept(())
+                        } else if modifiers.ctrl
                             && key.modified_sym().raw() == keysyms::KEY_q
                             && key_state == KeyState::Pressed
                         {
@@ -184,10 +227,21 @@ impl AppState {
                         }
                     },
                 );
-                if close_focused {
-                    self.suppressed_close_key = Some(keycode);
+                if cancel {
+                    if let Some(id) = self.dragging {
+                        self.cancel_drag(id);
+                    }
+                    self.cancel_popup_grab();
+                }
+                if key_state == KeyState::Pressed && !close_focused && !cancel {
+                    self.input_token = keyboard
+                        .current_focus()
+                        .map(|s| (serial, s, Instant::now()));
+                }
+                if close_focused || cancel {
+                    self.suppressed_key = Some(keycode);
                 } else if was_suppressed && key_state == KeyState::Released {
-                    self.suppressed_close_key = None;
+                    self.suppressed_key = None;
                 }
                 if close_focused {
                     if let Some(role) = self.windows.focused().and_then(|id| self.roles.get(&id)) {
@@ -201,6 +255,15 @@ impl AppState {
                 self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
+                if event.state() == ButtonState::Pressed && self.outside_popup_chain() {
+                    self.cancel_popup_grab();
+                    return; // consume the dismissing click and its unmatched release
+                }
+                if event.state() == ButtonState::Pressed {
+                    self.pressed_buttons.insert(event.button_code());
+                } else if !self.pressed_buttons.remove(&event.button_code()) {
+                    return;
+                }
                 let serial = SERIAL_COUNTER.next_serial();
                 let pointer = self.pointer.clone();
                 if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
@@ -208,8 +271,13 @@ impl AppState {
                         let previous = self.windows.focused();
                         self.windows.focus(id).expect("hit test yields mapped IDs");
                         self.sync_focus(previous, serial);
+                        self.modifier_drag(id, event.button_code(), serial);
                     }
                 }
+                if event.state() == ButtonState::Pressed && self.dragging.is_none() {
+                    self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
+                }
+                self.dirty |= self.popup_grab.is_some();
                 pointer.button(
                     self,
                     &ButtonEvent {
@@ -246,22 +314,49 @@ impl AppState {
     }
 
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
-    pub fn scene(&self) -> impl Iterator<Item = (WindowId, &ToplevelSurface, Rect)> {
-        self.windows.visible().filter_map(|(id, rect)| {
-            let top = &self.roles.get(&id)?.top;
-            top.alive().then_some((id, top, rect))
-        })
+    pub fn scene(&self) -> impl Iterator<Item = (WindowId, WlSurface, Point<i32, Logical>)> + '_ {
+        self.windows
+            .visible()
+            .filter_map(|(id, rect)| {
+                let top = &self.roles.get(&id)?.top;
+                top.alive()
+                    .then_some((id, top.wl_surface(), Point::from((rect.x, rect.y))))
+            })
+            .flat_map(|(id, root, loc)| {
+                let root_origin = loc - surface_geometry(root).loc;
+                // PopupManager supplies transitive parent-relative offsets. Later mapped
+                // siblings go in front, without crossing their toplevel's stack slot.
+                let mut children: Vec<_> = PopupManager::popups_for_surface(root)
+                    .filter_map(|(p, offset)| {
+                        let z = self
+                            .mapped_popups
+                            .iter()
+                            .position(|s| s == p.wl_surface())?;
+                        Some((z, p, offset))
+                    })
+                    .collect();
+                children.sort_unstable_by_key(|(z, _, _)| std::cmp::Reverse(*z));
+                children
+                    .into_iter()
+                    .map(move |(_, p, offset)| {
+                        (
+                            id,
+                            p.wl_surface().clone(),
+                            loc + offset - surface_geometry(p.wl_surface()).loc,
+                        )
+                    })
+                    .chain(std::iter::once((id, root.clone(), root_origin)))
+            })
     }
 
+    fn output_size(&self) -> (i32, i32) {
+        let size = self.output.current_mode().unwrap().size;
+        (size.w, size.h)
+    }
     fn hit_test(&self, location: Point<f64, Logical>) -> Option<(WindowId, PointerTarget)> {
-        self.scene().find_map(|(id, top, rect)| {
-            under_from_surface_tree(
-                top.wl_surface(),
-                location,
-                (rect.x, rect.y),
-                WindowSurfaceType::ALL,
-            )
-            .map(|(surface, origin)| (id, (surface, origin.to_f64())))
+        self.scene().find_map(|(id, surface, origin)| {
+            under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
+                .map(|(surface, origin)| (id, (surface, origin.to_f64())))
         })
     }
 
@@ -282,9 +377,16 @@ impl AppState {
     }
 
     pub fn refresh_pointer(&mut self) {
+        if !self.host_focused {
+            return;
+        }
         if let Some(time) = self.pointer_time {
             let location = self.pointer.current_location();
-            if self.hit_test(location).map(|(_, target)| target) == self.pointer_target {
+            let hit = self.hit_test(location).map(|(_, target)| target);
+            if hit == self.pointer_target
+                && (self.pointer.is_grabbed()
+                    || self.pointer.current_focus() == hit.map(|(s, _)| s))
+            {
                 return;
             }
             self.motion(location, SERIAL_COUNTER.next_serial(), time);
@@ -299,33 +401,20 @@ impl AppState {
 
     fn sync_focus(&mut self, previous: Option<WindowId>, serial: Serial) {
         let current = self.windows.focused();
+        if previous != current {
+            self.cancel_popup_grab();
+            self.input_token = None;
+        }
         if previous == current {
             return;
         }
-        for (id, active) in [(previous, false), (current, true)] {
-            let Some(id) = id else {
-                continue;
-            };
-            // Never configure a role which has already unmapped or been destroyed.
-            if !matches!(self.windows.get(id), Ok((WindowState::Mapped, _))) {
-                continue;
+        for (id, active) in [(previous, false), (current, self.host_focused)] {
+            if let Some(id) = id {
+                self.activate(id, active);
             }
-            let top = &self.roles[&id].top;
-            if !top.alive() {
-                continue;
-            }
-            top.with_pending_state(|state| {
-                // Activation alone is not a request to resize back to the initial suggestion.
-                state.size = None;
-                if active {
-                    state.states.set(xdg_toplevel::State::Activated);
-                } else {
-                    state.states.unset(xdg_toplevel::State::Activated);
-                }
-            });
-            top.send_pending_configure();
         }
         let target = current
+            .filter(|_| self.host_focused)
             .and_then(|id| self.roles.get(&id))
             .filter(|role| role.top.alive())
             .map(|role| role.top.wl_surface().clone());
@@ -333,20 +422,68 @@ impl AppState {
         self.dirty = true;
     }
 
-    fn decline_mode_change(&self, top: &ToplevelSurface) {
-        if let Some(id) = self.id_for(top.wl_surface()) {
-            if matches!(
-                self.windows.get(id),
-                Ok((WindowState::Configured | WindowState::Mapped, _))
-            ) {
-                top.send_configure();
-            }
+    fn activate(&self, id: WindowId, active: bool) {
+        // Never configure a role which has already unmapped or been destroyed.
+        if !matches!(self.windows.get(id), Ok((WindowState::Mapped, _))) {
+            return;
         }
+        let top = &self.roles[&id].top;
+        if !top.alive() {
+            return;
+        }
+        top.with_pending_state(|state| {
+            // Activation alone is not a request to resize back to the initial suggestion.
+            if !state.states.contains(xdg_toplevel::State::Resizing)
+                && self.windows.placement(id).unwrap().requested.floating()
+                && self.windows.placement(id).unwrap().committed.floating()
+                && self.roles[&id].resize.is_none()
+            {
+                state.size = None;
+            }
+            if active {
+                state.states.set(xdg_toplevel::State::Activated);
+            } else {
+                state.states.unset(xdg_toplevel::State::Activated);
+            }
+        });
+        top.send_pending_configure();
     }
-
+    pub fn host_focus(&mut self, focused: bool) {
+        if self.host_focused == focused {
+            return;
+        }
+        self.host_focused = focused;
+        if !focused {
+            self.host_blur();
+        }
+        let current = self.windows.focused();
+        if let Some(id) = current {
+            self.activate(id, focused);
+        }
+        let focus = current
+            .filter(|_| focused)
+            .and_then(|id| self.roles.get(&id))
+            .map(|r| r.top.wl_surface().clone());
+        let serial = SERIAL_COUNTER.next_serial();
+        self.keyboard.clone().set_focus(self, focus, serial);
+        if !focused {
+            let pointer = self.pointer.clone();
+            let event = MotionEvent {
+                location: pointer.current_location(),
+                serial,
+                time: self.pointer_time.unwrap_or(0),
+            };
+            pointer.motion(self, None, &event);
+            pointer.frame(self);
+            self.pointer_target = None;
+        }
+        self.dirty = true;
+    }
     fn remove_root(&mut self, surface: &WlSurface) {
         if let Some(id) = self.id_for(surface) {
             let previous = self.windows.focused();
+            self.dismiss_descendants(surface);
+            self.cancel_drag(id);
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
             if surface.is_alive() {
@@ -362,6 +499,9 @@ impl AppState {
         if size.0 <= 0 || size.1 <= 0 {
             return;
         }
+        if let Some(id) = self.dragging {
+            self.cancel_drag(id);
+        }
         let mode = Mode {
             size: size.into(),
             refresh: 60_000,
@@ -371,12 +511,25 @@ impl AppState {
         self.output.set_preferred(mode);
         self.windows
             .constrain_origins((size.0 as u32, size.1 as u32));
+        for (id, role) in &self.roles {
+            if !self.windows.placement(*id).unwrap().requested.floating()
+                && self
+                    .windows
+                    .get(*id)
+                    .is_ok_and(|(s, _)| s == WindowState::Mapped)
+            {
+                role.top.with_pending_state(|s| s.size = Some(size.into()));
+                role.top.send_pending_configure();
+            }
+            self.reactive_popups(role.top.wl_surface());
+        }
         self.dirty = true;
     }
 
     /// Remove protocol objects that were destroyed by clients.
     pub fn cleanup_surfaces(&mut self) {
         self.output.cleanup();
+        self.popup_maintenance();
     }
 }
 
@@ -402,16 +555,24 @@ impl CompositorHandler for AppState {
         on_commit_buffer_handler::<Self>(surface);
         self.dirty = true;
         let Some(id) = self.id_for(surface) else {
+            self.popup_commit(surface);
             return;
         };
         let previous = self.windows.focused();
         let (state, mut rect) = self.windows.get(id).expect("registered window");
+        let output = self.output_size();
         let role = self.roles.get_mut(&id).unwrap();
         let size = with_renderer_surface_state(surface, |s| s.surface_size()).flatten();
         match (size, state) {
-            (Some(size), WindowState::Configured | WindowState::Mapped) => {
+            (Some(_), WindowState::Configured | WindowState::Mapped) => {
+                let size = surface_geometry(surface).size;
                 rect.width = size.w as u32;
                 rect.height = size.h as u32;
+                rect = interaction::committed_geometry(
+                    role,
+                    self.windows.placement_mut(id).unwrap(),
+                    rect,
+                );
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
                     self.windows.map(id).unwrap();
@@ -419,16 +580,22 @@ impl CompositorHandler for AppState {
                 }
             }
             (None, WindowState::Mapped) => {
+                role.resize = None;
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
                 self.output.leave(surface);
+                self.dismiss_descendants(surface);
+                self.cancel_drag(id);
             }
             (None, WindowState::Created | WindowState::Unmapped)
                 if role.initial_serial.is_none() =>
             {
                 // Initial configure follows the empty commit, not get_toplevel. Repeat after unmap.
+                let placement = self.windows.placement(id).unwrap();
+                let target = placement.target(rect, output);
                 role.top.with_pending_state(|s| {
-                    s.size = Some((rect.width as i32, rect.height as i32).into());
+                    interaction::set_mode_flags(s, placement.requested);
+                    s.size = Some((target.width as i32, target.height as i32).into());
                     s.states.unset(xdg_toplevel::State::Activated);
                 });
                 role.initial_serial = Some(role.top.send_configure());
@@ -439,10 +606,12 @@ impl CompositorHandler for AppState {
             }
             _ => return,
         }
+        self.reactive_popups(surface);
         self.sync_focus(previous, SERIAL_COUNTER.next_serial());
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.mapped_popups.retain(|s| s != surface);
         self.remove_root(surface);
     }
 }
@@ -476,6 +645,7 @@ impl XdgShellHandler for AppState {
                     Role {
                         top: surface,
                         initial_serial: None,
+                        resize: None,
                     },
                 );
             }
@@ -505,38 +675,48 @@ impl XdgShellHandler for AppState {
         self.remove_root(surface.wl_surface());
     }
 
-    // Refuse unsupported modes with an unchanged configure. Before the initial empty
-    // commit, that response must be folded into the initial configure, not sent early.
     fn maximize_request(&mut self, top: ToplevelSurface) {
-        self.decline_mode_change(&top);
+        self.request_mode(&top, None, Some(true));
     }
-
-    fn fullscreen_request(
+    fn unmaximize_request(&mut self, top: ToplevelSurface) {
+        self.request_mode(&top, None, Some(false));
+    }
+    fn fullscreen_request(&mut self, top: ToplevelSurface, _: Option<WlOutput>) {
+        self.request_mode(&top, Some(true), None);
+    }
+    fn unfullscreen_request(&mut self, top: ToplevelSurface) {
+        self.request_mode(&top, Some(false), None);
+    }
+    fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        self.client_drag(top, seat, serial, Drag::Move);
+    }
+    fn resize_request(
         &mut self,
         top: ToplevelSurface,
-        _: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+        seat: WlSeat,
+        serial: Serial,
+        edge: xdg_toplevel::ResizeEdge,
     ) {
-        self.decline_mode_change(&top);
+        if let Some(drag) = interaction::edge_drag(edge) {
+            self.client_drag(top, seat, serial, drag);
+        }
     }
-
-    fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {
-        warn!("xdg popups are not rendered by this prototype yet");
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        self.track_popup(surface, positioner);
     }
-
-    fn grab(
-        &mut self,
-        _surface: PopupSurface,
-        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
-        _serial: Serial,
-    ) {
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        self.request_popup_grab(surface, seat, serial);
     }
-
     fn reposition_request(
         &mut self,
-        _surface: PopupSurface,
-        _positioner: PositionerState,
-        _token: u32,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
     ) {
+        self.reposition(surface, positioner, token);
+    }
+    fn popup_destroyed(&mut self, p: PopupSurface) {
+        self.remove_popup(p);
     }
 }
 
@@ -567,3 +747,18 @@ delegate_shm!(AppState);
 delegate_xdg_shell!(AppState);
 delegate_seat!(AppState);
 delegate_output!(AppState);
+
+fn mapped(s: &WlSurface) -> bool {
+    with_renderer_surface_state(s, |r| r.buffer().is_some()).unwrap_or(false)
+}
+fn surface_geometry(s: &WlSurface) -> Rectangle<i32, Logical> {
+    let bbox = bbox_from_surface_tree(s, (0, 0));
+    with_states(s, |d| {
+        d.cached_state
+            .get::<SurfaceCachedState>()
+            .current()
+            .geometry
+            .and_then(|g| g.intersection(bbox))
+    })
+    .unwrap_or(bbox)
+}

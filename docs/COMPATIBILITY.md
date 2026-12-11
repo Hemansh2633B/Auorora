@@ -8,6 +8,17 @@ The nested Smithay/Winit smoke test covers native XDG/SHM clients on Ubuntu 24.0
 
 Do not advertise hardware or application support until it has been tested and recorded.
 
+### Native clients exercised in the 0.0.3 job
+
+| Client | Observed coverage | Not implied |
+|---|---|---|
+| Aurora's v3 libwayland probe | SHM, seat, nested popup grabs, positioning/reposition, eight-direction policy with two resize directions driven end-to-end, client move, window modes and teardown | Toolkit compatibility |
+| `weston-image` | Opens an image alongside another client, submits frames and yields focus on click-to-raise | Color management or GPU imaging |
+| `weston-simple-shm` | Submits animated frames; abrupt exit does not stop the compositor | DMA-BUF or Vulkan |
+| `weston-terminal` | Starts maximized and responds to a compositor close request | Clipboard, IME, or a terminal emulator test suite |
+
+GTK and Qt menus/popovers are **not certified or tested** by this run. Clipboard/DnD and xdg-decoration negotiation are not supplied; no Wayland-host or physical GPU compatibility is inferred from Xvfb. See [the reproducible scenarios](COMPOSITOR_TESTING.md).
+
 ## 2. Wayland protocol priorities
 
 ### Core protocols

@@ -3,10 +3,14 @@ from contextlib import ExitStack
 import os
 from pathlib import Path
 import re
+import platform
 import signal
 import subprocess as sp
 import sys
 import time
+
+import interaction
+from statistics import median
 
 from PIL import Image, ImageGrab
 
@@ -50,15 +54,25 @@ def start(stack, name, args, env):
     return proc, log
 
 
+def assert_quiescent(log):
+    time.sleep(.35)  # Allow configuration and submission to settle on software EGL.
+    frames = log.read_text().count('nested frame submitted')
+    assert frames, 'frame instrumentation disabled'
+    time.sleep(.25)
+    assert log.read_text().count('nested frame submitted') == frames, 'static scene redrew'
+
+
 def scenario(stack, restart):
     config = work/'aurora.toml'
     config.write_text('max_windows = 2\n')
-    aurora, _ = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
+    aurora, server_log = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
     socket = until('socket', lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None), aurora)
     # Xvfb has no window manager to assign host keyboard focus on startup.
     sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
            check=True, timeout=5)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
+    assert_quiescent(server_log)
+    interaction.record('idle_pss_kib', interaction.pss(aurora.pid))
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)
 
     def command(c):
@@ -84,6 +98,7 @@ def scenario(stack, restart):
             ordinary, trace = start(stack, argv[0], argv, dict(client, WAYLAND_DEBUG='client'))
             until('ordinary client frame callback', lambda: acknowledged_frame(trace), ordinary)
             until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
+            interaction.record('two_windows_pss_kib', argv[0], interaction.pss(aurora.pid))
             # Click the exposed strip of the lower window. Its content must now occlude the client.
             before = log.stat().st_size
             sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
@@ -100,11 +115,44 @@ def scenario(stack, restart):
         assert 'enter 13 13' in events or 'motion 13 13' in events
         assert 'key 30 1' in events and 'key 30 0' in events  # KEY_A
         assert 'key 16 1' not in events and 'key 16 0' not in events  # intercepted KEY_Q
+        terminal, trace = start(stack, 'weston-terminal', ['weston-terminal', '--maximized', '--shell=/bin/cat'],
+                                dict(client, WAYLAND_DEBUG='client'))
+        until('maximized native terminal mapped', lambda: acknowledged_frame(trace), terminal)
+        before = log.stat().st_size
+        sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=5)
+        assert terminal.wait(timeout=5) == 0 and b'.close()' in trace.read_bytes()
+        until('keyboard focus restored after terminal close',
+              lambda: b'keyboard enter' in log.read_bytes()[before:], pattern)
+    else:
+        interaction.run(aurora.pid, command, pixels, log, lambda desc, check: until(desc, check, pattern),
+                        lambda: assert_quiescent(server_log))
     command('q')
-    assert pattern.wait(timeout=5) == 0
+    status = pattern.wait(timeout=5)
+    if status != 0:
+        raise RuntimeError(f'pattern exit {status}: {log.read_text()[-1000:]}')
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
+    if restart:
+        ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
+        until('ephemeral client frame', lambda: b'frame\n' in transient_log.read_bytes(), ephemeral)
+        interaction.mouse('mousemove', 45, 45, 'keydown', 'Super_L', 'mousedown', 1,
+                          'sleep', '.05', 'mousemove', 245, 245)
+        until('active drag before disconnect', lambda: pixels(245, 245, pink), ephemeral)
+        ephemeral.kill()
+        ephemeral.wait(timeout=5)
+        until('disconnect cancels grab and erases contents', lambda: not pixels(245, 245, pink), aurora)
+        interaction.mouse('mouseup', 1, 'keyup', 'Super_L')
     aurora.send_signal(signal.SIGINT)
     assert aurora.wait(timeout=5) == 0 and not socket.exists() and not socket.with_suffix('.lock').exists()
+    timings = sorted(map(int, re.findall(r'render_us=(\d+)', re.sub(r'\x1b\[[0-9;]*m', '', server_log.read_text()))))
+    if timings:
+        interaction.record(f'render_submit_us n={len(timings)} median={median(timings)} p95={timings[(len(timings)-1)*95//100]}')
+    print('::notice::'+'; '.join(interaction.samples), flush=True)
+    interaction.samples.clear()
+    if restart:
+        model = next(line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name'))
+        mem = Path('/proc/meminfo').read_text().splitlines()[0]
+        renderer = re.search(r'GL Renderer: \"([^\"]+)\"', server_log.read_text())
+        print(f'::notice::{model}; {len(os.sched_getaffinity(0))} vCPUs; {mem}; {platform.release()}; {renderer[1] if renderer else "software EGL"}', flush=True)
     print('PASS:', 'restart' if restart else 'map, frame, resize, unmap/remap, concurrent native clients, reconnect',
           'and clean teardown', flush=True)
 
@@ -115,10 +163,14 @@ def terminate(signum, frame):
 
 signal.signal(signal.SIGTERM, terminate)
 try:
-    for restart in (False, True):
-        with ExitStack() as stack:
-            scenario(stack, restart)
+    rounds = int(os.environ.get('AURORA_SMOKE_ROUNDS', 1))
+    if not 1 <= rounds <= 20:
+        raise ValueError('AURORA_SMOKE_ROUNDS must be between 1 and 20')
+    for _ in range(rounds):
+        for restart in (False, True):
+            with ExitStack() as stack:
+                scenario(stack, restart)
 except BaseException:
-    for log in reversed(logs):
+    for log in logs:
         print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)
     raise

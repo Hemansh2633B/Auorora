@@ -25,7 +25,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth xdotool weston wayland-protocols libgl1-mesa-dri python3-pil
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri python3-pil
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -35,7 +35,14 @@ jobs:
       - name: Formatting
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: |
+          if ! cargo clippy --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
+            cat "$RUNNER_TEMP/clippy.log"
+            detail=$(tail -c 3900 "$RUNNER_TEMP/clippy.log")
+            detail=${detail//'%'/'%25'}
+            echo "::error title=Rust diagnostics::${detail//$'\n'/'%0A'}"
+            exit 1
+          fi
       - name: Workspace check
         run: cargo check --workspace --all-targets
       - name: Unit tests
@@ -47,6 +54,7 @@ jobs:
       - name: Nested XDG client and framebuffer smoke test
         env:
           PYTHON: /usr/bin/python3
+          AURORA_SMOKE_ROUNDS: 2
         run: |
           if ! scripts/test-nested-compositor.sh > "$RUNNER_TEMP/nested.log" 2>&1; then
             cat "$RUNNER_TEMP/nested.log"

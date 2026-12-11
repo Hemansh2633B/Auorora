@@ -1,5 +1,6 @@
 //! Pure floating placement and lifecycle policy, independent of Wayland objects.
 
+use crate::floating::Placement;
 use thiserror::Error;
 
 /// Integer logical-pixel rectangle.
@@ -16,6 +17,13 @@ pub struct Rect {
 }
 
 impl Rect {
+    pub(crate) fn constrain_origin(&mut self, output: (u32, u32)) {
+        let edge = |length: u32, content| {
+            i32::try_from(length.saturating_sub(content)).unwrap_or(i32::MAX)
+        };
+        self.x = self.x.clamp(0, edge(output.0, self.width));
+        self.y = self.y.clamp(0, edge(output.1, self.height));
+    }
     /// Place a client in a deterministic cascading stack while keeping it on-screen.
     #[must_use]
     pub fn floating(index: usize, window: (u32, u32), output: (u32, u32)) -> Self {
@@ -77,6 +85,7 @@ struct Window {
     id: WindowId,
     state: WindowState,
     geometry: Rect,
+    placement: Placement,
 }
 
 /// Basic focus and map/unmap policy used for unit-testable window transitions.
@@ -112,6 +121,7 @@ impl WindowManager {
         self.windows.push(Window {
             id,
             state: WindowState::Created,
+            placement: Placement::default(),
             geometry,
         });
         Ok(id)
@@ -162,6 +172,7 @@ impl WindowManager {
             return Err(WindowError::InvalidTransition);
         }
         self.windows[index].state = WindowState::Unmapped;
+        self.windows[index].placement = Placement::default();
         self.restore_focus(id);
         Ok(())
     }
@@ -201,12 +212,8 @@ impl WindowManager {
     /// client-owned buffer shrank or changing the stack.
     pub fn constrain_origins(&mut self, output: (u32, u32)) {
         for window in &mut self.windows {
-            let rect = &mut window.geometry;
-            let edge = |length: u32, content| {
-                i32::try_from(length.saturating_sub(content)).unwrap_or(i32::MAX)
-            };
-            rect.x = rect.x.clamp(0, edge(output.0, rect.width));
-            rect.y = rect.y.clamp(0, edge(output.1, rect.height));
+            window.geometry.constrain_origin(output);
+            window.placement.constrain_restore(output);
         }
     }
 
@@ -220,6 +227,15 @@ impl WindowManager {
     pub fn get(&self, id: WindowId) -> Result<(WindowState, Rect), WindowError> {
         let window = &self.windows[self.index(id)?];
         Ok((window.state, window.geometry))
+    }
+
+    /// Requested and committed display modes for this mapping cycle.
+    pub fn placement(&self, id: WindowId) -> Result<&Placement, WindowError> {
+        Ok(&self.windows[self.index(id)?].placement)
+    }
+    pub fn placement_mut(&mut self, id: WindowId) -> Result<&mut Placement, WindowError> {
+        let i = self.index(id)?;
+        Ok(&mut self.windows[i].placement)
     }
 
     fn index(&self, id: WindowId) -> Result<usize, WindowError> {

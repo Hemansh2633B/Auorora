@@ -6,6 +6,16 @@ Aurora is intended to be a complete Linux desktop environment written primarily 
 
 This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace has `aurora-core` and `aurora-compositor`, using Smithay 0.7.0's Winit nested backend and calloop. `aurora-core::WindowManager` owns stable identities, lifecycle, root rectangles, stacking and focus. The compositor owns the `WindowId` → XDG role adapter, handshake serials, seat and renderer. CI exercises this boundary with native Wayland clients under Xvfb, independently checking the host framebuffer. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact verification and current limitations. Do not interpret the proposed component model or repository tree below as implemented.
 
+### Implemented floating scene and input path (0.0.3)
+
+`aurora-core` stores each window's logical XDG rectangle, mapping state, stack position and `Placement` (requested/committed fullscreen and maximized flags, plus one restore rectangle). Pure `DragSession` calculations propose rectangles from the **original** press snapshot. No Smithay resource enters core. The adapter retains configure serials and resize anchors so a client committing an old size cannot prematurely move the opposite edge. A move sends no configure: XDG has no global-position event.
+
+For each mapped root, `AppState::scene` yields mapped popup surface trees, newest first, then the root tree. The origin of a popup tree is the managed window origin plus Smithay's accumulated popup offsets minus the popup's own XDG geometry offset. Root surfaces use the same geometry-origin correction. Both rendering and `under_from_surface_tree` consume these origins; drawing a popup is not a separate overlay pass across all applications. Frame callbacks are filtered by submitted element ID after GLES submission.
+
+`state/popup.rs` uses [0.7.0 PopupManager](https://github.com/Smithay/smithay/tree/v0.7.0/src/desktop/wayland/popup) and `PositionerState::get_unconstrained_geometry` in parent-local coordinates. Reactive popups are reconsidered on parent geometry / output changes. A fresh delivered press serial (two-second policy) or the current nested chain authorizes an explicit grab on the correct seat. Keyboard focus waits for mapped content; an unfulfilled mapping cannot reserve input indefinitely. Escape, outside click and host blur dismiss grabs. New popups beyond the 64-role admission limit are dismissed.
+
+`state/interaction.rs` implements a Smithay `PointerGrab`: clear pointer focus during the drag, use the initiating button for release, coalesce size proposals before rendering, and clear `Resizing` in a final configure. North/west anchors are retained through that configure's acknowledged commit. Host blur balances pressed input, cancels the gesture and removes seat focus; host refocus restores the logical selection. Toplevel creation still does not imply mapping or activation.
+
 ## 2. Architectural principles
 
 - **Process isolation:** UI and system components should be separately restartable where the additional process boundary provides meaningful resilience.
