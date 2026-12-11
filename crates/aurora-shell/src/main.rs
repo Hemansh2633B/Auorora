@@ -752,7 +752,7 @@ impl PointerHandler for Shell {
                     if hover == Some(-1) {
                         if self.children.len() < 64 {
                             if let Ok(child) =
-                                std::process::Command::new("/usr/bin/aurora-settings").spawn()
+                                std::process::Command::new(status::settings_program()).spawn()
                             {
                                 self.children.push(child);
                             }

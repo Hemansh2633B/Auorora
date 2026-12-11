@@ -62,9 +62,15 @@ class History(Gtk.Application):
     def clear(self):
         self.stop_read()
         self.entries.clear()
-        if self.path:
-            self.path.unlink(missing_ok=True)
+        self.remove_file()
         self.refresh()
+
+    def remove_file(self):
+        if self.path:
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                self.note.set_text('Could not remove the private history file')
 
     def configure(self, profile):
         self.stop_read()
@@ -83,10 +89,10 @@ class History(Gtk.Application):
                             if isinstance(values, list):
                                 self.entries.extend(tuple(v) for v in values[:self.limit] if isinstance(v,list) and
                                     len(v)==2 and v[0] in TEXT and isinstance(v[1],str) and len(v[1].encode())<=self.size)
-            except (OSError, ValueError, UnicodeError):
+            except (OSError, ValueError, RecursionError):
                 pass
-        if not persist and profile is not None and self.path:
-            self.path.unlink(missing_ok=True)
+        if not persist and profile is not None:
+            self.remove_file()
         self.persist = persist
         self.entries = [v for v in dict.fromkeys(self.entries) if len(v[1].encode())<=self.size][:self.limit]
         self.refresh()
@@ -101,14 +107,33 @@ class History(Gtk.Application):
         if not self.entries:
             self.listing.append(Gtk.Label(label='History is empty'))
         if self.persist:
-            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=self.path.parent)
+            if not self.entries:
+                self.remove_file()
+                return
             try:
-                with os.fdopen(fd, 'w') as f:
-                    json.dump(self.entries, f, ensure_ascii=False)
-                os.replace(tmp, self.path)
-            finally:
-                Path(tmp).unlink(missing_ok=True)
+                self.save()
+            except OSError:
+                self.note.set_text('Kept in memory; private storage unavailable')
+
+    def save(self):
+        # Escaping control characters in JSON can expand bounded UTF-8 entries.
+        # Limit the on-disk representation too, never write a file we cannot load.
+        parts = []
+        total = 2
+        for entry in self.entries:
+            chunk = json.dumps(entry, ensure_ascii=False).encode('utf8')
+            total += len(chunk) + bool(parts)
+            if total > 4194304:
+                break
+            parts.append(chunk)
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(b'[' + b','.join(parts) + b']')
+            os.replace(tmp, self.path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
 
     def keep(self):
         self.stop_read()
@@ -139,8 +164,8 @@ class History(Gtk.Application):
                     value = data.decode('utf8')
                     if value and '\0' not in value:
                         self.entries = ([(mime,value)] + [e for e in self.entries if e[1] != value])[:self.limit]
-                        self.refresh()
                         self.note.set_text('Kept in history')
+                        self.refresh()
                 except (GLib.Error, UnicodeError, OSError):
                     self.note.set_text('Could not keep selection')
             stream.read_bytes_async(min(self.size+1, 4096), 0, cancel, chunk)

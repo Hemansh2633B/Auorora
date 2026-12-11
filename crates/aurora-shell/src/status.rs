@@ -50,8 +50,29 @@ fn summary(v: [u8; 4]) -> String {
         parts.join(" · ")
     }
 }
+fn source_preview() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var_os("AURORA_ISOLATED_PREVIEW").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+pub(super) fn settings_program() -> &'static str {
+    if source_preview() {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../services/settings/aurora-settings"
+        )
+    } else {
+        "/usr/bin/aurora-settings"
+    }
+}
 pub(super) fn start(handle: LoopHandle<'_, Shell>) -> Option<Watch> {
-    let helper = Path::new("/usr/libexec/aurora/aurora-status");
+    let helper = Path::new(if !source_preview() {
+        "/usr/libexec/aurora/aurora-status"
+    } else {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../services/settings/aurora-status"
+        )
+    });
     if !helper.is_file() {
         return None;
     }

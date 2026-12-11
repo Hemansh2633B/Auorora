@@ -1,6 +1,41 @@
 #!/usr/bin/env bash
-# Desktop launch/activation stays on a new session bus, never the host portal bus.
+# Start the bus *after* selecting disposable XDG paths: its activated services
+# must not share the real login's document mount, config or clipboard history.
 set -euo pipefail
+(( EUID != 0 )) || { echo 'Run Aurora as a normal graphical-session user.' >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
-if [[ -x $here/run-nested-session.sh ]]; then nested=$here/run-nested-session.sh; else nested=$here/aurora-nested-session; fi
-exec dbus-run-session -- env AURORA_ISOLATED_PREVIEW=1 "$nested" "$@"
+parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
+[[ $parent == /* && -d $parent && ! -L $parent && $(stat -Lc '%u:%a' -- "$parent") == "$EUID:700" ]] || exit 1
+umask 077
+preview=$(mktemp -d -- "$parent/aurora-integrated.XXXXXXXX")
+cleanup(){
+  if mountpoint -q "$preview/runtime/doc"; then fusermount3 -uz "$preview/runtime/doc" || :; fi
+  rm -rf --one-file-system -- "$preview"
+}
+trap cleanup EXIT
+host=${WAYLAND_DISPLAY:-wayland-0}; [[ $host == /* ]] || host=$parent/$host
+export WAYLAND_DISPLAY=$host XDG_RUNTIME_DIR=$preview/runtime XDG_CONFIG_HOME=$preview/config XDG_STATE_HOME=$preview/state XDG_DATA_HOME=$preview/data
+unset WAYLAND_SOCKET
+mkdir -p -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_STATE_HOME" "$XDG_DATA_HOME/dbus-1/services"
+if [[ -x $here/run-nested-session.sh ]]; then
+  nested=$here/run-nested-session.sh
+  root=$(cd "$here/.." && pwd)
+  (cd "$root" && cargo build --locked -p aurora-core --bin aurora-config-check)
+  bin=${CARGO_TARGET_DIR:-$root/target}; [[ $bin == /* ]] || bin=$root/$bin
+  cp "$root/services/settings/aurora-configd" "$bin/debug/aurora-config-check" "$preview/"
+  # Use D-Bus Exec quoting for paths with spaces. Fail closed on ambiguous metacharacters.
+  case $preview in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
+  printf '[D-BUS Service]\nName=org.aurora.Settings1\nExec="%s/aurora-configd"\n' "$preview" > "$XDG_DATA_HOME/dbus-1/services/org.aurora.Settings1.service"
+  cp "$root/services/portal/aurora-portals.conf" "$XDG_CONFIG_HOME/xdg-desktop-portal/"
+  mkdir -p "$XDG_DATA_HOME/applications" "$preview/bin"
+  ln -s "$root/services/settings/clipboard_history.py" "$preview/bin/aurora-clipboard"
+  ln -s "$root/services/settings/aurora-settings" "$preview/bin/aurora-settings"
+  export PATH=$preview/bin:$PATH
+  cp "$root/services/settings/aurora-settings.desktop" "$root/services/notifications/aurora-notifications.desktop" "$XDG_DATA_HOME/applications/"
+  sed 's|^Exec=.*|Exec=aurora-clipboard|' "$root/services/settings/aurora-clipboard.desktop" > "$XDG_DATA_HOME/applications/aurora-clipboard.desktop"
+  export XDG_DESKTOP_PORTAL_DIR=$root/services/portal
+else
+  nested=$here/aurora-nested-session
+fi
+# No --systemd: do not import a nested environment into the login user manager.
+dbus-run-session -- env AURORA_ISOLATED_PREVIEW=1 "$nested" "$@"

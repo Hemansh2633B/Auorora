@@ -22,7 +22,7 @@ cleanup(){
   for p in "$shell" "$frontend" "$portal" "$notify" "$comp"; do
     [[ -z $p ]] || wait "$p" || :
   done
-  rm -rf -- "$work"
+  rm -rf --one-file-system -- "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -51,7 +51,7 @@ export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
   aurora_start_portal "$work"
-  if [[ -x /usr/libexec/aurora-notifications ]]; then GDK_BACKEND=wayland /usr/libexec/aurora-notifications >"$work/notifications.log" 2>&1 & notify=$!; fi
+  aurora_start_notifications "$work"
 fi
 start_shell(){
   "$bin/aurora-shell" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!

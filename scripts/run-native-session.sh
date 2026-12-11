@@ -51,9 +51,7 @@ aurora_start_portal "$logs"
 if [[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]]; then
   GDK_BACKEND=wayland /usr/libexec/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 & agent=$!
 fi
-if [[ -x /usr/libexec/aurora-notifications ]]; then
-  GDK_BACKEND=wayland /usr/libexec/aurora-notifications >"$logs/notifications.log" 2>&1 & notify=$!
-fi
+aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
   "$bin/aurora-shell" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
