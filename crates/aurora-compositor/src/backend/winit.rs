@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use aurora_core::{config::Config, desktop::Rect};
+use aurora_core::config::Config;
 use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::winit::platform::pump_events::PumpStatus;
 use smithay::{
@@ -77,9 +77,6 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 error!(%error, "Wayland client dispatch failed; stopping compositor");
                 state.running.store(false, Ordering::Relaxed);
             }
-            if let Err(error) = display.flush_clients() {
-                warn!(%error, "Failed to flush Wayland client events");
-            }
             Ok::<PostAction, std::io::Error>(PostAction::Continue)
         },
     )?;
@@ -115,11 +112,11 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         state.cleanup_surfaces();
 
         if state.dirty {
-            if let Err(error) = render_frame(&mut backend, &mut state, started.elapsed()) {
-                error!(%error, "Nested output render failed");
-            }
+            render_frame(&mut backend, &state, started.elapsed())?;
             state.dirty = false;
         }
+        // Input and post-submit frame callbacks are queued outside display dispatch, too.
+        state.display_handle.flush_clients()?;
     }
 
     Ok(())
@@ -127,25 +124,16 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
 fn render_frame(
     backend: &mut smithay::backend::winit::WinitGraphicsBackend<GlesRenderer>,
-    state: &mut AppState,
+    state: &AppState,
     elapsed: Duration,
 ) -> Result<(), String> {
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
-    let surfaces = state.xdg_shell_state.toplevel_surfaces();
+
     {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-        let output_size = (size.w.max(1) as u32, size.h.max(1) as u32);
-        for (index, surface) in surfaces.iter().enumerate() {
-            if !surface.alive() {
-                continue;
-            }
-            let placement = Rect::floating(
-                index,
-                (state.config.window_width, state.config.window_height),
-                output_size,
-            );
+        for (_, surface, placement) in state.scene() {
             elements.extend(render_elements_from_surface_tree(
                 renderer,
                 surface.wl_surface(),
@@ -157,7 +145,7 @@ fn render_frame(
         }
 
         let mut frame = renderer
-            .render(&mut framebuffer, size, Transform::Normal)
+            .render(&mut framebuffer, size, Transform::Flipped180)
             .map_err(|error| error.to_string())?;
         frame
             .clear(Color32F::new(0.055, 0.067, 0.085, 1.0), &[damage])
@@ -171,10 +159,8 @@ fn render_frame(
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
     let frame_time = elapsed.as_millis() as u32;
-    for surface in surfaces {
-        if surface.alive() {
-            send_frame_callbacks(surface.wl_surface(), frame_time);
-        }
+    for (_, surface, _) in state.scene() {
+        send_frame_callbacks(surface.wl_surface(), frame_time);
     }
     Ok(())
 }
