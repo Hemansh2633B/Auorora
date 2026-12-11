@@ -1,5 +1,9 @@
 # Aurora
 
+## 0.2.0-beta development · experimental native backend
+
+The default is still **Winit**. The optional direct backend uses one seat-managed DRM card, one GBM swapchain per physical output and libinput. It shares the existing Wayland desktop shell and window policy. **No physical GPU/display combination has been validated**; do not replace your working login session. Start with `cargo run --locked -p aurora-compositor -- --backend drm --diagnose` (read-only). See [native backend](docs/NATIVE_BACKEND.md), [Fedora build/install](docs/FEDORA_INSTALLATION.md) and [hardware validation](docs/HARDWARE_VALIDATION.md).
+
 **A minimal, Rust-native Linux desktop environment built around Wayland.**
 
 Aurora is a modular desktop environment for Linux, built around a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and native utilities.
@@ -12,7 +16,7 @@ Start Aurora **inside** an existing Linux graphical session as a normal user:
 scripts/run-nested-session.sh --config examples/desktop.toml
 ```
 
-This opens one Winit host window containing **two virtual Wayland outputs**, each with a background, panel and independent application layout. Click a workspace number or use **Super+1–9**. **Super+Space** cycles floating/master-stack/monocle. Click **Aurora** or press **Super+D**, type an application name and press Enter. **Super+O** moves the focused window between outputs. Ctrl+C in the starting terminal shuts down the preview. There is no DRM/KMS backend, physical multi-monitor support or login session.
+This opens one Winit host window containing **two virtual Wayland outputs**, each with a background, panel and independent application layout. Click a workspace number or use **Super+1–9**. **Super+Space** cycles floating/master-stack/monocle. Click **Aurora** or press **Super+D**, type an application name and press Enter. **Super+O** moves the focused window between outputs. Ctrl+C in the starting terminal shuts down the preview. This preview never opens physical DRM or input devices.
 
 [Setup and client environment](docs/SESSION_STARTUP.md) · [Output model](docs/OUTPUTS.md) · [Layer policy](docs/LAYER_SHELL.md) · [Shell and control](docs/DESKTOP_SHELL.md) · [Measurements](docs/PERFORMANCE.md)
 

@@ -1,5 +1,9 @@
 # Start a nested desktop
 
+## Experimental native startup
+
+`aurora-compositor --backend drm --diagnose` is read-only. For an actual modeset, leave the existing graphical desktop alone and start from an active local Linux VT using `scripts/run-native-session.sh --config examples/native.toml`. This is a different supervisor from Winit: it preserves the login runtime, acquires a seat, waits for its child's first completed scanout before starting the shell and does not set a host display. See [Fedora installation](FEDORA_INSTALLATION.md), [session lifecycle](SESSION_LIFECYCLE.md) and [hardware preconditions](HARDWARE_VALIDATION.md).
+
 In a normal graphical Linux user session, install the native dependencies listed in [Development](DEVELOPMENT.md) and run:
 
 ```sh

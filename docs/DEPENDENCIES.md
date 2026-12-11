@@ -1,5 +1,11 @@
 # Aurora Dependencies and Technology Choices
 
+## Native feature graph and environment audit
+
+Smithay stays `=0.7.0`, default features off. Aurora's `native` Cargo feature (on by default) adds `backend_drm`, `backend_gbm`, `backend_udev`, `backend_libinput`, `backend_session_libseat`, plus `xcursor` for theme parsing. Existing GLES/EGL and Wayland support are reused; no `renderer_multi`, Vulkan, XWayland or Smithay X11 backend. `--no-default-features` builds Winit without native device libraries. Upstream source inspected at tag v0.7.0 (`a166cf4c`), especially Anvil `udev.rs`, libseat, libinput and the GBM buffered surface. The research archive is not a dependency.
+
+In the development sandbox `pkg-config` reported no development metadata for libdrm/gbm/egl/libudev/libinput/libseat/wayland-server/xkbcommon; no local Cargo or DRM/input nodes. Compilation and native library inventory use hosted CI. Ubuntu 24.04 native job observed libdrm 2.4.125, GBM 25.2.8, EGL 1.5, libudev 255, libinput 1.25.0, libseat 0.8.0, wayland-server 1.22.0, xkbcommon 1.6.0. Fedora uses [RPM capabilities](FEDORA_INSTALLATION.md); the installed native binary requires a matching renderer and seat authorization, not just the development headers.
+
 ## Nested desktop preview · 0.1.0-alpha
 
 The compositor stays on published Smithay =0.7.0. The new client pins SCTK =0.19.2, uses wayland-client 0.31, `ab_glyph` for bounded system-font rasterization, `font8x8` for fallback and `ctrlc` for shutdown. It reuses SCTK’s calloop integration and SHM pool; no additional UI framework or async runtime. See [manifest](../crates/aurora-shell/Cargo.toml) and [lockfile](../Cargo.lock).

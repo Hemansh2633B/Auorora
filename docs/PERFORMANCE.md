@@ -1,5 +1,9 @@
 # Aurora Performance Budgets and Benchmarking
 
+## Native measurements: not yet available
+
+No DRM/GBM hardware timings, GPU power or native PSS are claimed. The reproduced [merged alpha baseline](https://github.com/Hemansh2633B/Auorora/actions/runs/48780146453) at `d8264fa` is **nested only**: AMD EPYC 7763 (4 vCPUs), Ubuntu 24.04 kernel 7.0.0-1020-azure, llvmpipe LLVM 20.1.2, 1280×800 Xvfb, 2 virtual outputs, 3 clients, 6 surfaces. Compositor / shell / combined PSS 138,091 / 10,114 / 148,205 KiB; 125 s idle at 0.05% / 0.01% CPU with 2 submissions; mixed submit median / p95 13.587 / 34.497 ms (114 frames), first panel pixels 0.376 s. This is a regression baseline, **not** a performance estimate for a real display. Use [the hardware recorder](HARDWARE_VALIDATION.md) for separate native logs and sampling conditions.
+
 ## Measured nested desktop preview · 0.1.0-alpha
 
 [Passing run 48774934374](https://github.com/Hemansh2633B/Auorora/actions/runs/48774934374), source `e338c64`, [two host framebuffer captures](https://github.com/Hemansh2633B/Auorora/actions/runs/48774934374/artifacts/16517803864) (Actions artifacts expire). Ubuntu 24.04 debug binaries, Xeon Platinum 8573C, 4 vCPUs, 16,366,484 KiB RAM, kernel `7.0.0-1020-azure`, 1280×800 Xvfb, llvmpipe LLVM 20.1.2. Two 640×800 virtual outputs at scale one, two SHM app clients and a separate shell with four layer roots. Measurements exclude Xvfb, the test driver and ordinary apps. PSS is sampled after interactive activity (not a fresh empty login).

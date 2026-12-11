@@ -1,5 +1,9 @@
 # Aurora Development Roadmap
 
+## 0.2 beta gates
+
+Experimental native implementation and staging packaging are distinct from a supported native release. The next release gate is executing and recording [physical validation](HARDWARE_VALIDATION.md) on Fedora, including real modesets, pause/resume, input loss, shell restart and hotplug. XWayland remains [disabled](XWAYLAND.md).
+
 ## Nested desktop preview · 0.1.0-alpha
 
 The nested desktop alpha integrates virtual output ownership, layer-shell and a separately restartable shell. Physical outputs, DRM/KMS, session/login integration and general toolkit compatibility remain future milestones. Do not treat nested tests as hardware validation.

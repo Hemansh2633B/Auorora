@@ -1,5 +1,18 @@
 # Implementation status
 
+## Native milestone · 0.2.0-beta development
+
+| Validation tier | Evidence / boundary |
+|---|---|
+| Merged alpha baseline | `d8264fa`: [main CI](https://github.com/Hemansh2633B/Auorora/actions/runs/48779045559), [independent rerun](https://github.com/Hemansh2633B/Auorora/actions/runs/48780146453) with Weston, layer-shell, shell restart, framebuffer and 125-second idle gates |
+| Winit regression | [Nested suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48781867450), independent of native feature libraries |
+| Native compilation and device-independent tests | [Native CI](https://github.com/Hemansh2633B/Auorora/actions/runs/48782135008) links the DRM/GBM/EGL, libseat, udev and libinput implementation; tests policy, bounds, diagnostics and safe rejection. It does not present to a monitor. |
+| Fedora packaging | [Fedora 44 RPM build](https://github.com/Hemansh2633B/Auorora/actions/runs/48781473783); session entry staged, not installed into the display manager |
+| Physical Fedora session / supported drivers | **Not validated / none qualified.** Missing DRM, input and active physical seat in the sandbox. Follow [Hardware validation](HARDWARE_VALIDATION.md). |
+
+The native implementation includes seat activation/revocation, connector matching, output-local GBM rendering, flip-gated scheduling, libinput seat aggregation and a separate shell supervisor. These are implementation claims, not physical release sign-off. No XWayland runtime, hardware soak or native performance numbers. See [Native backend](NATIVE_BACKEND.md) and [compatibility investigation](XWAYLAND.md).
+
+
 ## Nested desktop preview · 0.1.0-alpha
 
 The three-process-role preview (compositor, shell, ordinary clients) passed the [native-client and framebuffer suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48773730006) at `2dac23f`. Evidence includes two independent work areas, output enter/leave, layer popup and remap, workspace switching, actual desktop-entry activation and shell restart. See [performance](PERFORMANCE.md) for sample conditions. Not a physical-output or login-manager milestone.
