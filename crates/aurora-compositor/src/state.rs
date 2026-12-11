@@ -113,6 +113,8 @@ pub struct AppState {
     popup_grab: Option<(PopupGrab<Self>, Instant)>,
     input_token: Option<(Serial, WlSurface, Instant)>,
     dragging: Option<WindowId>,
+    client_drag: bool,
+    drag_icon: Option<WlSurface>,
     pub keyboard: KeyboardHandle<Self>,
     pub pointer: PointerHandle<Self>,
     pub(super) monitors: std::collections::BTreeMap<OutputId, outputs::Published>,
@@ -207,6 +209,8 @@ impl AppState {
             popup_grab: None,
             input_token: None,
             dragging: None,
+            client_drag: false,
+            drag_icon: None,
             keyboard,
             pointer,
             monitors: Default::default(),
@@ -472,6 +476,7 @@ impl AppState {
         } else {
             loc
         };
+        self.dirty |= self.drag_icon.is_some();
         self.topology.point(loc.x, loc.y);
         self.pointer_time = Some(time);
         self.motion(loc, SERIAL_COUNTER.next_serial(), time);
@@ -694,6 +699,10 @@ impl CompositorHandler for AppState {
         let mut root = surface.clone();
         while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
             root = parent;
+        }
+        if self.drag_icon.as_ref() == Some(&root) {
+            self.dirty = true;
+            return;
         }
         if let Some(p) = self.popups.find_popup(&root) {
             if let Ok(s) = smithay::desktop::find_popup_root_surface(&p) {

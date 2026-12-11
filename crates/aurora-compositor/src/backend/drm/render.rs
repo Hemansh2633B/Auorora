@@ -156,7 +156,7 @@ impl Head {
                 CursorImageStatus::Hidden => (),
             }
         }
-        for (_, out, w, p, clip) in s.scene() {
+        for (_, out, w, p, clip) in s.render_scene() {
             if out != self.id {
                 continue;
             }

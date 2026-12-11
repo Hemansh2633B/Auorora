@@ -128,7 +128,7 @@ fn render_frame(
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
 
-    let scene = state.scene();
+    let scene = state.render_scene();
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =

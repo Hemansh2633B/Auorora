@@ -11,6 +11,7 @@ import time
 
 import interaction
 import workspaces
+import drag_scenario
 import display_settings
 import desktop_session
 import x11
@@ -190,6 +191,8 @@ try:
         for restart in (False, True):
             with ExitStack() as stack:
                 scenario(stack, restart)
+    with ExitStack() as stack:
+        drag_scenario.run(stack, work, binary, runtime, start, until)
     with ExitStack() as stack:
         display_settings.run(stack, work, binary, runtime, start, until)
     if os.environ.get("AURORA_TEST_X11"):

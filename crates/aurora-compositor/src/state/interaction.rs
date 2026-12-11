@@ -265,6 +265,7 @@ impl AppState {
         }
     }
     pub fn host_blur(&mut self) {
+        self.cancel_client_drag(SERIAL_COUNTER.next_serial());
         self.input_token = None;
         let time = self.pointer_time.unwrap_or(0);
         // Winit need not send releases after the host loses focus. Balance Smithay's
