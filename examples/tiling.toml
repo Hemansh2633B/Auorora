@@ -1,0 +1,19 @@
+# Try: cargo run -p aurora-compositor -- --config examples/tiling.toml
+max_windows = 32
+
+[window_management]
+default_layout = "master_stack"
+master_count = 1
+master_ratio = 0.55
+inner_gap = 8
+outer_gap = 12
+default_workspace_count = 9
+
+[keybindings]
+modifier = "super"
+
+[keybindings.bindings]
+back = "mod+b"
+populated = "mod+n"
+# Override one action without replacing the rest. An empty chord unbinds it.
+# next = "mod+right"

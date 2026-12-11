@@ -122,6 +122,23 @@ mod tests {
     }
 
     #[test]
+    fn documented_example_and_layout_limits() {
+        let config = Config::parse(include_str!("../../../examples/tiling.toml")).unwrap();
+        assert_eq!(
+            config.window_management.default_layout,
+            crate::layout::Layout::MasterStack
+        );
+        for setting in [
+            "master_count=0",
+            "master_ratio=1.5",
+            "default_workspace_count=10",
+            "inner_gap=-1",
+        ] {
+            assert!(Config::parse(&format!("[window_management]\n{setting}")).is_err());
+        }
+    }
+
+    #[test]
     fn malformed_toml_returns_a_typed_error() {
         assert!(matches!(
             Config::parse("window_width = ["),

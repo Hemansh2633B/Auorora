@@ -1,4 +1,4 @@
-//! Pure floating placement and lifecycle policy, independent of Wayland objects.
+//! Window lifecycle, workspace membership, geometry and focus, independent of Wayland.
 
 use crate::floating::Placement;
 use crate::{
@@ -67,7 +67,7 @@ pub enum WindowState {
     Configured,
     /// Explicit null-buffer commit; remapping requires another handshake.
     Unmapped,
-    /// Mapped and visible; focus is tracked independently.
+    /// Has committed content; workspace and layout determine scene visibility.
     Mapped,
 }
 
@@ -104,7 +104,7 @@ struct Window {
     hidden: bool,
 }
 
-/// Basic focus and map/unmap policy used for unit-testable window transitions.
+/// Bounded role registry in back-to-front stacking order. Workspace order is separate.
 #[derive(Clone, Debug)]
 pub struct WindowManager {
     limit: usize,
@@ -674,6 +674,49 @@ mod workspace_tests {
         w.create_workspace(WorkspaceId(1)).unwrap();
         w.rename(WorkspaceId(1), "code".into()).unwrap();
         assert_eq!(w.workspace(WorkspaceId(1)).unwrap().name, "code");
+    }
+    #[test]
+    fn tiny_output_falls_back_and_multiple_masters_partition() {
+        let mut w = WindowManager::new(5);
+        let ids: Vec<_> = (0..5).map(|_| add(&mut w)).collect();
+        let s = Settings {
+            master_count: 2,
+            ..Default::default()
+        };
+        w.configure_workspace(WorkspaceId(1), Layout::MasterStack, s)
+            .unwrap();
+        w.reflow((1, 1));
+        assert_eq!(w.visible().count(), 1);
+        w.focus_position(0).unwrap();
+        w.reflow((1, 1));
+        assert_eq!(w.visible().next().unwrap().0, ids[0]);
+        w.reflow((901, 701));
+        assert_eq!(w.visible().count(), 5);
+        let rs: Vec<_> = ids.iter().map(|id| w.slot(*id).unwrap().unwrap()).collect();
+        assert_eq!(rs[0].x, rs[1].x);
+        assert!(rs[1].y > rs[0].y);
+        assert_eq!(rs[2].y, rs[0].y);
+        assert!(rs[2].x > rs[0].x);
+    }
+    #[test]
+    fn rapid_layout_changes_do_not_snapshot_unrestored_tile_content() {
+        let mut w = WindowManager::new(1);
+        let id = add(&mut w);
+        let original = w.get(id).unwrap().1;
+        let size = (900, 700);
+        w.cycle_layout();
+        w.reflow(size);
+        w.set_geometry(id, w.slot(id).unwrap().unwrap()).unwrap();
+        for _ in 0..2 {
+            w.cycle_layout();
+            w.reflow(size);
+        }
+        w.cycle_layout();
+        w.reflow(size);
+        w.cycle_layout();
+        w.reflow(size);
+        w.cycle_layout();
+        assert_eq!(w.reflow(size), vec![(id, original)]);
     }
     #[test]
     fn stable_tiles_and_floating_restore() {

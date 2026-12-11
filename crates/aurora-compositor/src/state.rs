@@ -502,16 +502,17 @@ impl AppState {
     fn remove_root(&mut self, surface: &WlSurface) {
         if let Some(id) = self.id_for(surface) {
             let previous = self.windows.focused();
+            let visible = self.windows.visible().any(|(other, _)| other == id);
             self.dismiss_descendants(surface);
             self.cancel_drag(id);
-            self.layout_dirty = true;
+            self.layout_dirty |= self.windows.owner(id).unwrap() == self.windows.active();
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
             if surface.is_alive() {
                 self.output.leave(surface);
             }
             self.sync_focus(previous, SERIAL_COUNTER.next_serial());
-            self.dirty = true;
+            self.dirty |= visible;
         }
     }
 
