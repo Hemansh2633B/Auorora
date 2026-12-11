@@ -41,8 +41,9 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64
+          import gzip
           from pathlib import Path
-          lock = base64.b64encode(Path('Cargo.lock').read_bytes()).decode()
+          lock = base64.b64encode(gzip.compress(Path('Cargo.lock').read_bytes())).decode()
           for index in range(0, len(lock), 3000):
               print(f"::notice title=lockfile-{index // 3000}::{lock[index:index + 3000]}")
           PY
