@@ -73,10 +73,12 @@ impl AppState {
         self.popups.commit(s);
         if let Some(PopupKind::Xdg(p)) = self.popups.find_popup(s) {
             if mapped(s) {
-                if p.ensure_configured() && self.mapped_popups.insert(s.clone()) {
+                if p.ensure_configured() && !self.mapped_popups.contains(s) {
+                    self.mapped_popups.push(s.clone());
                     self.output.enter(s);
                 }
-            } else if self.mapped_popups.remove(s) {
+            } else if self.mapped_popups.contains(s) {
+                self.mapped_popups.retain(|p| p != s);
                 self.output.leave(s);
                 let kind = PopupKind::Xdg(p);
                 if let Ok(root) = find_popup_root_surface(&kind) {
@@ -156,6 +158,25 @@ impl AppState {
                 .set_grab(self, PopupKeyboardGrab::new(&grab), serial);
         }
     }
+    pub(super) fn outside_popup_chain(&self) -> bool {
+        let Some((grab, _)) = &self.popup_grab else {
+            return false;
+        };
+        let mut top = grab.current_grab();
+        let target = self
+            .hit_test(self.pointer.current_location())
+            .map(|(_, (s, _))| xdg_root(s));
+        while let Some(s) = top {
+            let Some(PopupKind::Xdg(p)) = self.popups.find_popup(&s) else {
+                break;
+            };
+            if target.as_ref() == Some(&s) {
+                return false;
+            }
+            top = p.get_parent_surface();
+        }
+        true
+    }
     pub(super) fn request_popup_grab(&mut self, p: PopupSurface, seat: WlSeat, serial: Serial) {
         let kind = PopupKind::Xdg(p.clone());
         if self.popups.find_popup(p.wl_surface()).is_none() {
@@ -169,7 +190,7 @@ impl AppState {
             !g.has_ended() && g.current_grab() == parent && g.serial() == serial
         });
         let recent = self.input_token.as_ref().is_some_and(|(s, focus, time)| {
-            *s == serial && time.elapsed().as_secs() < 2 && Some(focus.clone()) == parent
+            *s == serial && time.elapsed().as_secs() < 2 && Some(xdg_root(focus.clone())) == parent
         });
         if Seat::from_resource(&seat).as_ref() != Some(&self.seat)
             || self.dragging.is_some()
@@ -182,10 +203,20 @@ impl AppState {
         }
         if let Ok(grab) = self.popups.grab_popup(root, kind, &self.seat, serial) {
             self.input_token = None;
+            // A nested popup has not mapped yet. Do not let the previous keyboard
+            // grab redirect keys to it until the first acknowledged content commit.
+            self.keyboard.clone().unset_grab(self);
             self.pointer
                 .clone()
                 .set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
             self.popup_grab = Some((grab, Instant::now()));
         }
     }
+}
+
+fn xdg_root(mut s: WlSurface) -> WlSurface {
+    while let Some(parent) = smithay::wayland::compositor::get_parent(&s) {
+        s = parent;
+    }
+    s
 }

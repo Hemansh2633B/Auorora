@@ -1,5 +1,6 @@
 """Additional commands for the v3 native XDG probe. Coordinates refer to Xvfb pixels."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -26,7 +27,7 @@ def run(pid, command, pixels, log, wait):
     command('g')
     wait('popup relative to parent', lambda: pixels(52, 49, blue) and pixels(48, 46, pink))
     command('n')
-    wait('nested over parent popup', lambda: pixels(62, 57, amber) and pixels(52, 49, blue))
+    wait('nested over parent popup', lambda: log.read_text().count('popup frame') >= 2 and pixels(62, 57, amber) and pixels(52, 49, blue))
     print('::notice::two_popups_pss_kib', pss(pid), flush=True)
     command('t')
     wait('reposition token and nested tree follow', lambda: 'repositioned 73' in log.read_text()
@@ -34,7 +35,24 @@ def run(pid, command, pixels, log, wait):
     mouse('mousemove', 600, 600, 'click', 1)
     wait('outside click dismisses both live popup resources', lambda: 'popup done 0' in log.read_text()
          and 'popup done 1' in log.read_text() and pixels(114, 60, pink))
+    command('d')
+    before = log.stat().st_size
+    command('v')
+    wait('invalid serial dismissed without mapping', lambda: 'popup done 0' in log.read_text()[before:]
+         and 'popup geometry' not in log.read_text()[before:])
     command('dI')
+
+    # Abort one live move by moving X11 keyboard focus off the Winit window.
+    root = re.search(r'Window id: (0x[0-9a-f]+)', subprocess.check_output(
+        ['xwininfo', '-root'], text=True))[1]
+    mouse('mousemove', 45, 45, 'keydown', 'Super_L', 'mousedown', 1,
+          'sleep', '.05', 'mousemove', 80, 75)
+    wait('in-flight move', lambda: pixels(80, 75, pink) and not pixels(45, 45, pink))
+    mouse('windowfocus', root, 'mouseup', 1, 'keyup', 'Super_L')
+    wait('blur cancels move at press geometry', lambda: pixels(45, 45, pink))
+    mouse('search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync')
+    command('p')
+    wait('transient before move', lambda: pixels(52, 49, blue))
 
     def drag(label, origin, delta, button, modifier):
         mouse('mousemove', *origin)
@@ -53,6 +71,8 @@ def run(pid, command, pixels, log, wait):
 
     drag('move', (50, 50), (100, 60), 1, True)
     wait('modifier move', lambda: pixels(134, 94, pink) and not pixels(45, 45, pink))
+    wait('popup follows dragged parent', lambda: pixels(152, 109, blue))
+    command('d')
     drag('resize', (254, 182), (72, 44), 3, True)
     wait('modifier southeast resize', lambda: pixels(330, 230, green) and not pixels(332, 232, green))
     command('a')
@@ -71,6 +91,14 @@ def run(pid, command, pixels, log, wait):
              and pixels(1278, 798, green) == fullscreen)
     mode('M', 'mode 0 1', True)
     mode('F', 'mode 1 1', True)
+    command('p')
+    wait('popup on fullscreen window', lambda: pixels(20, 17, blue))
+    command('e')
+    wait('flip horizontally and slide vertically inside output', lambda: pixels(1215, 748, blue))
+    command('S')
+    wait('resize popup to remaining two by five pixels', lambda: 'popup geometry 1278 795 2 5' in log.read_text()
+         and pixels(1279, 799, blue) and not pixels(1277, 799, blue))
+    command('d')
     mode('f', 'mode 0 1', True)
     mode('z', 'mode 0 0', False)
     wait('restore floating rectangle', lambda: pixels(133, 101, pink) and pixels(351, 251, green))

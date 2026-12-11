@@ -102,8 +102,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             }
             WinitEvent::CloseRequested => state.running.store(false, Ordering::Relaxed),
             WinitEvent::Redraw => state.dirty = true,
-            WinitEvent::Focus(false) => state.host_blur(),
-            WinitEvent::Focus(true) => {}
+            WinitEvent::Focus(focused) => state.host_focus(focused),
         }) {
             PumpStatus::Continue => {}
             PumpStatus::Exit(_) => state.running.store(false, Ordering::Relaxed),

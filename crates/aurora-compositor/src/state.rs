@@ -93,7 +93,8 @@ pub struct AppState {
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
     pressed_buttons: HashSet<u32>,
-    mapped_popups: HashSet<WlSurface>,
+    mapped_popups: Vec<WlSurface>,
+    host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
     suppressed_key: Option<Keycode>,
@@ -168,7 +169,8 @@ impl AppState {
             windows: WindowManager::new(config.max_windows),
             roles: HashMap::new(),
             pressed_buttons: HashSet::new(),
-            mapped_popups: HashSet::new(),
+            mapped_popups: Vec::new(),
+            host_focused: true,
             pointer_time: None,
             pointer_target: None,
             suppressed_key: None,
@@ -184,11 +186,17 @@ impl AppState {
         event: InputEvent<smithay::backend::winit::WinitInput>,
         size: (i32, i32),
     ) {
+        if !self.host_focused {
+            return;
+        }
         match event {
             InputEvent::Keyboard { event } => {
                 let keyboard = self.keyboard.clone();
                 let keycode = event.key_code();
                 let key_state = event.state();
+                if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+                    return;
+                }
                 let was_suppressed = self.suppressed_key == Some(keycode);
                 let mut close_focused = false;
                 let mut cancel = false;
@@ -248,6 +256,10 @@ impl AppState {
                 self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
+                if event.state() == ButtonState::Pressed && self.outside_popup_chain() {
+                    self.cancel_popup_grab();
+                    return; // consume the dismissing click and its unmatched release
+                }
                 if event.state() == ButtonState::Pressed {
                     self.pressed_buttons.insert(event.button_code());
                 } else if !self.pressed_buttons.remove(&event.button_code()) {
@@ -313,9 +325,21 @@ impl AppState {
             })
             .flat_map(|(id, root, loc)| {
                 let root_origin = loc - surface_geometry(root).loc;
-                PopupManager::popups_for_surface(root)
-                    .filter(|(p, _)| self.mapped_popups.contains(p.wl_surface()))
-                    .map(move |(p, offset)| {
+                // PopupManager supplies transitive parent-relative offsets. Later mapped
+                // siblings go in front, without crossing their toplevel's stack slot.
+                let mut children: Vec<_> = PopupManager::popups_for_surface(root)
+                    .filter_map(|(p, offset)| {
+                        let z = self
+                            .mapped_popups
+                            .iter()
+                            .position(|s| s == p.wl_surface())?;
+                        Some((z, p, offset))
+                    })
+                    .collect();
+                children.sort_unstable_by_key(|(z, _, _)| std::cmp::Reverse(*z));
+                children
+                    .into_iter()
+                    .map(move |(_, p, offset)| {
                         (
                             id,
                             p.wl_surface().clone(),
@@ -354,9 +378,16 @@ impl AppState {
     }
 
     pub fn refresh_pointer(&mut self) {
+        if !self.host_focused {
+            return;
+        }
         if let Some(time) = self.pointer_time {
             let location = self.pointer.current_location();
-            if self.hit_test(location).map(|(_, target)| target) == self.pointer_target {
+            let hit = self.hit_test(location).map(|(_, target)| target);
+            if hit == self.pointer_target
+                && (self.pointer.is_grabbed()
+                    || self.pointer.current_focus() == hit.map(|(s, _)| s))
+            {
                 return;
             }
             self.motion(location, SERIAL_COUNTER.next_serial(), time);
@@ -378,36 +409,13 @@ impl AppState {
         if previous == current {
             return;
         }
-        for (id, active) in [(previous, false), (current, true)] {
-            let Some(id) = id else {
-                continue;
-            };
-            // Never configure a role which has already unmapped or been destroyed.
-            if !matches!(self.windows.get(id), Ok((WindowState::Mapped, _))) {
-                continue;
+        for (id, active) in [(previous, false), (current, self.host_focused)] {
+            if let Some(id) = id {
+                self.activate(id, active);
             }
-            let top = &self.roles[&id].top;
-            if !top.alive() {
-                continue;
-            }
-            top.with_pending_state(|state| {
-                // Activation alone is not a request to resize back to the initial suggestion.
-                if !state.states.contains(xdg_toplevel::State::Resizing)
-                    && self.roles[&id].placement.requested.floating()
-                    && self.roles[&id].placement.committed.floating()
-                    && self.roles[&id].resize.is_none()
-                {
-                    state.size = None;
-                }
-                if active {
-                    state.states.set(xdg_toplevel::State::Activated);
-                } else {
-                    state.states.unset(xdg_toplevel::State::Activated);
-                }
-            });
-            top.send_pending_configure();
         }
         let target = current
+            .filter(|_| self.host_focused)
             .and_then(|id| self.roles.get(&id))
             .filter(|role| role.top.alive())
             .map(|role| role.top.wl_surface().clone());
@@ -415,6 +423,63 @@ impl AppState {
         self.dirty = true;
     }
 
+    fn activate(&self, id: WindowId, active: bool) {
+        // Never configure a role which has already unmapped or been destroyed.
+        if !matches!(self.windows.get(id), Ok((WindowState::Mapped, _))) {
+            return;
+        }
+        let top = &self.roles[&id].top;
+        if !top.alive() {
+            return;
+        }
+        top.with_pending_state(|state| {
+            // Activation alone is not a request to resize back to the initial suggestion.
+            if !state.states.contains(xdg_toplevel::State::Resizing)
+                && self.roles[&id].placement.requested.floating()
+                && self.roles[&id].placement.committed.floating()
+                && self.roles[&id].resize.is_none()
+            {
+                state.size = None;
+            }
+            if active {
+                state.states.set(xdg_toplevel::State::Activated);
+            } else {
+                state.states.unset(xdg_toplevel::State::Activated);
+            }
+        });
+        top.send_pending_configure();
+    }
+    pub fn host_focus(&mut self, focused: bool) {
+        if self.host_focused == focused {
+            return;
+        }
+        self.host_focused = focused;
+        if !focused {
+            self.host_blur();
+        }
+        let current = self.windows.focused();
+        if let Some(id) = current {
+            self.activate(id, focused);
+        }
+        let focus = current
+            .filter(|_| focused)
+            .and_then(|id| self.roles.get(&id))
+            .map(|r| r.top.wl_surface().clone());
+        let serial = SERIAL_COUNTER.next_serial();
+        self.keyboard.clone().set_focus(self, focus, serial);
+        if !focused {
+            let pointer = self.pointer.clone();
+            let event = MotionEvent {
+                location: pointer.current_location(),
+                serial,
+                time: self.pointer_time.unwrap_or(0),
+            };
+            pointer.motion(self, None, &event);
+            pointer.frame(self);
+            self.pointer_target = None;
+        }
+        self.dirty = true;
+    }
     fn remove_root(&mut self, surface: &WlSurface) {
         if let Some(id) = self.id_for(surface) {
             let previous = self.windows.focused();
@@ -434,6 +499,9 @@ impl AppState {
     pub fn resize_output(&mut self, size: (i32, i32)) {
         if size.0 <= 0 || size.1 <= 0 {
             return;
+        }
+        if let Some(id) = self.dragging {
+            self.cancel_drag(id);
         }
         let mode = Mode {
             size: size.into(),
@@ -540,6 +608,7 @@ impl CompositorHandler for AppState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.mapped_popups.retain(|s| s != surface);
         self.remove_root(surface);
     }
 }
@@ -645,7 +714,7 @@ impl XdgShellHandler for AppState {
         self.reposition(surface, positioner, token);
     }
     fn popup_destroyed(&mut self, p: PopupSurface) {
-        self.mapped_popups.remove(p.wl_surface());
+        self.mapped_popups.retain(|s| s != p.wl_surface());
         self.dirty = true;
     }
 }

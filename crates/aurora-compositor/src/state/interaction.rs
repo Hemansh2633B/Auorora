@@ -171,7 +171,10 @@ impl AppState {
             return;
         };
         let role = self.roles.get_mut(&id).unwrap();
-        if !role.placement.committed.floating() || !role.placement.requested.floating() {
+        if role.resize.is_some()
+            || !role.placement.committed.floating()
+            || !role.placement.requested.floating()
+        {
             return;
         }
         self.input_token = None;
@@ -203,11 +206,26 @@ impl AppState {
     }
     pub(super) fn cancel_drag(&mut self, id: WindowId) {
         if self.dragging == Some(id) {
-            self.pointer.clone().unset_grab(
-                self,
-                SERIAL_COUNTER.next_serial(),
-                self.pointer_time.unwrap_or(0),
-            );
+            let serial = SERIAL_COUNTER.next_serial();
+            let time = self.pointer_time.unwrap_or(0);
+            let pointer = self.pointer.clone();
+            self.dragging = None; // distinguish cancellation from a physical release
+            if let Some(start) = pointer.grab_start_data() {
+                if self.pressed_buttons.remove(&start.button) {
+                    pointer.button(
+                        self,
+                        &ButtonEvent {
+                            button: start.button,
+                            state: ButtonState::Released,
+                            serial,
+                            time,
+                        },
+                    );
+                    pointer.frame(self);
+                    return;
+                }
+            }
+            pointer.unset_grab(self, serial, time);
         }
     }
     pub fn host_blur(&mut self) {
@@ -215,11 +233,10 @@ impl AppState {
         let time = self.pointer_time.unwrap_or(0);
         // Winit need not send releases after the host loses focus. Balance Smithay's
         // pressed set and ignore subsequent unmatched host releases.
-        let buttons = std::mem::take(&mut self.pressed_buttons);
         if let Some(id) = self.dragging {
             self.cancel_drag(id);
         }
-        for button in buttons {
+        for button in std::mem::take(&mut self.pressed_buttons) {
             self.pointer.clone().button(
                 self,
                 &ButtonEvent {
@@ -307,7 +324,7 @@ impl PointerGrab<AppState> for WindowGrab {
     }
     fn button(&mut self, data: &mut AppState, h: &mut Inner<'_>, e: &ButtonEvent) {
         if e.button == self.start.button && e.state == ButtonState::Released {
-            self.released = true;
+            self.released = data.dragging.is_some();
             h.unset_grab(self, data, e.serial, e.time, true);
         }
     }

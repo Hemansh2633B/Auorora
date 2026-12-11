@@ -106,6 +106,7 @@ static void closed(void *d, struct xdg_toplevel *top) { puts("close requested");
 static void frame(void *d, struct wl_callback *cb, uint32_t ms) {
     wl_callback_destroy(cb);
     framed = 1;
+    if (d!=surface) puts("popup frame");
 }
 static void dispatch(void) { assert(wl_display_dispatch(display) >= 0); }
 static void initial(void) {
@@ -135,7 +136,7 @@ static void paint(struct wl_surface *target, int width, int height, uint32_t col
     wl_buffer_add_listener(buf,&buffer_events,NULL);
     wl_surface_attach(target, buf, 0, 0);
     wl_surface_damage(target, 0, 0, width, height);
-    wl_callback_add_listener(wl_surface_frame(target), &frame_events, NULL);
+    wl_callback_add_listener(wl_surface_frame(target), &frame_events, target);
     wl_surface_commit(target);
 }
 #include "popup-probe.h"
@@ -187,9 +188,11 @@ int main(void) {
         if (cmd == 'M') xdg_toplevel_set_maximized(top);
         if (cmd == 'z') xdg_toplevel_unset_maximized(top);
         if (cmd == 'g' || cmd == 'p') popup_open(0,cmd=='g');
+        if (cmd == 'v') {press_serial=0; popup_open(0,1);}
         if (cmd == 'n') popup_open(1,1);
-        if (cmd == 't') {
-            struct xdg_positioner *p=position(0,80,26);
+        if (cmd == 't' || cmd=='e' || cmd=='S') {
+            struct xdg_positioner *p=cmd=='t' ? position(0,80,26) : position(0,1278,795);
+            if (cmd=='S') xdg_positioner_set_constraint_adjustment(p,XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_RESIZE_Y);
             xdg_popup_reposition(pop[0].role,p,73);
             xdg_positioner_destroy(p);
         }
