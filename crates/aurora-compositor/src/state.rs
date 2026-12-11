@@ -229,62 +229,7 @@ impl AppState {
         }
         match event {
             InputEvent::Keyboard { event } => {
-                let keyboard = self.keyboard.clone();
-                let keycode = event.key_code();
-                let key_state = event.state();
-                if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
-                    return;
-                }
-                let serial = SERIAL_COUNTER.next_serial();
-                let pressed = key_state == KeyState::Pressed;
-                let action = keyboard.input(
-                    self,
-                    keycode,
-                    key_state,
-                    serial,
-                    event.time_msec(),
-                    |state, mods, key| {
-                        if state.suppressed.contains(&keycode) {
-                            if !pressed {
-                                state.suppressed.remove(&keycode);
-                            }
-                            return FilterResult::Intercept(None);
-                        }
-                        if pressed {
-                            let mask = u8::from(mods.logo)
-                                | u8::from(mods.shift) << 1
-                                | u8::from(mods.alt) << 2
-                                | u8::from(mods.ctrl) << 3;
-                            if let Some(action) = key
-                                .raw_latin_sym_or_raw_current_sym()
-                                .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
-                                .copied()
-                            {
-                                if state.layer_focus.is_some()
-                                    && action != Action::Launcher
-                                    && state.popup_grab.is_none()
-                                {
-                                    return FilterResult::Forward;
-                                }
-                                if action != Action::Cancel
-                                    || state.dragging.is_some()
-                                    || state.popup_grab.is_some()
-                                {
-                                    state.suppressed.insert(keycode);
-                                    return FilterResult::Intercept(Some(action));
-                                }
-                            }
-                        }
-                        FilterResult::Forward
-                    },
-                );
-                if let Some(Some(act)) = action {
-                    self.shortcut(act, serial);
-                } else if pressed && action.is_none() {
-                    self.input_token = keyboard
-                        .current_focus()
-                        .map(|s| (serial, s, Instant::now()));
-                }
+                self.seat_key(event.key_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerMotion { event } => {
                 self.move_pointer(
@@ -296,43 +241,7 @@ impl AppState {
                 self.move_pointer(event.position_transformed(size.into()), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
-                if event.state() == ButtonState::Pressed && self.outside_popup_chain() {
-                    self.cancel_popup_grab();
-                    return; // consume the dismissing click and its unmatched release
-                }
-                if event.state() == ButtonState::Pressed {
-                    self.pressed_buttons.insert(event.button_code());
-                } else if !self.pressed_buttons.remove(&event.button_code()) {
-                    return;
-                }
-                let serial = SERIAL_COUNTER.next_serial();
-                let pointer = self.pointer.clone();
-                if event.state() == ButtonState::Pressed && !pointer.is_grabbed() {
-                    if let Some((owner, (surface, _))) = self.hit_test(pointer.current_location()) {
-                        self.demand_focus = owner.is_none().then_some(surface);
-                        self.update_layer_focus();
-                        if let Some(id) = owner {
-                            let previous = self.windows.focused();
-                            self.windows.focus(id).expect("hit test yields mapped IDs");
-                            self.sync_focus(previous, serial);
-                            self.modifier_drag(id, event.button_code(), serial);
-                        }
-                    }
-                }
-                if event.state() == ButtonState::Pressed && self.dragging.is_none() {
-                    self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
-                }
-                self.dirty |= self.popup_grab.is_some();
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button: event.button_code(),
-                        state: event.state(),
-                        serial,
-                        time: event.time_msec(),
-                    },
-                );
-                pointer.frame(self);
+                self.seat_button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => {
                 let mut frame = AxisFrame::new(event.time_msec()).source(event.source());
@@ -358,6 +267,101 @@ impl AppState {
         }
     }
 
+    pub fn seat_key(&mut self, keycode: Keycode, key_state: KeyState, time: u32) {
+        let keyboard = self.keyboard.clone();
+        if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        let pressed = key_state == KeyState::Pressed;
+        let action = keyboard.input(
+            self,
+            keycode,
+            key_state,
+            serial,
+            time,
+            |state, mods, key| {
+                if state.suppressed.contains(&keycode) {
+                    if !pressed {
+                        state.suppressed.remove(&keycode);
+                    }
+                    return FilterResult::Intercept(None);
+                }
+                if pressed {
+                    let mask = u8::from(mods.logo)
+                        | u8::from(mods.shift) << 1
+                        | u8::from(mods.alt) << 2
+                        | u8::from(mods.ctrl) << 3;
+                    if let Some(action) = key
+                        .raw_latin_sym_or_raw_current_sym()
+                        .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
+                        .copied()
+                    {
+                        if state.layer_focus.is_some()
+                            && action != Action::Launcher
+                            && state.popup_grab.is_none()
+                        {
+                            return FilterResult::Forward;
+                        }
+                        if action != Action::Cancel
+                            || state.dragging.is_some()
+                            || state.popup_grab.is_some()
+                        {
+                            state.suppressed.insert(keycode);
+                            return FilterResult::Intercept(Some(action));
+                        }
+                    }
+                }
+                FilterResult::Forward
+            },
+        );
+        if let Some(Some(act)) = action {
+            self.shortcut(act, serial);
+        } else if pressed && action.is_none() {
+            self.input_token = keyboard
+                .current_focus()
+                .map(|s| (serial, s, Instant::now()));
+        }
+    }
+    pub fn seat_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        if state == ButtonState::Pressed && self.outside_popup_chain() {
+            self.cancel_popup_grab();
+            return; // consume the dismissing click and its unmatched release
+        }
+        if state == ButtonState::Pressed {
+            self.pressed_buttons.insert(button);
+        } else if !self.pressed_buttons.remove(&button) {
+            return;
+        }
+        let serial = SERIAL_COUNTER.next_serial();
+        let pointer = self.pointer.clone();
+        if state == ButtonState::Pressed && !pointer.is_grabbed() {
+            if let Some((owner, (surface, _))) = self.hit_test(pointer.current_location()) {
+                self.demand_focus = owner.is_none().then_some(surface);
+                self.update_layer_focus();
+                if let Some(id) = owner {
+                    let previous = self.windows.focused();
+                    self.windows.focus(id).expect("hit test yields mapped IDs");
+                    self.sync_focus(previous, serial);
+                    self.modifier_drag(id, button, serial);
+                }
+            }
+        }
+        if state == ButtonState::Pressed && self.dragging.is_none() {
+            self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
+        }
+        self.dirty |= self.popup_grab.is_some();
+        pointer.button(
+            self,
+            &ButtonEvent {
+                button,
+                state,
+                serial,
+                time,
+            },
+        );
+        pointer.frame(self);
+    }
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
     pub fn scene(&self) -> Vec<Scene> {
         let mut items = self.layer_scene(true);

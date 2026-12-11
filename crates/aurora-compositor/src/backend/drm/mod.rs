@@ -1,13 +1,17 @@
 //! Single selected card, seat-brokered devices, per-CRTC composited swapchains.
 mod gpu;
+mod input;
 mod render;
 use crate::state::AppState;
-use aurora_core::{config::Config, native::FrameGate, output::OutputId};
+use aurora_core::{
+    config::Config,
+    native::{FrameGate, SeatPhase},
+    output::OutputId,
+};
 use smithay::{
     backend::{
         allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         drm::{DrmDevice, DrmDeviceFd, DrmEvent, GbmBufferedSurface},
-        input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::gles::GlesRenderer,
         session::{libseat::LibSeatSession, Event as SeatEvent, Session},
@@ -101,26 +105,23 @@ pub fn run(config: Config) -> NativeResult<()> {
             .map_err(|_| "libinput cannot assign session seat")?;
         assigned.set(true);
     }
+    let devices = Rc::new(RefCell::new(aurora_core::native::Devices::default()));
+    let input_devices = devices.clone();
     let active = session.clone();
     handle.insert_source(
         LibinputInputBackend::new(input.clone()),
-        move |event, _, s| {
-            if !active.is_active() {
-                return;
+        move |event, _, state| {
+            if active.is_active() {
+                input::dispatch(event, state, &mut input_devices.borrow_mut());
             }
-            match &event {
-                InputEvent::DeviceAdded { device } => {
-                    tracing::info!(name=%device.sysname(),"input device added")
-                }
-                InputEvent::DeviceRemoved { device } => {
-                    tracing::info!(name=%device.sysname(),"input device removed");
-                    s.host_blur();
-                }
-                _ => {}
-            }
-            s.handle_input(event, s.output_size());
         },
     )?;
+    let phase = Rc::new(Cell::new(if session.is_active() {
+        SeatPhase::Acquiring
+    } else {
+        SeatPhase::Waiting
+    }));
+    let seat_phase = phase.clone();
     let e = events.clone();
     let mut seat_input = input.clone();
     handle.insert_source(notifier, move |event, _, s| {
@@ -129,6 +130,10 @@ pub fn run(config: Config) -> NativeResult<()> {
         e.flips.clear();
         match event {
             SeatEvent::PauseSession => {
+                let mut p = seat_phase.get();
+                p.pause();
+                seat_phase.set(p);
+                *devices.borrow_mut() = Default::default();
                 s.host_focus(false);
                 if assigned.get() {
                     seat_input.suspend();
@@ -136,6 +141,9 @@ pub fn run(config: Config) -> NativeResult<()> {
                 tracing::info!("session paused");
             }
             SeatEvent::ActivateSession => {
+                let mut p = seat_phase.get();
+                p.activation();
+                seat_phase.set(p);
                 let ok = if assigned.get() {
                     seat_input.resume().is_ok()
                 } else {
@@ -202,6 +210,10 @@ pub fn run(config: Config) -> NativeResult<()> {
                                     }
                                 }
                             })?);
+                            let mut p = phase.get();
+                            p.activation();
+                            p.ready();
+                            phase.set(p);
                             card = Some(gpu);
                             e.selected = Some(d);
                             tracing::info!(path=%p.display(),"acquired selected GPU");
@@ -225,7 +237,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
-        if session.is_active() {
+        if phase.get().can_present() && session.is_active() {
             if let Some(g) = card.as_mut() {
                 if e.rescan {
                     g.scan(&mut state)?;
@@ -263,6 +275,7 @@ pub fn run(config: Config) -> NativeResult<()> {
     if let Some(t) = token {
         handle.remove(t);
     }
+    phase.set(SeatPhase::Stopping);
     drop(card);
     input.suspend();
     Ok(())

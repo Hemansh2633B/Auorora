@@ -224,3 +224,110 @@ mod tests {
         }
     }
 }
+
+/// Seat aggregation (multiple keyboards/mice may hold the same code). Never
+/// synthesize a release for another device's still-held modifier or button.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Press {
+    Key(u32),
+    Button(u32),
+}
+#[derive(Default)]
+pub struct Devices {
+    held: std::collections::BTreeMap<String, std::collections::BTreeSet<Press>>,
+}
+impl Devices {
+    pub fn register(&mut self, id: &str) -> bool {
+        if self.held.len() >= 64 || id.len() > 128 {
+            return false;
+        }
+        self.held.entry(id.into()).or_default();
+        true
+    }
+    pub fn transition(&mut self, id: &str, p: Press, down: bool) -> bool {
+        let was = self.held.values().any(|set| set.contains(&p));
+        let Some(set) = self.held.get_mut(id) else {
+            return false;
+        };
+        if down {
+            if set.len() >= 800 {
+                return false;
+            }
+            set.insert(p);
+        } else {
+            set.remove(&p);
+        }
+        was != self.held.values().any(|set| set.contains(&p))
+    }
+    pub fn remove(&mut self, id: &str) -> Vec<Press> {
+        self.held
+            .remove(id)
+            .into_iter()
+            .flatten()
+            .filter(|p| !self.held.values().any(|s| s.contains(p)))
+            .collect()
+    }
+    pub fn contains(&self, id: &str) -> bool {
+        self.held.contains_key(id)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeatPhase {
+    Waiting,
+    Acquiring,
+    Active,
+    Paused,
+    Stopping,
+}
+impl SeatPhase {
+    pub fn activation(&mut self) {
+        if *self != Self::Stopping {
+            *self = Self::Acquiring;
+        }
+    }
+    pub fn ready(&mut self) {
+        if *self == Self::Acquiring {
+            *self = Self::Active;
+        }
+    }
+    pub fn pause(&mut self) {
+        if *self != Self::Stopping {
+            *self = Self::Paused;
+        }
+    }
+    pub fn can_present(self) -> bool {
+        self == Self::Active
+    }
+}
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn modifiers_across_unplug() {
+        let mut d = Devices::default();
+        d.register("a");
+        d.register("b");
+        let key = Press::Key(50);
+        assert!(d.transition("a", key, true));
+        assert!(!d.transition("b", key, true));
+        assert!(d.remove("a").is_empty());
+        assert_eq!(d.remove("b"), vec![key]);
+    }
+    #[test]
+    fn revoke_and_reacquire() {
+        let mut s = SeatPhase::Waiting;
+        s.activation();
+        assert!(!s.can_present());
+        s.ready();
+        assert!(s.can_present());
+        s.pause();
+        s.ready();
+        assert!(!s.can_present());
+        s.activation();
+        s.ready();
+        assert!(s.can_present());
+        s = SeatPhase::Stopping;
+        s.activation();
+        assert!(!s.can_present())
+    }
+}
