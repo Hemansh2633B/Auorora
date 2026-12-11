@@ -73,6 +73,7 @@ def scenario(stack, restart):
     sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
            check=True, timeout=5)
     client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
+    until('first real host submission', lambda: 'nested frame submitted' in server_log.read_text(), aurora)
     assert_quiescent(server_log)
     interaction.record('idle_pss_kib', interaction.pss(aurora.pid))
     pattern, log = start(stack, 'pattern', [work/'pattern'], client)

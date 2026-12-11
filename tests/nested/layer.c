@@ -102,6 +102,8 @@ int main(void) {
       wl_region_destroy(empty);
     }
     wl_surface_commit(root);
+    assert(wl_display_roundtrip(display) >= 0);
+    printf("processed %c\n", c);
   }
   popup_drop();
   zwlr_layer_surface_v1_destroy(role);
