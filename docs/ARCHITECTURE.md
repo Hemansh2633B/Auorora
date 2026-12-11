@@ -6,6 +6,10 @@ Aurora is intended to be a complete Linux desktop environment written primarily 
 
 This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace has `aurora-core` and `aurora-compositor`, using Smithay 0.7.0's Winit nested backend and calloop. `aurora-core::WindowManager` owns stable identities, lifecycle, root rectangles, stacking and focus. The compositor owns the `WindowId` → XDG role adapter, handshake serials, seat and renderer. CI exercises this boundary with native Wayland clients under Xvfb, independently checking the host framebuffer. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact verification and current limitations. Do not interpret the proposed component model or repository tree below as implemented.
 
+### Implemented workspace policy (0.0.4)
+
+The workspace manager owns stable membership, tile order, stacking and floating restore rectangles. `layout::cell` partitions logical pixels without allocating buffers; `bindings` compiles configuration before startup. `state/management.rs` bridges policy changes to seat focus and coalesced role goals. The scene filters on active workspace and monocle visibility before walking popup trees. GLES tile cropping and pointer clipping use the same slot; popups can extend beyond it. Winit is a calloop event source, so nine idle spaces do not need nine timers (or an idle frame ticker). See [Window management](WINDOW_MANAGEMENT.md) for lifecycle, late-commit handling and the tiny-output fallback.
+
 ### Implemented floating scene and input path (0.0.3)
 
 `aurora-core` stores each window's logical XDG rectangle, mapping state, stack position and `Placement` (requested/committed fullscreen and maximized flags, plus one restore rectangle). Pure `DragSession` calculations propose rectangles from the **original** press snapshot. No Smithay resource enters core. The adapter retains configure serials and resize anchors so a client committing an old size cannot prematurely move the opposite edge. A move sends no configure: XDG has no global-position event.

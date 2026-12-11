@@ -1,6 +1,11 @@
-//! Pure floating placement and lifecycle policy, independent of Wayland objects.
+//! Window lifecycle, workspace membership, geometry and focus, independent of Wayland.
 
 use crate::floating::Placement;
+use crate::{
+    layout::{self, Layout, Settings},
+    workspace::{Workspace, WorkspaceId},
+};
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// Integer logical-pixel rectangle.
@@ -62,13 +67,19 @@ pub enum WindowState {
     Configured,
     /// Explicit null-buffer commit; remapping requires another handshake.
     Unmapped,
-    /// Mapped and visible; focus is tracked independently.
+    /// Has committed content; workspace and layout determine scene visibility.
     Mapped,
 }
 
 /// Invalid transition or a reference to an unknown window.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum WindowError {
+    #[error("invalid layout settings")]
+    InvalidSettings,
+    #[error("unknown workspace")]
+    UnknownWorkspace,
+    #[error("workspace is active or contains windows")]
+    WorkspaceInUse,
     /// Registration would exceed the window or identity limit.
     #[error("window limit reached")]
     LimitReached,
@@ -86,25 +97,40 @@ struct Window {
     state: WindowState,
     geometry: Rect,
     placement: Placement,
+    workspace: WorkspaceId,
+    exception: bool,
+    slot: Option<Rect>,
+    floating: Option<Rect>,
+    hidden: bool,
 }
 
-/// Basic focus and map/unmap policy used for unit-testable window transitions.
+/// Bounded role registry in back-to-front stacking order. Workspace order is separate.
 #[derive(Clone, Debug)]
 pub struct WindowManager {
     limit: usize,
     next_id: u64,
     windows: Vec<Window>,
-    focused: Option<WindowId>,
+    spaces: BTreeMap<WorkspaceId, Workspace>,
+    active: WorkspaceId,
+    previous: Option<WorkspaceId>,
 }
 
 impl WindowManager {
     /// Create an empty stack with a hard limit on registered roles (including unmapped ones).
     pub fn new(limit: usize) -> Self {
+        Self::with_settings(limit, Settings::default())
+    }
+    pub fn with_settings(limit: usize, s: Settings) -> Self {
+        assert!(s.valid());
         Self {
             limit,
             next_id: 0,
             windows: Vec::new(),
-            focused: None,
+            spaces: (1..=s.default_workspace_count)
+                .map(|i| (WorkspaceId(i), Workspace::new(WorkspaceId(i), s)))
+                .collect(),
+            active: WorkspaceId(1),
+            previous: None,
         }
     }
 
@@ -118,7 +144,13 @@ impl WindowManager {
             .checked_add(1)
             .ok_or(WindowError::LimitReached)?;
         let id = WindowId(self.next_id);
+        self.spaces.get_mut(&self.active).unwrap().order.push(id);
         self.windows.push(Window {
+            workspace: self.active,
+            exception: false,
+            hidden: false,
+            slot: None,
+            floating: None,
             id,
             state: WindowState::Created,
             placement: Placement::default(),
@@ -146,7 +178,7 @@ impl WindowManager {
         match self.windows[index].state {
             WindowState::Configured => {
                 self.windows[index].state = WindowState::Mapped;
-                self.focus(id)
+                self.raise(id)
             }
             WindowState::Mapped => Ok(()),
             _ => Err(WindowError::InvalidTransition),
@@ -159,9 +191,16 @@ impl WindowManager {
         if self.windows[index].state != WindowState::Mapped {
             return Err(WindowError::InvalidTransition);
         }
+        if self.windows[index].workspace != self.active {
+            return Err(WindowError::InvalidTransition);
+        }
+        self.raise(id)
+    }
+    fn raise(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let index = self.index(id)?;
         let window = self.windows.remove(index);
         self.windows.push(window);
-        self.focused = Some(id);
+
         Ok(())
     }
 
@@ -173,23 +212,24 @@ impl WindowManager {
         }
         self.windows[index].state = WindowState::Unmapped;
         self.windows[index].placement = Placement::default();
-        self.restore_focus(id);
+        self.windows[index].slot = None;
+        self.windows[index].hidden = false;
+        if let Some(r) = self.windows[index].floating.take() {
+            self.windows[index].geometry = r;
+        }
         Ok(())
     }
 
     /// Destruction is terminal: remove the entry rather than retaining tombstones.
     pub fn close(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
-        self.windows.remove(index);
-        self.restore_focus(id);
+        let w = self.windows.remove(index);
+        self.spaces
+            .get_mut(&w.workspace)
+            .unwrap()
+            .order
+            .retain(|v| *v != id);
         Ok(())
-    }
-
-    fn restore_focus(&mut self, removed: WindowId) {
-        if self.focused == Some(removed) {
-            let next = self.visible().next().map(|(id, _)| id);
-            self.focused = next;
-        }
     }
 
     /// Mapped windows from front to back, for rendering and input.
@@ -197,7 +237,7 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .filter(|w| w.state == WindowState::Mapped)
+            .filter(|w| w.state == WindowState::Mapped && w.workspace == self.active && !w.hidden)
             .map(|w| (w.id, w.geometry))
     }
 
@@ -212,6 +252,9 @@ impl WindowManager {
     /// client-owned buffer shrank or changing the stack.
     pub fn constrain_origins(&mut self, output: (u32, u32)) {
         for window in &mut self.windows {
+            if let Some(r) = window.floating.as_mut() {
+                r.constrain_origin(output)
+            }
             window.geometry.constrain_origin(output);
             window.placement.constrain_restore(output);
         }
@@ -219,8 +262,12 @@ impl WindowManager {
 
     /// Return the currently focused window, if any.
     #[must_use]
-    pub const fn focused(&self) -> Option<WindowId> {
-        self.focused
+    pub fn focused(&self) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+            .map(|w| w.id)
     }
 
     /// Return the state and geometry for an ID.
@@ -238,6 +285,230 @@ impl WindowManager {
         Ok(&mut self.windows[i].placement)
     }
 
+    pub fn active(&self) -> WorkspaceId {
+        self.active
+    }
+    pub fn workspace(&self, id: WorkspaceId) -> Result<&Workspace, WindowError> {
+        self.spaces.get(&id).ok_or(WindowError::UnknownWorkspace)
+    }
+    pub fn owner(&self, id: WindowId) -> Result<WorkspaceId, WindowError> {
+        Ok(self.windows[self.index(id)?].workspace)
+    }
+    pub fn create_workspace(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        if !(1..=9).contains(&id.0) {
+            return Err(WindowError::UnknownWorkspace);
+        }
+        let s = self.spaces[&self.active].settings;
+        self.spaces
+            .entry(id)
+            .or_insert_with(|| Workspace::new(id, s));
+        Ok(())
+    }
+    pub fn rename(&mut self, id: WorkspaceId, name: String) -> Result<(), WindowError> {
+        self.spaces
+            .get_mut(&id)
+            .ok_or(WindowError::UnknownWorkspace)?
+            .name = name;
+        Ok(())
+    }
+    pub fn remove_workspace(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        if !self.workspace(id)?.order.is_empty() || id == self.active {
+            return Err(WindowError::WorkspaceInUse);
+        }
+        self.spaces.remove(&id);
+        if self.previous == Some(id) {
+            self.previous = None
+        }
+        Ok(())
+    }
+    pub fn switch(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        self.workspace(id)?;
+        if id != self.active {
+            self.previous = Some(self.active);
+            self.active = id;
+        }
+        Ok(())
+    }
+    pub fn back(&mut self) {
+        if let Some(id) = self.previous {
+            let _ = self.switch(id);
+        }
+    }
+    pub fn next_populated(&mut self) {
+        let next = self
+            .spaces
+            .keys()
+            .copied()
+            .cycle()
+            .skip_while(|i| *i != self.active)
+            .skip(1)
+            .take(self.spaces.len())
+            .find(|i| {
+                self.windows
+                    .iter()
+                    .any(|w| w.workspace == *i && w.state == WindowState::Mapped)
+            });
+        if let Some(i) = next {
+            let _ = self.switch(i);
+        }
+    }
+    pub fn transfer(
+        &mut self,
+        id: WindowId,
+        dest: WorkspaceId,
+        follow: bool,
+    ) -> Result<(), WindowError> {
+        self.workspace(dest)?;
+        let i = self.index(id)?;
+        let from = self.windows[i].workspace;
+        if from != dest {
+            self.spaces
+                .get_mut(&from)
+                .unwrap()
+                .order
+                .retain(|v| *v != id);
+            self.spaces.get_mut(&dest).unwrap().order.push(id);
+            self.windows[i].workspace = dest;
+            self.raise(id)?;
+        }
+        if follow {
+            self.switch(dest)?;
+            if self.get(id)?.0 == WindowState::Mapped {
+                self.focus(id)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn configure_workspace(
+        &mut self,
+        id: WorkspaceId,
+        layout: Layout,
+        settings: Settings,
+    ) -> Result<(), WindowError> {
+        let ws = self
+            .spaces
+            .get_mut(&id)
+            .ok_or(WindowError::UnknownWorkspace)?;
+        if !settings.valid() {
+            return Err(WindowError::InvalidSettings);
+        }
+        ws.settings = settings;
+        ws.layout = layout;
+        Ok(())
+    }
+    pub fn focus_position(&mut self, position: usize) -> Result<(), WindowError> {
+        let id = self.spaces[&self.active]
+            .order
+            .iter()
+            .copied()
+            .filter(|id| self.get(*id).unwrap().0 == WindowState::Mapped)
+            .nth(position)
+            .ok_or(WindowError::InvalidTransition)?;
+        self.focus(id)
+    }
+    pub fn cycle_layout(&mut self) {
+        let ws = self.spaces.get_mut(&self.active).unwrap();
+        ws.layout = ws.layout.next();
+    }
+    pub fn toggle_float(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        self.windows[i].exception = !self.windows[i].exception;
+        Ok(())
+    }
+    pub fn navigate(&mut self, forward: bool, reorder: bool) {
+        let Some(id) = self.focused() else { return };
+        let ws = &self.spaces[&self.active];
+        let ordered: Vec<_> = ws
+            .order
+            .iter()
+            .copied()
+            .filter(|i| self.get(*i).unwrap().0 == WindowState::Mapped)
+            .collect();
+        let i = ordered.iter().position(|v| *v == id).unwrap();
+        let n = ordered.len();
+        let other = ordered[(i + if forward { 1 } else { n - 1 }) % n];
+        if reorder {
+            let ws = self.spaces.get_mut(&self.active).unwrap();
+            let a = ws.order.iter().position(|v| *v == id).unwrap();
+            let b = ws.order.iter().position(|v| *v == other).unwrap();
+            ws.order.swap(a, b);
+        } else {
+            let _ = self.focus(other);
+        }
+    }
+    /// Once a floating restore configure has reached a content commit, that
+    /// content is the next floating snapshot. Older commits must not consume it.
+    pub fn finish_restore(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        let w = &mut self.windows[i];
+        if w.slot.is_none() && w.placement.committed.floating() && w.placement.requested.floating()
+        {
+            w.floating = None;
+        }
+        Ok(())
+    }
+    pub fn slot(&self, id: WindowId) -> Result<Option<Rect>, WindowError> {
+        Ok(self.windows[self.index(id)?].slot)
+    }
+    /// Compute desired cells only on policy changes. Geometry dimensions always
+    /// remain the committed dimensions. Return changed placement goals.
+    pub fn reflow(&mut self, size: (i32, i32)) -> Vec<(WindowId, Rect)> {
+        let ws = &self.spaces[&self.active];
+        let layout = ws.layout;
+        let settings = ws.settings;
+        let ids: Vec<_> = ws
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                let w = &self.windows[self.index(*id).unwrap()];
+                !w.exception && w.state == WindowState::Mapped
+            })
+            .collect();
+        let mono = layout == Layout::Monocle
+            || layout == Layout::MasterStack
+                && !ids.is_empty()
+                && layout::cell(settings, size, ids.len(), 0).is_none();
+        let front = self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.workspace == self.active && !w.exception && w.state == WindowState::Mapped)
+            .map(|w| w.id);
+        let mut changes = Vec::new();
+        for w in self
+            .windows
+            .iter_mut()
+            .filter(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+        {
+            let slot = if layout == Layout::Floating || w.exception {
+                None
+            } else if mono {
+                layout::cell(settings, size, 1, 0)
+            } else {
+                layout::cell(
+                    settings,
+                    size,
+                    ids.len(),
+                    ids.iter().position(|v| *v == w.id).unwrap(),
+                )
+            };
+            w.hidden = mono && !w.exception && Some(w.id) != front;
+            if slot != w.slot {
+                if w.floating.is_none() {
+                    w.floating = Some(w.placement.saved().unwrap_or(w.geometry));
+                }
+                let r = slot.unwrap_or_else(|| w.floating.unwrap_or(w.geometry));
+                w.slot = slot;
+                if w.placement.committed.floating() {
+                    w.geometry.x = r.x;
+                    w.geometry.y = r.y;
+                }
+                changes.push((w.id, r));
+            }
+        }
+        changes
+    }
     fn index(&self, id: WindowId) -> Result<usize, WindowError> {
         self.windows
             .iter()
@@ -354,5 +625,130 @@ mod tests {
         let mut manager = WindowManager::new(2);
         let id = manager.create(Rect::default()).unwrap();
         assert_eq!(manager.focus(id), Err(WindowError::InvalidTransition));
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    fn add(w: &mut WindowManager) -> WindowId {
+        let id = w.create(Rect::floating(0, (140, 90), (900, 700))).unwrap();
+        w.configure(id).unwrap();
+        w.map(id).unwrap();
+        id
+    }
+    #[test]
+    fn transfers_preserve_identity_focus_and_membership() {
+        let mut w = WindowManager::new(3);
+        let a = add(&mut w);
+        let b = add(&mut w);
+        for i in 2..=9 {
+            w.switch(WorkspaceId(i)).unwrap();
+            assert_eq!(w.focused(), None);
+            assert_eq!(w.visible().count(), 0)
+        }
+        w.switch(WorkspaceId(1)).unwrap();
+        assert_eq!(w.focused(), Some(b));
+        w.transfer(b, WorkspaceId(3), false).unwrap();
+        assert_eq!(w.focused(), Some(a));
+        w.next_populated();
+        assert_eq!(w.focused(), Some(b));
+        w.back();
+        w.transfer(a, WorkspaceId(3), true).unwrap();
+        assert_eq!(w.focused(), Some(a));
+        w.switch(WorkspaceId(9)).unwrap();
+        w.unmap(b).unwrap();
+        w.close(a).unwrap();
+        assert!(w.workspace(WorkspaceId(3)).unwrap().members() == [b]);
+        assert_eq!(
+            w.remove_workspace(WorkspaceId(3)),
+            Err(WindowError::WorkspaceInUse)
+        );
+        w.configure(b).unwrap();
+        w.map(b).unwrap();
+        assert!(w.visible().next().is_none());
+        w.switch(WorkspaceId(3)).unwrap();
+        assert_eq!(w.focused(), Some(b));
+        w.remove_workspace(WorkspaceId(1)).unwrap();
+        assert_eq!(w.switch(WorkspaceId(1)), Err(WindowError::UnknownWorkspace));
+        w.create_workspace(WorkspaceId(1)).unwrap();
+        w.rename(WorkspaceId(1), "code".into()).unwrap();
+        assert_eq!(w.workspace(WorkspaceId(1)).unwrap().name, "code");
+    }
+    #[test]
+    fn tiny_output_falls_back_and_multiple_masters_partition() {
+        let mut w = WindowManager::new(5);
+        let ids: Vec<_> = (0..5).map(|_| add(&mut w)).collect();
+        let s = Settings {
+            master_count: 2,
+            ..Default::default()
+        };
+        w.configure_workspace(WorkspaceId(1), Layout::MasterStack, s)
+            .unwrap();
+        w.reflow((1, 1));
+        assert_eq!(w.visible().count(), 1);
+        w.focus_position(0).unwrap();
+        w.reflow((1, 1));
+        assert_eq!(w.visible().next().unwrap().0, ids[0]);
+        w.reflow((901, 701));
+        assert_eq!(w.visible().count(), 5);
+        let rs: Vec<_> = ids.iter().map(|id| w.slot(*id).unwrap().unwrap()).collect();
+        assert_eq!(rs[0].x, rs[1].x);
+        assert!(rs[1].y > rs[0].y);
+        assert_eq!(rs[2].y, rs[0].y);
+        assert!(rs[2].x > rs[0].x);
+    }
+    #[test]
+    fn rapid_layout_changes_do_not_snapshot_unrestored_tile_content() {
+        let mut w = WindowManager::new(1);
+        let id = add(&mut w);
+        let original = w.get(id).unwrap().1;
+        let size = (900, 700);
+        w.cycle_layout();
+        w.reflow(size);
+        w.set_geometry(id, w.slot(id).unwrap().unwrap()).unwrap();
+        for _ in 0..2 {
+            w.cycle_layout();
+            w.reflow(size);
+        }
+        w.cycle_layout();
+        w.reflow(size);
+        w.cycle_layout();
+        w.reflow(size);
+        w.cycle_layout();
+        assert_eq!(w.reflow(size), vec![(id, original)]);
+    }
+    #[test]
+    fn stable_tiles_and_floating_restore() {
+        let mut w = WindowManager::new(5);
+        w.cycle_layout();
+        let ids: Vec<_> = (0..5).map(|_| add(&mut w)).collect();
+        let size = (900, 700);
+        let initial = w.get(ids[0]).unwrap().1;
+        assert_eq!(w.reflow(size).len(), 5);
+        let master = w.slot(ids[0]).unwrap();
+        w.focus(ids[0]).unwrap();
+        assert!(w.reflow(size).is_empty());
+        w.unmap(ids[2]).unwrap();
+        w.reflow(size);
+        assert_eq!(w.slot(ids[0]).unwrap(), master);
+        w.close(ids[0]).unwrap();
+        w.reflow(size);
+        assert_eq!(w.slot(ids[1]).unwrap(), master);
+        w.toggle_float(ids[4]).unwrap();
+        w.reflow(size);
+        assert!(w.slot(ids[4]).unwrap().is_none());
+        assert_eq!(w.get(ids[4]).unwrap().1, initial);
+        w.toggle_float(ids[4]).unwrap();
+        w.cycle_layout();
+        w.reflow(size);
+        assert_eq!(w.visible().count(), 1);
+        w.navigate(true, false);
+        w.reflow(size);
+        assert_eq!(w.visible().next().unwrap().0, w.focused().unwrap());
+        w.cycle_layout();
+        w.reflow(size);
+        assert_eq!(w.visible().count(), 3);
+        assert!(w.visible().all(|(_, r)| r == initial));
     }
 }

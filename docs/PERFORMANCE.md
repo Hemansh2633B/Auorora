@@ -6,7 +6,24 @@ Aurora aims to be lightweight, but Rust alone does not guarantee low memory use,
 
 Section 2 reports runtime measurements. The budgets in later sections are engineering targets, not measurements or guarantees.
 
-## 2. Nested 0.0.3 observation (2026-12-11)
+## 2. Workspace workload (0.0.4, 2026-12-11)
+
+[Measured run](https://github.com/Hemansh2633B/Auorora/actions/runs/48769902489), source `d89124f`. Ubuntu 24.04 debug build, 1280×800 scale-one Xvfb host, Mesa llvmpipe (LLVM 20.1.2, 256 bits), 60 Hz submit cap. Runner: Intel Xeon 6975P-C, four available vCPUs, 16,078,396 KiB RAM, kernel `7.0.0-1018-aws`. The compositor, clients and Xvfb run as separate processes; **only compositor costs** are reported below.
+
+| Condition | Observation |
+|---|---:|
+| Nine empty workspaces | 101,160 KiB PSS |
+| Ten mapped SHM windows in master-stack | 117,241 KiB PSS |
+| Idle, one second with no changes | 0.0% sampled CPU |
+| Twelve workspace switches | 13.2% CPU; 8.3 aggregate toplevel configures/s over 1.44 s |
+| Nine layout changes across ten clients | 36.4% CPU; 79.8 aggregate toplevel configures/s over 1.13 s |
+| Frame build through submit, 1 / 5 / 10 tiled windows | median 4.722 / 4.343 / 4.542 ms (6 frames per condition) |
+
+Reproduce with `PYTHON=/usr/bin/python3 scripts/test-nested-compositor.sh` and look for `workspace metrics`. The driver reads `Pss:` from `/proc/PID/smaps_rollup` after quiescence. CPU is the delta in user+system process ticks divided by elapsed monotonic time, with 100% equal to one core. A reading of 0.0% over one second means no measurable CPU ticks in that sample, not a promise of zero idle power. Each frame sample asks **one** client to repaint at its current dimensions six times, 70 ms apart, while the other windows remain mapped. The timer includes scene build, GLES drawing, submit and callback queuing, not presentation latency.
+
+Switches alternate between empty and ten-window workspaces. Layout changes cycle master-stack → monocle → floating. The driver sends one chord, waits 75 ms, then sends the next, with 150 ms to settle at the end of each series. Configure rates count events across **all ten** client logs (including activation), not per-client redraw rates. Small, noisy debug-build samples on a shared software renderer are not a monotonic scaling benchmark, soak test or measurement of a complete desktop session.
+
+### Historical nested 0.0.3 observation (2026-12-11)
 
 [PR run 48766855058](https://github.com/Hemansh2633B/Auorora/actions/runs/48766855058), source `6cc3672`, Ubuntu 24.04, kernel `7.0.0-1020-azure`, AMD EPYC 9V74, four available vCPUs, 16,371,780 KiB guest RAM. Debug build, Mesa llvmpipe (LLVM 20.1.2, 256 bits), Winit on one 1280×800×24 Xvfb screen, 60 Hz frame cap. No physical GPU, shell panel or desktop services. The table reports round one of two successful rounds. These are short samples of the CI scenario, **not** the five-minute release benchmark proposed below.
 

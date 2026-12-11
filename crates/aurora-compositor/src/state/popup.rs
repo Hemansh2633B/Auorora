@@ -98,10 +98,13 @@ impl AppState {
         if let Some(PopupKind::Xdg(p)) = self.popups.find_popup(s) {
             if mapped(s) {
                 // Role creation may precede parent mapping, content may not.
-                if !p
-                    .get_parent_surface()
-                    .is_some_and(|parent| self.scene().any(|(_, s, _)| s == parent))
-                {
+                if !p.get_parent_surface().is_some_and(|parent| {
+                    self.id_for(&parent).is_some_and(|id| {
+                        self.windows
+                            .get(id)
+                            .is_ok_and(|(state, _)| state == WindowState::Mapped)
+                    }) || self.mapped_popups.contains(&parent)
+                }) {
                     let kind = PopupKind::Xdg(p);
                     if let Ok(root) = find_popup_root_surface(&kind) {
                         let _ = PopupManager::dismiss_popup(&root, &kind);
@@ -171,6 +174,11 @@ impl AppState {
             .map(|r| r.top.wl_surface().clone());
         self.keyboard.clone().set_focus(self, focus, serial);
         self.dirty = true;
+    }
+    pub fn popup_timeout(&self) -> Option<std::time::Duration> {
+        let (g, since) = self.popup_grab.as_ref()?;
+        (!g.current_grab().as_ref().is_some_and(mapped))
+            .then(|| std::time::Duration::from_secs(1).saturating_sub(since.elapsed()))
     }
     pub(super) fn popup_maintenance(&mut self) {
         self.popups.cleanup();

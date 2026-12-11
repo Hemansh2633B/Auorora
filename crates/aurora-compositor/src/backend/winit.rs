@@ -7,12 +7,12 @@ use std::{
 
 use aurora_core::config::Config;
 use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
-use smithay::reexports::winit::platform::pump_events::PumpStatus;
 use smithay::{
     backend::{
         renderer::{
             element::{
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
+                utils::CropRenderElement,
                 Element, Id, Kind,
             },
             gles::GlesRenderer,
@@ -36,14 +36,19 @@ use crate::{
 /// Run the nested compositor. Socket and event-loop sources are RAII-owned and removed on exit.
 #[allow(unsafe_code)] // The Smithay/calloop display source requires exclusive access for dispatch.
 pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
-    let (mut backend, mut winit) = winit::init::<GlesRenderer>()?;
+    let (mut backend, winit) = winit::init::<GlesRenderer>()?;
     let output_size = backend.window_size();
 
     let display: Display<AppState> = Display::new()?;
     let display_handle = display.handle();
     let running = running_flag();
     let signal_flag = running.clone();
-    ctrlc::set_handler(move || signal_flag.store(false, Ordering::Relaxed))?;
+    let mut event_loop = EventLoop::<AppState>::try_new()?;
+    let signal = event_loop.get_signal();
+    ctrlc::set_handler(move || {
+        signal_flag.store(false, Ordering::Relaxed);
+        signal.wakeup();
+    })?;
 
     let mut state = AppState::new(
         display_handle.clone(),
@@ -55,7 +60,6 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         .shm_state
         .update_formats(backend.renderer().shm_formats());
 
-    let mut event_loop = EventLoop::<AppState>::try_new()?;
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
     event_loop
@@ -93,33 +97,25 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let started = Instant::now();
     let interval = Duration::from_nanos(1_000_000_000 / 60);
     let mut next_frame = started;
-    while state.running.load(Ordering::Relaxed) {
-        match winit.dispatch_new_events(|event| match event {
+    event_loop
+        .handle()
+        .insert_source(winit, |event, _, state| match event {
             WinitEvent::Resized { size, .. } => state.resize_output((size.w, size.h)),
-            WinitEvent::Input(event) => {
-                let size = backend.window_size();
-                state.handle_input(event, (size.w, size.h));
+            WinitEvent::Input(input) => {
+                let size = state.output_size();
+                state.handle_input(input, size)
             }
             WinitEvent::CloseRequested => state.running.store(false, Ordering::Relaxed),
             WinitEvent::Redraw => state.dirty = true,
             WinitEvent::Focus(focused) => state.host_focus(focused),
-        }) {
-            PumpStatus::Continue => {}
-            PumpStatus::Exit(_) => state.running.store(false, Ordering::Relaxed),
-        }
-
-        if !state.running.load(Ordering::Relaxed) {
-            break;
-        }
-
-        let wait = if state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0 {
-            next_frame
-                .saturating_duration_since(Instant::now())
-                .min(interval)
-        } else {
-            interval
-        };
-        event_loop.dispatch(Some(wait), &mut state)?;
+        })?;
+    while state.running.load(Ordering::Relaxed) {
+        let frame = (state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0)
+            .then(|| next_frame.saturating_duration_since(Instant::now()));
+        // Idle means an fd wait. Only a dirty frame or a pending, not-yet-mapped
+        // popup grab needs a timeout. Ctrl+C explicitly wakes the poller.
+        let wait = frame.into_iter().chain(state.popup_timeout()).min();
+        event_loop.dispatch(wait, &mut state)?;
         state.cleanup_surfaces();
 
         if state.dirty {
@@ -128,6 +124,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
         let size = backend.window_size();
         if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
             next_frame = Instant::now() + interval;
+            state.flush_layout();
+            state.refresh_pointer();
             state.flush_resize();
             let submitting = Instant::now();
             render_frame(&mut backend, &state, started.elapsed())?;
@@ -154,16 +152,27 @@ fn render_frame(
 
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
-        let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-        for (_, surface, placement) in state.scene() {
-            elements.extend(render_elements_from_surface_tree(
-                renderer,
-                &surface,
-                (placement.x, placement.y),
-                1.0,
-                1.0,
-                Kind::Unspecified,
-            ));
+        let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =
+            Vec::new();
+        for (id, surface, placement) in state.scene() {
+            let clip = state
+                .clip(id, &surface)
+                .map(|r| {
+                    Rectangle::new((r.x, r.y).into(), (r.width as i32, r.height as i32).into())
+                })
+                .unwrap_or(damage);
+            elements.extend(
+                render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
+                    renderer,
+                    &surface,
+                    (placement.x, placement.y),
+                    1.0,
+                    1.0,
+                    Kind::Unspecified,
+                )
+                .into_iter()
+                .filter_map(|e| CropRenderElement::from_element(e, 1.0, clip)),
+            );
         }
 
         let mut frame = renderer

@@ -16,7 +16,9 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *shell;
 static struct wl_surface *surface;
-static int configured, framed;
+static int configured, framed, painted_w, painted_h;
+static uint32_t root_color, deferred_serial;
+static int defer_ack;
 
 static struct xdg_surface *root_xdg;
 static struct xdg_toplevel *top;
@@ -85,6 +87,7 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
 static void removed(void *d, struct wl_registry *r, uint32_t n) {}
 static void ping(void *d, struct xdg_wm_base *s, uint32_t serial) { xdg_wm_base_pong(s, serial); }
 static void configure(void *d, struct xdg_surface *s, uint32_t serial) {
+    if (defer_ack) {deferred_serial=serial;puts("configure held before ack");return;}
     xdg_surface_ack_configure(s, serial);
     configured++;
     if (follow_size && width_hint>0 && height_hint>0) paint(surface,width_hint,height_hint,0);
@@ -119,6 +122,7 @@ static const struct wl_buffer_listener buffer_events = {released};
 static const struct wl_callback_listener frame_events = {frame};
 static void paint(struct wl_surface *target, int width, int height, uint32_t color) {
     assert(width>0 && height>0 && width<=4096 && height<=4096);
+    if (target==surface) {painted_w=width;painted_h=height;color=root_color;}
     int bytes = width * height * 4;
     int fd = memfd_create("aurora-pattern", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, bytes));
@@ -143,11 +147,14 @@ static void paint(struct wl_surface *target, int width, int height, uint32_t col
 #include "popup-probe.h"
 static void draw(int width) {
     paint(surface,width,96,0);
+    if (root_color) follow_size=1;
     while (!framed) dispatch();
     puts("frame");
 }
 int main(void) {
     setbuf(stdout, NULL);
+    const char *rgb=getenv("AURORA_TEST_RGB");
+    if (rgb) root_color=0xff000000 | strtoul(rgb,NULL,16);
     display = wl_display_connect(NULL);
     assert(display);
     struct wl_registry *registry = wl_display_get_registry(display);
@@ -173,6 +180,12 @@ int main(void) {
         if (!fds[1].revents) continue;
         char cmd;
         if (read(STDIN_FILENO, &cmd, 1) != 1) break;
+        if (cmd == 'A') {defer_ack=1;puts("deferring ack");}
+        if (cmd == 'Z' && deferred_serial) {xdg_surface_ack_configure(root_xdg,deferred_serial);defer_ack=0;deferred_serial=0;}
+        if (cmd == 'L' || cmd == 'l') {xdg_toplevel_set_min_size(top,cmd=='L'?900:0,0);wl_surface_commit(surface);}
+        if (cmd == 'H') {follow_size=0;puts("holding commits");}
+        if (cmd == 'R') paint(surface,painted_w,painted_h,0);
+        if (cmd == 'Y' && width_hint>0 && height_hint>0) {follow_size=1;paint(surface,width_hint,height_hint,0);}
         if (cmd == 'r') draw(224);
         if (cmd == 'u') {
             wl_surface_attach(surface, NULL, 0, 0);

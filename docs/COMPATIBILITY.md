@@ -8,6 +8,10 @@ The nested Smithay/Winit smoke test covers native XDG/SHM clients on Ubuntu 24.0
 
 Do not advertise hardware or application support until it has been tested and recorded.
 
+### Workspace and tiling scope (0.0.4)
+
+The workspace probe uses native XDG/SHM clients with configurable buffer sizes, including a deliberately delayed resize. Tile clipping is not evidence of toolkit compliance with a requested size. Floating/Weston and popup regression checks remain separate; no new GTK, Qt, hardware or multi-output compatibility claim is made. Output membership does not change solely because a workspace becomes hidden.
+
 ### Native clients exercised in the 0.0.3 job
 
 | Client | Observed coverage | Not implied |

@@ -157,6 +157,12 @@ pub struct Placement {
     restore: Option<Rect>,
 }
 impl Placement {
+    pub fn saved(&self) -> Option<Rect> {
+        self.restore
+    }
+    pub fn set_restore(&mut self, rect: Rect) {
+        self.restore = Some(rect);
+    }
     /// A temporarily expanded window must remain reachable when restored onto a smaller output.
     pub fn constrain_restore(&mut self, output: (u32, u32)) {
         if let Some(r) = self.restore.as_mut() {

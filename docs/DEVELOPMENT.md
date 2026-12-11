@@ -6,6 +6,10 @@ The two-crate Rust workspace contains `aurora-core` and a Smithay 0.7.0 nested c
 
 Re-run the documented checks after code or dependency changes, and update the committed lockfile whenever dependency resolution changes.
 
+### Developing workspace policy
+
+Start tiled with `cargo run --locked -p aurora-compositor -- --config examples/tiling.toml`. Test layout partitions, membership, focus history and config validation in `aurora-core`; don't build fake Wayland resources to exercise pure policy. For adapter changes run the [nested test](COMPOSITOR_TESTING.md): `tests/nested/workspaces.py` drives the actual Winit seat, samples distinct SHM buffers on the host framebuffer, and prints `workspace metrics` as a CI notice. See [Window management](WINDOW_MANAGEMENT.md) for the geometry and visibility contracts.
+
 ## 2. Recommended development environment
 
 Use a current stable Rust toolchain. Once the first compilable prototype exists, add a repository toolchain file and document the minimum supported Rust version.

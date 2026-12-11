@@ -13,6 +13,17 @@ pub(super) struct ResizeAnchor {
     final_serial: Option<Serial>,
 }
 
+pub(super) fn committed_serial(top: &ToplevelSurface) -> Option<Serial> {
+    with_states(top.wl_surface(), |s| {
+        s.data_map
+            .get::<XdgToplevelSurfaceData>()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .current_serial
+    })
+}
+
 pub(super) fn committed_geometry(role: &mut Role, placement: &mut Placement, rect: Rect) -> Rect {
     let state = role.top.current_state();
     let modes = Modes {
@@ -30,21 +41,23 @@ pub(super) fn committed_geometry(role: &mut Role, placement: &mut Placement, rec
             }
         }
         if let Some(end) = anchor.final_serial {
-            let done = with_states(role.top.wl_surface(), |s| {
-                s.data_map
-                    .get::<XdgToplevelSurfaceData>()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .current_serial
-                    .is_some_and(|v| v.is_no_older_than(&end))
-            });
+            let done = committed_serial(&role.top).is_some_and(|s| s.is_no_older_than(&end));
             if done {
                 role.resize = None;
             }
         }
     }
     rect
+}
+pub(super) fn set_tile_flags(s: &mut ToplevelState, tiled: bool) {
+    use xdg_toplevel::State::*;
+    for edge in [TiledLeft, TiledRight, TiledTop, TiledBottom] {
+        if tiled {
+            s.states.set(edge);
+        } else {
+            s.states.unset(edge);
+        }
+    }
 }
 pub(super) fn set_mode_flags(s: &mut ToplevelState, m: Modes) {
     for (flag, on) in [
@@ -88,6 +101,7 @@ impl AppState {
         let (state, rect) = self.windows.get(id).unwrap();
         let output = self.output_size();
         let role = self.roles.get_mut(&id).unwrap();
+        let slot = self.windows.slot(id).unwrap();
         let placement = self.windows.placement_mut(id).unwrap();
         let mut mode = placement.requested;
         if let Some(v) = full {
@@ -97,14 +111,24 @@ impl AppState {
             mode.maximized = v;
         }
         placement.request(mode, rect);
-        let target = placement.target(rect, output);
+        let target = if mode.floating() {
+            slot.unwrap_or_else(|| placement.target(rect, output))
+        } else {
+            placement.target(rect, output)
+        };
         if state == WindowState::Mapped
             || state == WindowState::Configured
             || role.initial_serial.is_some()
         {
+            let target_size = if mode.floating() && slot.is_some() {
+                management::layout_size(top, target)
+            } else {
+                (target.width as i32, target.height as i32)
+            };
             top.with_pending_state(|s| {
                 set_mode_flags(s, mode);
-                s.size = Some((target.width as i32, target.height as i32).into());
+                set_tile_flags(s, mode.floating() && slot.is_some());
+                s.size = Some(target_size.into());
             });
             top.send_configure();
         }
@@ -165,7 +189,11 @@ impl AppState {
         start: GrabStartData<Self>,
         serial: Serial,
     ) {
-        if self.popup_grab.is_some() || self.dragging.is_some() {
+        if self.windows.slot(id).ok().flatten().is_some()
+            || !self.windows.visible().any(|(v, _)| v == id)
+            || self.popup_grab.is_some()
+            || self.dragging.is_some()
+        {
             return;
         }
         let Ok((WindowState::Mapped, rect)) = self.windows.get(id) else {
@@ -251,7 +279,7 @@ impl AppState {
         self.cancel_popup_grab();
         let keyboard = self.keyboard.clone();
         for code in keyboard.pressed_keys() {
-            let hidden = self.suppressed_key == Some(code);
+            let hidden = self.suppressed.contains(&code);
             keyboard.input::<(), _>(
                 self,
                 code,
@@ -267,7 +295,7 @@ impl AppState {
                 },
             );
         }
-        self.suppressed_key = None;
+        self.suppressed.clear();
     }
     pub fn flush_resize(&self) {
         if let Some(role) = self.dragging.and_then(|id| self.roles.get(&id)) {

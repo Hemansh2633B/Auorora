@@ -6,9 +6,11 @@ use serde::Deserialize;
 use thiserror::Error;
 
 /// First-boot-safe compositor configuration.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub keybindings: crate::bindings::Keybindings,
+    pub window_management: crate::layout::Settings,
     /// Suggested initial client toplevel width in logical pixels.
     pub window_width: u32,
     /// Suggested initial client toplevel height in logical pixels.
@@ -20,6 +22,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            keybindings: Default::default(),
+            window_management: Default::default(),
             window_width: 960,
             window_height: 640,
             max_windows: 32,
@@ -46,6 +50,12 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.keybindings.compile().map_err(ConfigError::Binding)?;
+        if !self.window_management.valid() {
+            return Err(ConfigError::InvalidValue(
+                "master_ratio must be 0.05..0.95, master_count 1..256, workspace count 1..9",
+            ));
+        }
         if !(160..=16_384).contains(&self.window_width) {
             return Err(ConfigError::InvalidValue(
                 "window_width must be between 160 and 16384",
@@ -68,6 +78,8 @@ impl Config {
 /// Configuration parsing, validation, and I/O errors.
 #[derive(Debug, Error)]
 pub enum ConfigError {
+    #[error("invalid keybindings: {0}")]
+    Binding(String),
     /// The file could not be read.
     #[error("could not read configuration {path}: {source}")]
     Read {
@@ -107,6 +119,23 @@ mod tests {
             Config::parse("mystery = true"),
             Err(ConfigError::Parse(_))
         ));
+    }
+
+    #[test]
+    fn documented_example_and_layout_limits() {
+        let config = Config::parse(include_str!("../../../examples/tiling.toml")).unwrap();
+        assert_eq!(
+            config.window_management.default_layout,
+            crate::layout::Layout::MasterStack
+        );
+        for setting in [
+            "master_count=0",
+            "master_ratio=1.5",
+            "default_workspace_count=10",
+            "inner_gap=-1",
+        ] {
+            assert!(Config::parse(&format!("[window_management]\n{setting}")).is_err());
+        }
     }
 
     #[test]
