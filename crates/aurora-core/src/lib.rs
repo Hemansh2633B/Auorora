@@ -1,0 +1,4 @@
+//! Reusable, backend-independent Aurora types and window policy.
+
+pub mod config;
+pub mod desktop;

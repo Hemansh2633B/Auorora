@@ -6,7 +6,13 @@ Aurora aims to be lightweight, but Rust alone does not guarantee low memory use,
 
 The values below are **proposed engineering targets**. They are not measurements of the current repository or guarantees for future releases.
 
-## 2. Reference benchmark conditions
+## 2. Prototype baseline status (2026-12-11)
+
+No Aurora process could be built or started in the available sandbox; therefore PSS, RSS, idle CPU, startup time, output renderer at runtime, and connected client count are **not measured**. No value is inferred from the project's target bands below.
+
+Available environment context: Linux x86_64 kernel `6.1.158`; 2 visible Intel Xeon virtual CPUs reported at 2.60 GHz; approximately 3.85 GiB RAM; no `DISPLAY`, `WAYLAND_DISPLAY`, or `XDG_SESSION_TYPE`; and no GPU/driver model available. `rustc`, `cargo`, and `pkg-config` are absent. As a result, process-level `smaps_rollup` and idle CPU collection do not apply. The intended source backend is Winit + GLES/EGL; the actual renderer/GPU remains unknown until runtime validation. See [Implementation status](IMPLEMENTATION_STATUS.md).
+
+## 3. Reference benchmark conditions
 
 Every published result must state:
 
@@ -60,7 +66,7 @@ Do not count closed applications as part of idle persistent-process memory. Also
 
 Publish the metric name and scope. Never label a sum of process RSS as total desktop memory.
 
-## 4. Proposed responsiveness targets
+## 5. Proposed responsiveness targets
 
 | Metric | Initial target | Measurement note |
 |---|---:|---|

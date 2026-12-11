@@ -2,9 +2,9 @@
 
 ## 1. Current repository state
 
-The initial repository documentation is being established before the software workspace. At this stage, the Cargo workspace described in the architecture is proposed and may not exist yet.
+The two-crate Rust workspace contains `aurora-core` and a Smithay 0.7.0 nested compositor. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation on Ubuntu 24.04; `Cargo.lock` is committed. This sandbox does not have the Rust toolchain or a graphical host session, so local validation and interactive Wayland runtime testing are unavailable. See [Implementation status](IMPLEMENTATION_STATUS.md) for exact results and limitations.
 
-Do not assume a build command succeeds until its required manifest and crate have been added and the command has actually been run.
+Re-run the documented checks after code or dependency changes, and update the committed lockfile whenever dependency resolution changes.
 
 ## 2. Recommended development environment
 

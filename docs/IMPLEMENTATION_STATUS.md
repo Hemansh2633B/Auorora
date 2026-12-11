@@ -1,0 +1,98 @@
+# Implementation status: Aurora 0.0.1 prototype
+
+**Status date:** 2026-12-11
+
+**Overall:** the first Rust workspace and Smithay nested-compositor implementation are in place. GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) passed formatting, Clippy, workspace check, unit tests, and documentation. This sandbox has no Rust toolchain or graphical host session, so those checks were not run locally and interactive compositor behavior remains unverified. The nested-compositor milestone is not considered runtime-validated.
+
+## Implemented in the repository
+
+- Cargo workspace with only `aurora-core` and `aurora-compositor`.
+- Stable Rust toolchain policy, shared workspace lints, formatting conventions, and a GitHub Actions workflow.
+- `aurora-core`: validated TOML configuration, floating placement, and a unit-testable window lifecycle/focus model.
+- `aurora-compositor`: CLI, structured tracing, optional XDG config discovery, Smithay Wayland display, auto-selected runtime socket, `wl_compositor`, shared-memory buffers, XDG shell, `wl_output`, and `wl_seat` initialization.
+- Smithay Winit nested backend with GLES rendering of XDG toplevel surface trees, frame callback completion, initial configure, cascading placement, keyboard/pointer focus, button forwarding, a Ctrl+Q close request, a 32-window default resource cap, resize handling, and redraws driven by input/client changes rather than an unconditional render loop.
+- Calloop integration for the Wayland listener and display dispatch. Ctrl+C and the nested-window close path leave through normal Rust teardown, which drops the Wayland listening socket source.
+- Tests for configuration parsing/validation, floating geometry, and pure map/focus/unmap/close transitions.
+
+## Current architecture
+
+```text
+crates/
+├── aurora-core/
+│   └── src/{lib.rs,config.rs,desktop.rs}
+└── aurora-compositor/
+    └── src/{main.rs,cli.rs,state.rs,backend/{mod.rs,winit.rs}}
+```
+
+The compositor uses Smithay protocol state and handlers in `state.rs`; `backend/winit.rs` owns backend initialization, the calloop sources, surface-tree rendering, and frame callbacks. The compositor policy remains intentionally small. `aurora-core` contains pure types and tests; its general `WindowManager` model is not yet the compositor's complete authoritative state store.
+
+## Dependency versions and features
+
+- **Smithay 0.7.0** (`=0.7.0`), pinned to the published upstream release; that release's `Cargo.toml` declares Rust 1.80.1 minimum. The repository's supplied `smithay-master.zip` is a separate upstream working-tree snapshot at commit `18f064c34da9d5d4aa32f0ba44408e5934f2475c`; its manifest reports Rust 1.88, so it is cited as reference material, not the compiled dependency.
+- Selected Smithay features: `backend_winit`, `wayland_frontend`, `renderer_gl`; Smithay default features are disabled. This avoids the unneeded direct DRM/udev/libinput, Vulkan, XWayland, and multi-renderer paths.
+- `calloop 0.14`, `clap 4.5`, `ctrlc 3.4`, `tracing 0.1`, `tracing-subscriber 0.3`, `serde 1.0`, `toml 0.8`, `thiserror 2.0`; resolved transitive versions are recorded in the committed `Cargo.lock`.
+- No Tokio dependency.
+
+Smithay references checked against the v0.7.0 release and the supplied `smithay-master.zip` snapshot (upstream commit `18f064c34da9d5d4aa32f0ba44408e5934f2475c`): `examples/minimal.rs`, `anvil/README.md`, `anvil/src/winit.rs`, `anvil/src/state.rs`, and Smithay's feature declarations. Winit was chosen over Smithay's X11-specific backend because it can nest under either Wayland or X11 hosts and uses the upstream rendering pathway; it is the only advertised Aurora backend in this milestone. The Anvil implementation was used as an API and architecture reference, not copied as a compositor policy.
+
+## Native system dependencies
+
+Expected Linux development/runtime libraries for the selected Winit + GLES path:
+
+- `libwayland` and `libxkbcommon` development/runtime libraries.
+- EGL and OpenGL/GLES implementation (Mesa EGL/GL is suitable on common development systems).
+- Host window-system dependencies for Winit: X11/XCB and/or Wayland client libraries, as applicable to the target host session.
+- C toolchain and `pkg-config` for native Rust crate build scripts.
+
+The selected feature set does not enable Smithay's libinput/udev, libseat, GBM/DRM session, or XWayland paths. Distribution package names vary. The CI workflow installs the Ubuntu 24.04 build dependencies explicitly. This backend is unprivileged and does not acquire a physical DRM device.
+
+## Build, tests, and run
+
+Install stable Rust plus the native packages above, then:
+
+```sh
+cargo fmt --all -- --check
+cargo check --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p aurora-compositor -- --backend winit
+```
+
+Aurora must run from a graphical host session with `XDG_RUNTIME_DIR` set. It creates a `wayland-N` socket in that runtime directory and logs the socket name. In another terminal, connect a Wayland client to the logged socket, for example:
+
+```sh
+WAYLAND_DISPLAY=wayland-1 weston-terminal
+```
+
+Replace `wayland-1` with the actual logged name. `--config PATH` loads an explicit TOML file; otherwise `$XDG_CONFIG_HOME/aurora/config.toml` (or `$HOME/.config/aurora/config.toml`) is used if present. The initial config keys are `window_width`, `window_height`, and `max_windows`.
+
+The formatting, build, test, lint, and documentation checks were run by GitHub Actions on Ubuntu 24.04 using stable Rust; all passed in run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916). They could not be repeated locally in this sandbox because `rustc` and `cargo` are absent. The `cargo run` command above is a usage instruction, not a runtime verification result. The resolved `Cargo.lock` is committed. CI does not establish interactive operation inside a graphical host session.
+
+## Source-level behavior and limits
+
+Implemented paths: XDG toplevel creation/configure, client buffer commits using wl_shm, basic surface-tree rendering, multiple toplevel enumeration, client disconnect logging, keyboard event forwarding, simple pointer motion focus and button forwarding, window focus, and close requests. Surface placement uses a basic cascade. Frames are drawn when the prototype marks the scene dirty; the current renderer redraws the full nested output for each such frame.
+
+Not implemented or not validated: popup rendering/grabs, `wl_data_device` clipboard and drag/drop, DMA-BUF, layer-shell, presentation feedback, viewporter/fractional scaling, output management, real physical input discovery, movement/resize gestures, tiling/workspaces, XWayland, direct DRM/KMS, multi-output, crash/recovery soak tests, and distribution packaging. The pointer hit test and focus policy are deliberately simplistic. No ordinary client has yet been launched against the compositor in this environment.
+
+## Build/test/runtime verification
+
+| Check | Result |
+|---|---|
+| `cargo fmt --all -- --check` | Passed in GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) |
+| `cargo check --workspace --all-targets` | Passed in the same CI run |
+| `cargo test --workspace` | Passed in the same CI run |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed in the same CI run |
+| `cargo doc --workspace --no-deps` | Passed in the same CI run |
+| Wayland client connection and surface display | Not run: no graphical host session available |
+| Local checks in this sandbox | Not run: `cargo` and `rustc` are not installed |
+| Performance measurements | Not run; no claims made |
+
+## Performance baseline
+
+No Aurora process could be started, so compositor PSS, RSS, idle CPU, startup time, rendering backend at runtime, and connected-client count are **not measured**. No final desktop memory target is claimed.
+
+Available sandbox context only: Linux x86_64, kernel `6.1.158`, two visible Intel Xeon virtual CPUs reported at 2.60 GHz, approximately 3.85 GiB RAM, no `DISPLAY`/`WAYLAND_DISPLAY`/`XDG_SESSION_TYPE`, and no GPU model/driver information returned by the available PCI query. Because there is no compositor process, `/proc/<PID>/smaps_rollup` and idle CPU measurements do not apply. Runtime backend intended by source: Smithay Winit with GLES/EGL; selected host renderer/GPU is unknown until launched.
+
+## Next recommended milestone
+
+Next, validate the Winit backend in a graphical host session with at least two real Wayland clients; exercise map/unmap, focus, Ctrl+Q, buffer lifetime, and socket teardown/restart. Then record actual memory/startup/CPU measurements under the documented methodology. Only then treat M1 as accepted and proceed toward more complete window policy.

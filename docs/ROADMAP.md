@@ -6,6 +6,8 @@ This roadmap is a proposed sequence, not a schedule commitment. Week counts are 
 
 The governing rule is **one stable vertical slice at a time**. Do not begin a broad shell feature set while the compositor cannot reliably manage ordinary application windows.
 
+**Current progress (2026-12-11):** M0 workspace/tooling/CI and the first M1 nested-compositor implementation are present. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation. Interactive runtime validation with Wayland clients is still outstanding, so M1 remains in progress, not accepted. See [Implementation status](IMPLEMENTATION_STATUS.md).
+
 ## Milestone overview
 
 | Milestone | Indicative period | Outcome |

@@ -1,0 +1,119 @@
+//! Small, validated configuration foundation used by the compositor.
+
+use std::{fs, path::Path};
+
+use serde::Deserialize;
+use thiserror::Error;
+
+/// First-boot-safe compositor configuration.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    /// Suggested initial client toplevel width in logical pixels.
+    pub window_width: u32,
+    /// Suggested initial client toplevel height in logical pixels.
+    pub window_height: u32,
+    /// Maximum number of client toplevels the first prototype will track.
+    pub max_windows: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            window_width: 960,
+            window_height: 640,
+            max_windows: 32,
+        }
+    }
+}
+
+impl Config {
+    /// Parse and validate TOML configuration text.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(text)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Read configuration from a file and validate it.
+    pub fn read(path: &Path) -> Result<Self, ConfigError> {
+        let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text)
+    }
+
+    /// Reject values that would create unusable or unbounded prototype state.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        if !(160..=16_384).contains(&self.window_width) {
+            return Err(ConfigError::InvalidValue(
+                "window_width must be between 160 and 16384",
+            ));
+        }
+        if !(120..=16_384).contains(&self.window_height) {
+            return Err(ConfigError::InvalidValue(
+                "window_height must be between 120 and 16384",
+            ));
+        }
+        if !(1..=256).contains(&self.max_windows) {
+            return Err(ConfigError::InvalidValue(
+                "max_windows must be between 1 and 256",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Configuration parsing, validation, and I/O errors.
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    /// The file could not be read.
+    #[error("could not read configuration {path}: {source}")]
+    Read {
+        /// Configuration file path.
+        path: std::path::PathBuf,
+        /// Underlying file error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// TOML syntax or deserialization failed.
+    #[error("invalid TOML configuration: {0}")]
+    Parse(#[from] toml::de::Error),
+    /// A parsed field falls outside its accepted range.
+    #[error("invalid configuration: {0}")]
+    InvalidValue(&'static str),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, ConfigError};
+
+    #[test]
+    fn defaults_are_valid_and_missing_keys_are_filled() {
+        let config = Config::parse("window_width = 1200\n").unwrap();
+        assert_eq!(config.window_width, 1200);
+        assert_eq!(config.window_height, 640);
+        assert_eq!(config.max_windows, 32);
+    }
+
+    #[test]
+    fn invalid_ranges_and_unknown_keys_are_rejected() {
+        assert!(matches!(
+            Config::parse("window_width = 20"),
+            Err(ConfigError::InvalidValue(_))
+        ));
+        assert!(matches!(
+            Config::parse("mystery = true"),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_toml_returns_a_typed_error() {
+        assert!(matches!(
+            Config::parse("window_width = ["),
+            Err(ConfigError::Parse(_))
+        ));
+    }
+}

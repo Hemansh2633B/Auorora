@@ -4,6 +4,8 @@
 
 Aurora is Wayland-first. The first target is a Linux user session on Fedora, followed by additional distributions once package dependencies and system integrations are documented.
 
+The nested Smithay/Winit compositor passes CI compilation and unit tests, but has not yet been runtime-validated with a Wayland client. No GPU or host-session combination is currently claimed as tested; consult [Implementation status](IMPLEMENTATION_STATUS.md) for verification details.
+
 Do not advertise hardware or application support until it has been tested and recorded.
 
 ## 2. Wayland protocol priorities
