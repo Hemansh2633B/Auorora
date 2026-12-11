@@ -6,7 +6,7 @@ Aurora is a modular desktop environment for Linux, built around a purpose-built 
 
 > **Project status: early implementation (0.0.1 prototype)**
 >
-> The repository now contains a two-crate Rust workspace and a source implementation of a Smithay-based nested compositor. The workspace and compositor have not yet been compiled or exercised in this environment because Rust/Cargo and a graphical host session are unavailable. Treat the compositor as an unverified prototype, not a usable desktop release. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for exact verification results and limitations.
+> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) passed formatting, Clippy, workspace compilation, unit tests, and documentation. The compositor has not yet been exercised interactively with a Wayland client in a graphical host session; it remains an early prototype, not a usable desktop release. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
 
 ## Build and run the prototype
 
@@ -97,9 +97,9 @@ The initial target is an idle session with a combined persistent-process proport
 
 ## Upstream references
 
-- [Smithay](https://github.com/Smithay/smithay) — Rust building blocks for Wayland compositors.
-- [Smithay documentation](https://docs.rs/smithay/latest/smithay/) — compositor APIs.
-- [Smithay Anvil](https://github.com/Smithay/smithay/tree/master/anvil) — feature-rich reference compositor.
+- [Smithay v0.7.0 source](https://github.com/Smithay/smithay/tree/v0.7.0) — upstream Rust building blocks used by Aurora’s compositor; pinned in `crates/aurora-compositor/Cargo.toml`.
+- [Smithay v0.7.0 API documentation](https://docs.rs/smithay/0.7.0/smithay/) — version-matched compositor APIs.
+- [Smithay Anvil at v0.7.0](https://github.com/Smithay/smithay/tree/v0.7.0/anvil) — upstream reference compositor consulted for backend and API patterns; Aurora’s window policy is its own.
 - [Smithay Client Toolkit](https://github.com/Smithay/client-toolkit) — utilities for Wayland clients.
 - [SCTK layer-shell documentation](https://docs.rs/smithay-client-toolkit/latest/smithay_client_toolkit/shell/index.html) — desktop surfaces such as panels and backgrounds.
 - [Iced](https://github.com/iced-rs/iced) — candidate Rust GUI toolkit for conventional applications.

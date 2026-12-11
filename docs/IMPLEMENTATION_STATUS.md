@@ -2,7 +2,7 @@
 
 **Status date:** 2026-12-11
 
-**Overall:** first Rust workspace and a Smithay nested-compositor implementation have been added, but this sandbox has no Rust toolchain or graphical host session. Compilation, automated tests, and runtime behavior therefore remain unverified. This is source-level implementation status, not a claim that the definition of done has been validated.
+**Overall:** the first Rust workspace and Smithay nested-compositor implementation are in place. GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) passed formatting, Clippy, workspace check, unit tests, and documentation. This sandbox has no Rust toolchain or graphical host session, so those checks were not run locally and interactive compositor behavior remains unverified. The nested-compositor milestone is not considered runtime-validated.
 
 ## Implemented in the repository
 
@@ -28,9 +28,9 @@ The compositor uses Smithay protocol state and handlers in `state.rs`; `backend/
 
 ## Dependency versions and features
 
-- **Smithay 0.7.0** (`=0.7.0`), upstream stable release tag verified from the Smithay GitHub repository on 2026-12-11; upstream `Cargo.toml` declares Rust 1.80.1 minimum.
+- **Smithay 0.7.0** (`=0.7.0`), pinned to the upstream release tag; upstream `Cargo.toml` declares Rust 1.80.1 minimum.
 - Selected Smithay features: `backend_winit`, `wayland_frontend`, `renderer_gl`; Smithay default features are disabled. This avoids the unneeded direct DRM/udev/libinput, Vulkan, XWayland, and multi-renderer paths.
-- `calloop 0.14`, `clap 4.5`, `ctrlc 3.4`, `tracing 0.1`, `tracing-subscriber 0.3`, `serde 1.0`, `toml 0.8`, `thiserror 2.0` (manifest version ranges; no resolved lockfile was generated in this environment).
+- `calloop 0.14`, `clap 4.5`, `ctrlc 3.4`, `tracing 0.1`, `tracing-subscriber 0.3`, `serde 1.0`, `toml 0.8`, `thiserror 2.0`; resolved transitive versions are recorded in the committed `Cargo.lock`.
 - No Tokio dependency.
 
 Smithay references checked against the tagged upstream source: `examples/minimal.rs`, `anvil/README.md`, `anvil/src/winit.rs`, `anvil/src/state.rs`, and the Smithay 0.7.0 feature declarations. Winit was chosen over Smithay's X11-specific backend because the Winit backend can nest under either Wayland or X11 hosts and uses the same upstream-rendering pathway; it is the only advertised Aurora backend in this milestone. The Anvil implementation was used as an API and architecture reference, not copied as a compositor policy.
@@ -66,7 +66,7 @@ WAYLAND_DISPLAY=wayland-1 weston-terminal
 
 Replace `wayland-1` with the actual logged name. `--config PATH` loads an explicit TOML file; otherwise `$XDG_CONFIG_HOME/aurora/config.toml` (or `$HOME/.config/aurora/config.toml`) is used if present. The initial config keys are `window_width`, `window_height`, and `max_windows`.
 
-The commands above are instructions, **not results**. In this sandbox they could not be run because `rustc`, `cargo`, and `pkg-config` are absent. No `Cargo.lock` could be resolved or committed here; generate and commit it after running Cargo in a Rust-enabled environment.
+The formatting, build, test, lint, and documentation checks were run by GitHub Actions on Ubuntu 24.04 using stable Rust; all passed in run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916). They could not be repeated locally in this sandbox because `rustc` and `cargo` are absent. The `cargo run` command above is a usage instruction, not a runtime verification result. The resolved `Cargo.lock` is committed. CI does not establish interactive operation inside a graphical host session.
 
 ## Source-level behavior and limits
 
@@ -78,12 +78,14 @@ Not implemented or not validated: popup rendering/grabs, `wl_data_device` clipbo
 
 | Check | Result |
 |---|---|
-| `cargo fmt --all -- --check` | Not run: `cargo` is not installed |
-| `cargo check --workspace` | Not run: `cargo` is not installed |
-| `cargo test --workspace` | Not run: `cargo` is not installed |
-| `cargo clippy --workspace --all-targets -- -D warnings` | Not run: `cargo` is not installed |
-| Wayland client connection and surface display | Not run: no compositor host session or Rust toolchain |
-| CI workflow | Added, not executed from this sandbox |
+| `cargo fmt --all -- --check` | Passed in GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) |
+| `cargo check --workspace --all-targets` | Passed in the same CI run |
+| `cargo test --workspace` | Passed in the same CI run |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed in the same CI run |
+| `cargo doc --workspace --no-deps` | Passed in the same CI run |
+| Wayland client connection and surface display | Not run: no graphical host session available |
+| Local checks in this sandbox | Not run: `cargo` and `rustc` are not installed |
+| Performance measurements | Not run; no claims made |
 
 ## Performance baseline
 
@@ -93,4 +95,4 @@ Available sandbox context only: Linux x86_64, kernel `6.1.158`, two visible Inte
 
 ## Next recommended milestone
 
-First install the supported Rust/native build dependencies, resolve and commit `Cargo.lock`, then run formatting/check/test/clippy/CI and fix every compile/API issue against Smithay 0.7.0. After that, validate the Winit backend in a graphical host session with at least two real Wayland clients; exercise map/unmap, focus, Ctrl+Q, buffer lifetime, socket teardown/restart, and record actual memory/startup/CPU measurements. Only then treat M1 as accepted and proceed toward more complete window policy.
+Next, validate the Winit backend in a graphical host session with at least two real Wayland clients; exercise map/unmap, focus, Ctrl+Q, buffer lifetime, and socket teardown/restart. Then record actual memory/startup/CPU measurements under the documented methodology. Only then treat M1 as accepted and proceed toward more complete window policy.

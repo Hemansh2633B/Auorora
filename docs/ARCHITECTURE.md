@@ -4,7 +4,7 @@
 
 Aurora is intended to be a complete Linux desktop environment written primarily in Rust. The design is Wayland-first and uses Smithay as a compositor building-block library.
 
-This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace now has `aurora-core` and a source implementation of `aurora-compositor` using Smithay 0.7.0's Winit nested backend and calloop. That source has not yet been compiled or run in this environment; see [Implementation status](IMPLEMENTATION_STATUS.md) for verified facts, limitations, and the exact API/release research performed. Do not interpret the proposed component model or repository tree below as implemented.
+This document describes Aurora's target architecture; most components remain planned. The initial Rust workspace has `aurora-core` and `aurora-compositor`, using Smithay 0.7.0's Winit nested backend and calloop. CI has passed formatting, Clippy, workspace compilation, unit tests, and documentation; interactive compositor behavior has not yet been validated with a real Wayland client. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact verification and current limitations. Do not interpret the proposed component model or repository tree below as implemented.
 
 ## 2. Architectural principles
 

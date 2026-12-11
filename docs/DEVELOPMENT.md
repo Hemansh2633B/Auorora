@@ -2,9 +2,9 @@
 
 ## 1. Current repository state
 
-A two-crate Rust workspace now exists with `aurora-core` and a source-level Smithay 0.7.0 nested compositor. The compositor and CI have not been built or run in the current sandbox: Rust/Cargo, pkg-config, native Wayland development packages, and a graphical host session are absent. See [Implementation status](IMPLEMENTATION_STATUS.md) for the exact environment, dependency selection, unexecuted checks, and current limitations.
+The two-crate Rust workspace contains `aurora-core` and a Smithay 0.7.0 nested compositor. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation on Ubuntu 24.04; `Cargo.lock` is committed. This sandbox does not have the Rust toolchain or a graphical host session, so local validation and interactive Wayland runtime testing are unavailable. See [Implementation status](IMPLEMENTATION_STATUS.md) for exact results and limitations.
 
-Do not assume a build command succeeds until it has actually been run in a Rust-enabled environment. Generate and commit Cargo.lock there.
+Re-run the documented checks after code or dependency changes, and update the committed lockfile whenever dependency resolution changes.
 
 ## 2. Recommended development environment
 
