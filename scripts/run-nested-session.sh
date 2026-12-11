@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 args=()
 if [[ $# == 2 && $1 == --config ]]; then args=(--config "$2"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
-cargo build --locked -p aurora-compositor -p aurora-shell
+cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell
 umask 077
 parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
 work=$(mktemp -d -- "$parent/aurora-preview.XXXXXXXX")
