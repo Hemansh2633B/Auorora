@@ -262,6 +262,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     if !ready {
                         return Err(reason.into());
                     }
+                    state.revert_display();
                     let gone = state.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
                     for id in gone {
                         state.withdraw(id);
@@ -274,7 +275,13 @@ pub fn run(config: Config) -> NativeResult<()> {
             if let Some(g) = card.as_mut() {
                 for (c, meta) in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
-                        h.finish(started.elapsed(), meta)?;
+                        if let Err(err) = h.finish(started.elapsed(), meta) {
+                            if state.revert_display() {
+                                e.reopen = true;
+                                break;
+                            }
+                            return Err(err);
+                        }
                     }
                 }
                 if !g.heads.is_empty() && g.heads.values().all(|h| h.last_flip.is_some()) {
@@ -323,7 +330,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         e.rescan = false;
-        let retry = e.reopen;
+        let retry = e.reopen || state.displays.recreate;
         drop(e);
         if measure {
             let counts = clients

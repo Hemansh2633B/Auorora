@@ -376,3 +376,48 @@ impl AppState {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn preview_faults_without_a_device_or_clock_sleep() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut s = AppState::new(
+            d.handle(),
+            Config::default(),
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        let try_two = "try aurora-0 1 800x600@60000 2 0 0 Normal";
+        assert_eq!(s.display_command(try_two).as_deref(), Some("stale"));
+        s.display_command("list").unwrap();
+        for bad in [
+            "try absent 1 800x600@60000 2 0 0 Normal",
+            "try aurora-0 0 800x600@60000 1 0 0 Normal",
+            "try aurora-0 1 800x600@60001 2 0 0 Normal",
+            "try aurora-0 1 800x600@60000 5 0 0 Normal",
+            "try aurora-0 1 800x600@60000 1 0 0 Sideways",
+        ] {
+            assert!(s.display_command(bad).is_none(), "{bad}");
+        }
+        assert_eq!(s.display_command(try_two).as_deref(), Some("preview 1"));
+        assert!(s.display_command("keep 1").is_none());
+        s.displays.preview.as_mut().unwrap().deadline = Instant::now();
+        s.check_display_timeout();
+        assert_eq!(s.config.outputs.scale, 1);
+        s.display_command("list").unwrap();
+        assert_eq!(s.display_command(try_two).as_deref(), Some("preview 2"));
+        s.display_presented();
+        assert!(s.display_command("keep 1").is_none());
+        assert_eq!(s.display_command("keep 2").as_deref(), Some("kept"));
+        assert_eq!(s.config.outputs.scale, 2);
+        s.display_command("list").unwrap();
+        s.resize_output((1024, 768));
+        assert_eq!(s.display_command(try_two).as_deref(), Some("stale"));
+    }
+}
