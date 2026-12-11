@@ -2,6 +2,9 @@ max_windows = 32
 [outputs]
 # A pair of independent wl_outputs inside ONE Winit host window (not DRM).
 virtual_pair = true
+layout = "horizontal" # or "vertical"
+primary_percent = 50
+# secondary_scale = 2 # optional; otherwise inherits scale
 scale = 1
 orientation = "normal"
 primary_name = "aurora-0"

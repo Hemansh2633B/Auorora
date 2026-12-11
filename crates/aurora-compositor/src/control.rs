@@ -51,13 +51,16 @@ impl Control {
         handle.insert_source(
             Generic::new(ctl.socket.try_clone()?, Interest::READ, Mode::Level),
             move |_, sock, state| {
-                let mut buf = [0u8; 128];
+                let mut buf = [0u8; 129];
                 for _ in 0..16 {
                     let (n, addr) = match sock.recv_from(&mut buf) {
                         Ok(v) => v,
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                         Err(e) => return Err(e),
                     };
+                    if n == buf.len() {
+                        continue;
+                    }
                     let Some(peer) = addr.as_pathname() else {
                         continue;
                     };

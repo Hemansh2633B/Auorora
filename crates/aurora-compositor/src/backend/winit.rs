@@ -176,16 +176,17 @@ fn render_frame(
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
 
+    let scene = state.scene();
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =
             Vec::new();
-        for (_, _, surface, placement, r) in state.scene() {
+        for (_, _, surface, placement, r) in &scene {
             let clip = Rectangle::new((r.x, r.y).into(), (r.width as i32, r.height as i32).into());
             elements.extend(
                 render_elements_from_surface_tree::<_, WaylandSurfaceRenderElement<GlesRenderer>>(
                     renderer,
-                    &surface,
+                    surface,
                     (placement.x, placement.y),
                     1.0,
                     1.0,
@@ -214,7 +215,7 @@ fn render_frame(
     backend
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
-    for (_, id, surface, _, _) in state.scene() {
+    for (_, id, surface, _, _) in scene {
         let output = &state.monitors[&id].output;
         send_frames_surface_tree(&surface, output, elapsed, None, |s, _| {
             submitted.contains(&Id::from(s)).then(|| output.clone())

@@ -64,7 +64,7 @@ use tracing::{info, warn};
 /// Per-client compositor bookkeeping required by Smithay's compositor protocol handler.
 #[derive(Default)]
 pub struct ClientState {
-    pub(crate) surfaces: std::sync::atomic::AtomicUsize,
+    pub(crate) surfaces: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     compositor: CompositorClientState,
 }
 
@@ -601,6 +601,11 @@ impl CompositorHandler for AppState {
     fn new_surface(&mut self, s: &WlSurface) {
         if let Some(c) = s.client() {
             if let Some(data) = c.get_data::<ClientState>() {
+                with_states(s, |states| {
+                    states
+                        .data_map
+                        .insert_if_missing_threadsafe(|| data.surfaces.clone())
+                });
                 if data
                     .surfaces
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -624,6 +629,25 @@ impl CompositorHandler for AppState {
         if let Some(p) = self.popups.find_popup(&root) {
             if let Ok(s) = smithay::desktop::find_popup_root_surface(&p) {
                 root = s;
+            }
+        }
+        if smithay::wayland::compositor::get_parent(surface).is_some() {
+            let out = self
+                .id_for(&root)
+                .filter(|w| {
+                    self.windows
+                        .get(*w)
+                        .is_ok_and(|p| p.0 == WindowState::Mapped)
+                })
+                .and_then(|w| self.windows.output(w).ok().flatten())
+                .or_else(|| {
+                    self.layers
+                        .iter()
+                        .find(|l| l.live && l.role.wl_surface() == &root)
+                        .map(|l| l.output)
+                });
+            if let Some(out) = out {
+                self.enter_output(out, surface);
             }
         }
         self.dirty |= self
@@ -743,12 +767,14 @@ impl CompositorHandler for AppState {
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
-        if let Some(c) = surface.client() {
-            if let Some(data) = c.get_data::<ClientState>() {
-                data.surfaces
-                    .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        with_states(surface, |states| {
+            if let Some(n) = states
+                .data_map
+                .get::<std::sync::Arc<std::sync::atomic::AtomicUsize>>()
+            {
+                n.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
             }
-        }
+        });
         self.mapped_popups.retain(|s| s != surface);
         self.remove_root(surface);
     }

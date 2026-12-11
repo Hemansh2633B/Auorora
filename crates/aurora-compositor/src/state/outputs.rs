@@ -53,28 +53,39 @@ impl AppState {
         if let Some(id) = self.dragging {
             self.cancel_drag(id)
         }
-        let pair = self.pair && size.0 >= 2;
-        let n = if pair { 2 } else { 1 };
+        let axis = self.config.outputs.layout;
+        let regions = axis.regions(
+            Rect {
+                x: 0,
+                y: 0,
+                width: size.0 as u32,
+                height: size.1 as u32,
+            },
+            self.pair,
+            self.config.outputs.primary_percent,
+        );
         let ids = self.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
-        if ids.len() > n {
+        if ids.len() > regions.len() {
             self.withdraw(ids[1]);
         }
-        let w = size.0 / n as i32;
-        let mut indices = (0..n).collect::<Vec<_>>();
-        if ids.len() == 2 && w as u32 > self.topology.get(ids[0]).unwrap().bounds.width {
+        let mut indices = (0..regions.len()).collect::<Vec<_>>();
+        if ids.len() == 2
+            && axis.extent(regions[0]) > axis.extent(self.topology.get(ids[0]).unwrap().bounds)
+        {
             indices.reverse();
         }
         for i in indices {
-            let x = if i == 0 { 0 } else { w };
-            let width = if i + 1 == n { size.0 - x } else { w };
-            let r = Rect {
-                x,
-                y: 0,
-                width: width as u32,
-                height: size.1 as u32,
+            let r = regions[i];
+            let scale = if i == 1 {
+                self.config
+                    .outputs
+                    .secondary_scale
+                    .unwrap_or(self.config.outputs.scale)
+            } else {
+                self.config.outputs.scale
             };
             if let Some(id) = ids.get(i) {
-                if let Err(e) = self.topology.update(*id, r, self.config.outputs.scale) {
+                if let Err(e) = self.topology.update(*id, r, scale) {
                     warn!(%e,"output resize rejected");
                     continue;
                 }
@@ -87,7 +98,7 @@ impl AppState {
                         self.config.outputs.secondary_name.clone()
                     },
                     r,
-                    self.config.outputs.scale,
+                    scale,
                 ) {
                     Ok(id) => self.publish(id),
                     Err(e) => warn!(%e,"output registration rejected"),
@@ -112,14 +123,24 @@ impl AppState {
         if self.launcher == Some(id) {
             self.launcher = None
         }
-        self.layers.retain(|l| {
-            if l.output == id {
-                l.role.send_close();
-                false
-            } else {
-                true
+        let closing = self
+            .layers
+            .iter()
+            .filter(|l| l.output == id)
+            .map(|l| l.role.clone())
+            .collect::<Vec<_>>();
+        for role in closing {
+            let s = role.wl_surface();
+            if let Some(o) = self.monitors.get(&id) {
+                leave_tree(&o.output, s);
+                for (p, _) in PopupManager::popups_for_surface(s) {
+                    leave_tree(&o.output, p.wl_surface());
+                }
             }
-        });
+            self.dismiss_descendants(s);
+            role.send_close();
+        }
+        self.layers.retain(|l| l.output != id);
         let ids = self.windows.members_on(Some(id));
         for w in ids {
             self.move_to(w, fallback);

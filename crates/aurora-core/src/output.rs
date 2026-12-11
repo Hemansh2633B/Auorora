@@ -25,6 +25,53 @@ pub enum Orientation {
     Inverted,
     Left,
 }
+/// Deployment of the virtual connectors on a single upright Winit canvas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Axis {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+impl Axis {
+    pub fn extent(self, r: Rect) -> u32 {
+        match self {
+            Self::Horizontal => r.width,
+            Self::Vertical => r.height,
+        }
+    }
+    pub fn regions(self, canvas: Rect, pair: bool, percent: u8) -> Vec<Rect> {
+        let e = self.extent(canvas);
+        if !pair || e < 2 {
+            return vec![canvas];
+        }
+        let cut = ((u64::from(e) * u64::from(percent) / 100) as u32).clamp(1, e - 1);
+        match self {
+            Self::Horizontal => vec![
+                Rect {
+                    width: cut,
+                    ..canvas
+                },
+                Rect {
+                    x: canvas.x + cut as i32,
+                    width: e - cut,
+                    ..canvas
+                },
+            ],
+            Self::Vertical => vec![
+                Rect {
+                    height: cut,
+                    ..canvas
+                },
+                Rect {
+                    y: canvas.y + cut as i32,
+                    height: e - cut,
+                    ..canvas
+                },
+            ],
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct Monitor {
     pub name: String,

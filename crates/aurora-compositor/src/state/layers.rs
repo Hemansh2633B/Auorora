@@ -124,6 +124,7 @@ impl AppState {
         for id in ids {
             let bounds = self.topology.get(id).unwrap().local();
             let mut work = bounds;
+            let mut moved = Vec::new();
             for exclusive in [true, false] {
                 for l in self
                     .layers
@@ -144,6 +145,9 @@ impl AppState {
                         zone,
                         l.live,
                     );
+                    if l.live && l.rect != r {
+                        moved.push(l.role.wl_surface().clone());
+                    }
                     l.rect = r;
                     l.role.with_pending_state(|s| {
                         s.size = Some((r.width as i32, r.height as i32).into())
@@ -154,6 +158,9 @@ impl AppState {
                         l.role.send_pending_configure();
                     }
                 }
+            }
+            for root in moved {
+                self.reactive_popups(&root);
             }
             if self.topology.set_work(id, work) == Ok(true) {
                 self.area_changed(id)

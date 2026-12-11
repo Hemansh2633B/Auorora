@@ -38,6 +38,9 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
+    pub layout: crate::output::Axis,
+    pub primary_percent: u8,
+    pub secondary_scale: Option<u8>,
     pub orientation: crate::output::Orientation,
     pub primary_name: String,
     pub secondary_name: String,
@@ -47,6 +50,9 @@ pub struct OutputConfig {
 impl Default for OutputConfig {
     fn default() -> Self {
         Self {
+            layout: Default::default(),
+            primary_percent: 50,
+            secondary_scale: None,
             orientation: Default::default(),
             primary_name: "aurora-0".into(),
             secondary_name: "aurora-1".into(),
@@ -105,6 +111,16 @@ impl Config {
         {
             return Err(ConfigError::InvalidValue(
                 "scale 1..4, panel_height 24..64, colors 0..0xffffff",
+            ));
+        }
+        if !(10..=90).contains(&self.outputs.primary_percent)
+            || self
+                .outputs
+                .secondary_scale
+                .is_some_and(|v| !(1..=4).contains(&v))
+        {
+            return Err(ConfigError::InvalidValue(
+                "primary_percent 10..90, secondary_scale 1..4",
             ));
         }
         if [&self.outputs.primary_name, &self.outputs.secondary_name]

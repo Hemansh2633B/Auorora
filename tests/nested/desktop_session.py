@@ -285,7 +285,11 @@ def run(stack, work, binary, runtime, start, until, quiet):
         flush=True,
     )
     scaled = work / "scaled.toml"
-    scaled.write_text(config.read_text().replace("scale = 1", "scale = 2"))
+    scaled.write_text(
+        config.read_text()
+        .replace("scale = 1", "scale = 2")
+        .replace('layout = "horizontal"', 'layout = "vertical"')
+    )
     comp, restarted_log = start(
         stack, "restarted-desktop", [binary, "--config", scaled], os.environ.copy()
     )
@@ -293,7 +297,10 @@ def run(stack, work, binary, runtime, start, until, quiet):
         "new compositor accepted reconnecting shell",
         lambda: "Wayland client connected" in restarted_log.read_text(),
     )
-    wait("shell reconnects to restarted compositor", panels)
+    wait(
+        "two stacked scale-two outputs after reconnect",
+        lambda: px(3, 4) == panel and px(3, 404) == panel and px(3, 442) == bg,
+    )
     shell.send_signal(signal.SIGINT)
     assert shell.wait(timeout=5) == 0
     comp.send_signal(signal.SIGINT)
