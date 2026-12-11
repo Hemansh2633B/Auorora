@@ -4,9 +4,9 @@
 
 Aurora is a modular desktop environment for Linux, built around a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and native utilities.
 
-> **Project status: early implementation (0.0.3 nested prototype)**
+> **Project status: early implementation (0.0.4 nested prototype)**
 >
-> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. It supports nested XDG popup trees, Super+left move, Super+right resize, and client fullscreen/maximize requests. [Compositor testing](docs/COMPOSITOR_TESTING.md) describes the native-client checks and their framebuffer evidence. This remains an early prototype, not a desktop login session. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
+> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. It supports floating, master-stack and monocle layouts on nine persistent workspaces, plus XDG popup trees and interactive move/resize. Press **Super+Space** to change layout and **Super+1–9** to switch workspaces. See [Window management](docs/WINDOW_MANAGEMENT.md) for bindings and a tiling configuration. [Compositor testing](docs/COMPOSITOR_TESTING.md) describes the native-client checks and their framebuffer evidence. This remains an early prototype, not a desktop login session. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
 
 ## Build and run the prototype
 

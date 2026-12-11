@@ -1,4 +1,4 @@
-# Testing the nested compositor (0.0.3)
+# Testing the nested compositor (0.0.4)
 
 ## Reproduce CI
 
@@ -19,7 +19,7 @@ RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 PYTHON=/usr/bin/python3 scripts/test-nested-compositor.sh
 ```
 
-No existing `DISPLAY`, physical GPU, login session, or Weston **server** is required. `xvfb-run` supplies a private 1280×800 X server with X authority; Winit opens its host window there. The script builds with `Cargo.lock`, generates stable XDG C bindings with `wayland-scanner`, creates a mode-0700 temporary runtime directory and unsets the parent Wayland connection. All application processes connect to the socket found in that directory, **not to X11**. `PYTHON` selects a Python with Pillow's X11 capture support. CI runs two complete rounds (`AURORA_SMOKE_ROUNDS=2`); locally the default is one. Each round includes a restart, and a failure aborts rather than being retried. The probe uses Linux `memfd_create`.
+No existing `DISPLAY`, physical GPU, login session, or Weston **server** is required. `xvfb-run` supplies a private 1280×800 X server with X authority; Winit opens its host window there. The script builds with `Cargo.lock`, generates stable XDG C bindings with `wayland-scanner`, creates a mode-0700 temporary runtime directory and unsets the parent Wayland connection. All application processes connect to the socket found in that directory, **not to X11**. `PYTHON` selects a Python with Pillow's X11 capture support. CI runs two complete rounds (`AURORA_SMOKE_ROUNDS=2`); locally the default is one. Each floating/popup round includes a restart. A separate workspace scenario then uses a fresh compositor with up to ten distinct SHM clients. A failure aborts rather than being retried. The probe uses Linux `memfd_create`.
 
 ## What the test observes
 
@@ -35,6 +35,10 @@ No existing `DISPLAY`, physical GPU, login session, or Weston **server** is requ
 | Quiescence and teardown | Compare submitted-frame log counts across a quiet interval. Verify normal role destruction, abrupt disconnect, reuse of window slots, SIGINT exit status, removal of socket **and lock before deleting the directory**, and a fresh launch on the same runtime directory. |
 
 The driver waits on protocol output and sampled RGB values rather than treating a delay or the presence of a socket as success. Timeouts identify the missing condition. X input is injected only into the isolated host. The probe and server are supervised with bounded waits; subprocess groups, X authority and temporary files are cleaned on exit. Performance samples are diagnostics, not pass/fail budgets; see [Performance](PERFORMANCE.md).
+
+## Workspace scenario
+
+`tests/nested/workspaces.py` checks tile and gap pixels, monocle visibility, floating restore, reordering a popup parent and switching with an active grab or drag. It moves a distinct client through the numbered destinations, verifies inactive commits do not redraw the active scene, and destroys/disconnects inactive clients before returning. A delayed acknowledgment, a delayed content commit and an oversized client minimum exercise geometry negotiation separately. The `workspace metrics` notice reports `/proc` samples, frame submission times for one/five/ten clients, and aggregate configure rates. See [Window management](WINDOW_MANAGEMENT.md) for the exact bindings.
 
 ## Manual exercise and debugging
 

@@ -1,4 +1,10 @@
-# Implementation status: Aurora 0.0.3
+# Implementation status: Aurora 0.0.4
+
+**Verified 2026-12-11:** [PR CI run 48769902489](https://github.com/Hemansh2633B/Auorora/actions/runs/48769902489) passed at implementation revision `d89124f`: formatting, Clippy, workspace check, unit tests, rustdoc, two rounds of floating/popup regressions and a ten-client workspace scenario with host framebuffer checks. Tests ran on Ubuntu 24.04 with Xvfb and Mesa llvmpipe.
+
+The nested compositor now manages nine numbered workspaces with independent floating, master-stack or monocle layouts. Keyboard actions switch, send/follow, navigate, reorder and toggle modes. Layout cells, client configure sizes and committed content dimensions are distinct; tile cropping uses the same bounds for rendering and input. See [Window management](WINDOW_MANAGEMENT.md) and [Performance](PERFORMANCE.md).
+
+## Historical milestone: Aurora 0.0.3
 
 **Verified 2026-12-11:** [PR check 48766855058](https://github.com/Hemansh2633B/Auorora/actions/runs/48766855058) passed formatting, Clippy with warnings denied, all-targets check, unit tests, rustdoc and two full nested runtime rounds for `6cc3672`. This was a software-rendered Ubuntu runner, not the development sandbox.
 
