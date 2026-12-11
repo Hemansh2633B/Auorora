@@ -6,6 +6,7 @@ import subprocess
 import time
 
 from gi.repository import Gio, GLib
+import pyatspi
 
 front = 'org.freedesktop.portal.Desktop'
 backend = 'org.freedesktop.impl.portal.desktop.aurora'
@@ -49,13 +50,14 @@ def window():
 
 def request():
     handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', 'OpenFile',
-                      GLib.Variant('(ssa{sv})', ('', 'Select a test file', {'handle_token': GLib.Variant('s', 'test' + str(next(tokens)))}))).unpack()
+                      GLib.Variant('(ssa{sv})', ('', 'Select a test file', {'handle_token': GLib.Variant('s', 'test' + str(next(tokens))), 'current_folder': GLib.Variant('ay', os.fsencode(path.parent) + b'\x00')}))).unpack()
     win = wait('user-visible chooser', window)[-1]
     subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle
 
 
-path = Path(os.environ['XDG_RUNTIME_DIR']) / 'example.txt'
+path = Path(os.environ['HOME']) / 'fixture' / 'example.txt'
+path.parent.mkdir()
 path.write_text('public portal integration fixture')
 handle = request()
 subprocess.run(['xdotool', 'key', 'Escape'], check=True)
@@ -65,9 +67,23 @@ outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())
 assert handle not in responses or responses[handle][0] == 1  # Never return a grant on Close.
 handle = request()
-subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
-subprocess.run(['xdotool', 'type', str(path)], check=True)
-subprocess.run(['xdotool', 'key', 'Return'], check=True)
+# Select the actual displayed row rather than timing text entry against GTK's
+# asynchronous folder completion. Full UI runs on the synthetic Xvfb display.
+def fixture_cell():
+    desktop = pyatspi.Registry.getDesktop(0)
+    for app in desktop:
+        try:
+            cell = pyatspi.findDescendant(app, lambda node: node.name == path.name and
+                                          node.getState().contains(pyatspi.STATE_SHOWING))
+            if cell:
+                rect = cell.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
+                if rect.width > 0 and rect.height > 0:
+                    return rect
+        except (RuntimeError, LookupError, NotImplementedError):
+            pass
+rect = wait('file row visible in GTK chooser', fixture_cell)
+subprocess.run(['xdotool', 'mousemove', str(rect.x + min(20, rect.width // 2)), str(rect.y + rect.height // 2),
+                'click', '--repeat', '2', '1'], check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
 try:

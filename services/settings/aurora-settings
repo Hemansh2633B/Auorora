@@ -7,6 +7,7 @@ import tomlkit
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gio, GLib, Gtk
 import providers
+from audio import Mixer
 
 NAME = 'org.aurora.Settings1'
 PATH = '/org/aurora/Settings1'
@@ -22,7 +23,7 @@ class Settings:
         tabs = Gtk.Notebook(scrollable=True)
         root.pack_start(tabs, True, True, 0)
         self.pages = {}
-        for name in ('Appearance', 'Keyboard', 'Mouse', 'Windows', 'Displays', 'Network', 'Bluetooth', 'Power', 'About'):
+        for name in ('Appearance', 'Keyboard', 'Mouse', 'Windows', 'Displays', 'Audio', 'Network', 'Bluetooth', 'Power', 'About'):
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
             scroll = Gtk.ScrolledWindow()
             scroll.add(page)
@@ -66,6 +67,8 @@ class Settings:
         display.connect('monitor-added', monitors)
         display.connect('monitor-removed', monitors)
         self.providers = providers.attach(self.pages)
+        self.mixer = Mixer(self.pages['Audio'])
+        self.window.connect('destroy', self.mixer.close)
         self.pages['About'].add(Gtk.Label(xalign=0, wrap=True, label='Aurora · 0.3 development\nKernel ' +
             platform.release() + '\nNative DRM session: experimental. No qualified driver list.\n'
             'Display properties are reported by the client toolkit. No live modesetting from Settings.'))

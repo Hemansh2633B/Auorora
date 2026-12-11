@@ -69,6 +69,7 @@ install -Dm755 services/x11/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xw
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 services/settings/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
+install -Dm644 services/settings/audio.py %{buildroot}%{_libexecdir}/aurora/audio.py
 install -Dm644 services/settings/providers.py %{buildroot}%{_libexecdir}/aurora/providers.py
 mkdir -p %{buildroot}%{_bindir}
 ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings

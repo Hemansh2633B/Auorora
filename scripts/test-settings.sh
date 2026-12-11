@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."; umask 077
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+cargo build --locked -p aurora-core --bin aurora-config-check
+export XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data
+mkdir -p "$XDG_DATA_HOME/dbus-1/services"
+cp services/settings/aurora-configd "${CARGO_TARGET_DIR:-target}/debug/aurora-config-check" "$work/"
+sed "s|^Exec=.*|Exec=$work/aurora-configd|" services/settings/*.service > "$XDG_DATA_HOME/dbus-1/services/org.aurora.Settings1.service"
+dbus-run-session -- /usr/bin/python3 tests/services/settings.py
