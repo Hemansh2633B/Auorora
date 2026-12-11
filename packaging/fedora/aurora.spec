@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.2.0-beta
+%global upstream 0.3.0-dev.1
 Name:           aurora-desktop
-Version:        0.2.0~beta
+Version:        0.3.0~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
