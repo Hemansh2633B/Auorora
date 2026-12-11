@@ -1,10 +1,11 @@
 use std::{
+    collections::HashSet,
     error::Error,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
-use aurora_core::{config::Config, desktop::Rect};
+use aurora_core::config::Config;
 use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::winit::platform::pump_events::PumpStatus;
 use smithay::{
@@ -12,7 +13,7 @@ use smithay::{
         renderer::{
             element::{
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
-                Kind,
+                Element, Id, Kind,
             },
             gles::GlesRenderer,
             utils::draw_render_elements,
@@ -20,6 +21,7 @@ use smithay::{
         },
         winit::{self, WinitEvent},
     },
+    desktop::utils::send_frames_surface_tree,
     reexports::wayland_server::Display,
     utils::{Rectangle, Transform},
     wayland::socket::ListeningSocketSource,
@@ -28,7 +30,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     backend::running_flag,
-    state::{send_frame_callbacks, AppState, ClientState},
+    state::{AppState, ClientState},
 };
 
 /// Run the nested compositor. Socket and event-loop sources are RAII-owned and removed on exit.
@@ -77,9 +79,6 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 error!(%error, "Wayland client dispatch failed; stopping compositor");
                 state.running.store(false, Ordering::Relaxed);
             }
-            if let Err(error) = display.flush_clients() {
-                warn!(%error, "Failed to flush Wayland client events");
-            }
             Ok::<PostAction, std::io::Error>(PostAction::Continue)
         },
     )?;
@@ -92,6 +91,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     );
 
     let started = Instant::now();
+    let interval = Duration::from_nanos(1_000_000_000 / 60);
+    let mut next_frame = started;
     while state.running.load(Ordering::Relaxed) {
         match winit.dispatch_new_events(|event| match event {
             WinitEvent::Resized { size, .. } => state.resize_output((size.w, size.h)),
@@ -111,15 +112,27 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             break;
         }
 
-        event_loop.dispatch(Some(Duration::from_millis(16)), &mut state)?;
+        let wait = if state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0 {
+            next_frame
+                .saturating_duration_since(Instant::now())
+                .min(interval)
+        } else {
+            interval
+        };
+        event_loop.dispatch(Some(wait), &mut state)?;
         state.cleanup_surfaces();
 
         if state.dirty {
-            if let Err(error) = render_frame(&mut backend, &mut state, started.elapsed()) {
-                error!(%error, "Nested output render failed");
-            }
+            state.refresh_pointer();
+        }
+        let size = backend.window_size();
+        if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
+            next_frame = Instant::now() + interval;
+            render_frame(&mut backend, &state, started.elapsed())?;
             state.dirty = false;
         }
+        // Input and post-submit frame callbacks are queued outside display dispatch, too.
+        state.display_handle.flush_clients()?;
     }
 
     Ok(())
@@ -127,25 +140,16 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
 fn render_frame(
     backend: &mut smithay::backend::winit::WinitGraphicsBackend<GlesRenderer>,
-    state: &mut AppState,
+    state: &AppState,
     elapsed: Duration,
 ) -> Result<(), String> {
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
-    let surfaces = state.xdg_shell_state.toplevel_surfaces();
-    {
+
+    let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
-        let output_size = (size.w.max(1) as u32, size.h.max(1) as u32);
-        for (index, surface) in surfaces.iter().enumerate() {
-            if !surface.alive() {
-                continue;
-            }
-            let placement = Rect::floating(
-                index,
-                (state.config.window_width, state.config.window_height),
-                output_size,
-            );
+        for (_, surface, placement) in state.scene() {
             elements.extend(render_elements_from_surface_tree(
                 renderer,
                 surface.wl_surface(),
@@ -157,7 +161,7 @@ fn render_frame(
         }
 
         let mut frame = renderer
-            .render(&mut framebuffer, size, Transform::Normal)
+            .render(&mut framebuffer, size, Transform::Flipped180)
             .map_err(|error| error.to_string())?;
         frame
             .clear(Color32F::new(0.055, 0.067, 0.085, 1.0), &[damage])
@@ -165,16 +169,27 @@ fn render_frame(
         draw_render_elements(&mut frame, 1.0, &elements, &[damage])
             .map_err(|error| error.to_string())?;
         let _ = frame.finish().map_err(|error| error.to_string())?;
-    }
+        elements
+            .iter()
+            .map(|element| element.id().clone())
+            .collect()
+    };
 
     backend
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
-    let frame_time = elapsed.as_millis() as u32;
-    for surface in surfaces {
-        if surface.alive() {
-            send_frame_callbacks(surface.wl_surface(), frame_time);
-        }
+    for (_, surface, _) in state.scene() {
+        send_frames_surface_tree(
+            surface.wl_surface(),
+            &state.output,
+            elapsed,
+            None,
+            |s, _| {
+                submitted
+                    .contains(&Id::from(s))
+                    .then(|| state.output.clone())
+            },
+        );
     }
     Ok(())
 }

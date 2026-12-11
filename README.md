@@ -4,9 +4,9 @@
 
 Aurora is a modular desktop environment for Linux, built around a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and native utilities.
 
-> **Project status: early implementation (0.0.1 prototype)**
+> **Project status: early implementation (0.0.2 nested prototype)**
 >
-> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. GitHub Actions run [48755385916](https://github.com/Hemansh2633B/Auorora/actions/runs/48755385916) passed formatting, Clippy, workspace compilation, unit tests, and documentation. The compositor has not yet been exercised interactively with a Wayland client in a graphical host session; it remains an early prototype, not a usable desktop release. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
+> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. The runtime smoke test runs native XDG clients under a nested Xvfb host and checks their rendered pixels. This remains an early prototype, not a desktop login session. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
 
 ## Build and run the prototype
 
@@ -20,7 +20,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p aurora-compositor -- --backend winit
 ```
 
-Run Aurora inside an existing X11 or Wayland graphical session. It logs an auto-selected Wayland socket name; set `WAYLAND_DISPLAY` to that name in a second terminal to connect a test client. This prototype is unverified and does not include a desktop shell, direct DRM/KMS support, or broad application compatibility. Do not use it as a login session yet.
+Run Aurora inside an existing X11 or Wayland graphical session. It logs an auto-selected Wayland socket name; set `WAYLAND_DISPLAY` to that name in a second terminal to connect a test client. For repeatable headless validation run `scripts/test-nested-compositor.sh`. This prototype does not include a desktop shell, direct DRM/KMS support, or broad application compatibility. Do not use it as a login session yet.
 
 ## Vision
 

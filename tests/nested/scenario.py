@@ -1,0 +1,124 @@
+"""Run under a private Xvfb. Protocol progress and host framebuffer checks are independent."""
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess as sp
+import sys
+import time
+
+from PIL import Image, ImageGrab
+
+work, binary = Path(sys.argv[1]), sys.argv[2]
+runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+logs = []
+
+
+def until(description, condition, process):
+    deadline = time.monotonic() + 12
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f'{description}: process exited ({process.returncode})')
+        result = condition()
+        if result:
+            return result
+        time.sleep(.05)
+    raise TimeoutError(description)
+
+
+def acknowledged_frame(trace):
+    data = trace.read_bytes()
+    for frame in re.finditer(rb'wl_surface[@#]\d+\.frame\(new id (wl_callback[@#]\d+)\)', data):
+        if frame[1] + b'.done(' in data[frame.end():]:
+            return True
+    return False
+
+
+def start(stack, name, args, env):
+    log = work / f'{len(logs)}-{name}.log'
+    logs.append(log)
+    f = stack.enter_context(log.open('wb'))
+    proc = sp.Popen(args, stdout=f, stderr=f, stdin=sp.PIPE, env=env, start_new_session=True)
+
+    def stop():
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        proc.stdin.close()
+    stack.callback(stop)
+    return proc, log
+
+
+def scenario(stack, restart):
+    config = work/'aurora.toml'
+    config.write_text('max_windows = 2\n')
+    aurora, _ = start(stack, 'aurora', [binary, '--config', config], os.environ.copy())
+    socket = until('socket', lambda: next((p for p in runtime.glob('wayland-*') if p.is_socket()), None), aurora)
+    # Xvfb has no window manager to assign host keyboard focus on startup.
+    sp.run(['xdotool', 'search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync'],
+           check=True, timeout=5)
+    client = dict(os.environ, WAYLAND_DISPLAY=socket.name)
+    pattern, log = start(stack, 'pattern', [work/'pattern'], client)
+
+    def command(c):
+        pattern.stdin.write(c.encode())
+        pattern.stdin.flush()
+
+    def pixels(x, y, rgb):
+        return ImageGrab.grab().convert('RGB').getpixel((x, y)) == rgb
+
+    pink = (222, 49, 114)
+    green = (33, 179, 84)
+    until('mapped pattern and submitted frame', lambda: b'frame\n' in log.read_bytes() and
+          pixels(45, 45, pink) and pixels(45, 115, green), pattern)
+    if not restart:
+        command('r')
+        until('wider SHM commit', lambda: pixels(230, 45, pink), pattern)
+        command('u')
+        until('null-buffer unmap', lambda: not pixels(45, 45, pink), pattern)
+        command('m')
+        until('reconfigure and remap', lambda: pixels(45, 45, pink), pattern)
+        Image.new('RGB', (180, 160), (28, 62, 156)).save(work/'test.png')
+        for argv in (['weston-image', work/'test.png'], ['weston-simple-shm']):
+            ordinary, trace = start(stack, argv[0], argv, dict(client, WAYLAND_DEBUG='client'))
+            until('ordinary client frame callback', lambda: acknowledged_frame(trace), ordinary)
+            until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
+            # Click the exposed strip of the lower window. Its content must now occlude the client.
+            before = log.stat().st_size
+            sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
+            until('click raises lower window', lambda: pixels(100, 90, green), pattern)
+            until('activation and button routed to exposed client',
+                  lambda: all(token in b'\n' + log.read_bytes()[before:] for token in
+                              [b'\nactive\n', b'keyboard enter', b'button 272 1', b'button 272 0']), pattern)
+            ordinary.kill()  # disconnect without role destruction requests
+            ordinary.wait(timeout=5)
+        sp.run(['xdotool', 'key', 'a', 'ctrl+q'], check=True, timeout=5)
+        until('keyboard shortcut delivered close to focused role',
+              lambda: b'close requested' in log.read_bytes(), pattern)
+        events = log.read_text().splitlines()
+        assert 'enter 13 13' in events or 'motion 13 13' in events
+        assert 'key 30 1' in events and 'key 30 0' in events  # KEY_A
+        assert 'key 16 1' not in events and 'key 16 0' not in events  # intercepted KEY_Q
+    command('q')
+    assert pattern.wait(timeout=5) == 0
+    until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
+    aurora.send_signal(signal.SIGINT)
+    assert aurora.wait(timeout=5) == 0 and not socket.exists() and not socket.with_suffix('.lock').exists()
+    print('PASS:', 'restart' if restart else 'map, frame, resize, unmap/remap, concurrent native clients, reconnect',
+          'and clean teardown', flush=True)
+
+
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, terminate)
+try:
+    for restart in (False, True):
+        with ExitStack() as stack:
+            scenario(stack, restart)
+except BaseException:
+    for log in reversed(logs):
+        print(log.name, log.read_bytes()[-1500:].decode(errors='replace'), file=sys.stderr)
+    raise
