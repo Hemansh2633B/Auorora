@@ -126,7 +126,10 @@ impl Native {
         }
         for (n, o) in self.outputs.iter().enumerate() {
             if !valid_name(&o.name)
-                || self.outputs[..n].iter().any(|p| p.name == o.name)
+                || self.outputs[..n].iter().any(|p| {
+                    p.name == o.name
+                        || (p.enabled && o.enabled && p.x.is_some() && p.x == o.x && p.y == o.y)
+                })
                 || !(1..=4).contains(&o.scale)
                 || o.x.is_some() != o.y.is_some()
                 || [o.x, o.y]

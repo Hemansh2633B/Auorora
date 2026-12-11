@@ -118,6 +118,7 @@ impl AppState {
         self.dirty = true;
     }
     pub(crate) fn withdraw(&mut self, id: OutputId) {
+        let previous = self.windows.focused();
         self.cancel_popup_grab();
         let fallback = self.topology.remove(id).unwrap();
         if self.launcher == Some(id) {
@@ -149,6 +150,8 @@ impl AppState {
             self.display_handle.remove_global::<Self>(p.global);
         }
         self.update_layer_focus();
+        self.sync_focus(previous, SERIAL_COUNTER.next_serial());
+        self.dirty = true;
     }
     pub(super) fn move_to(&mut self, w: WindowId, to: Option<OutputId>) {
         let old = self.windows.output(w).unwrap();
@@ -254,18 +257,16 @@ impl AppState {
         };
         let size = trans.transform_size(mode.size);
         let scale = i32::from(p.scale);
+        let previous = self.windows.focused();
         let bounds = Rect {
-            x: p.x.or(old.map(|v| v.1.x)).unwrap_or_else(|| {
-                self.topology
-                    .iter()
-                    .map(|(_, m)| m.bounds.x + m.bounds.width as i32)
-                    .max()
-                    .unwrap_or(0)
-            }),
+            x: p.x.unwrap_or(0),
             y: p.y.unwrap_or(0),
             width: ((size.w + scale - 1) / scale) as u32,
             height: ((size.h + scale - 1) / scale) as u32,
         };
+        let bounds = self
+            .topology
+            .place(old.map(|v| v.0), bounds, p.scale, p.x.is_some())?;
         let id = if let Some((id, _)) = old {
             self.topology.update(id, bounds, p.scale)?;
             id
@@ -313,6 +314,7 @@ impl AppState {
         }
         self.arrange_layers();
         self.area_changed(id);
+        self.sync_focus(previous, SERIAL_COUNTER.next_serial());
         Ok(id)
     }
 }

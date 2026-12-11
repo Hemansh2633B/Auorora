@@ -209,6 +209,7 @@ impl Gpu {
                 }
             }
         }
+        s.reconcile_pointer();
         s.shm_state.update_formats(self.renderer.shm_formats());
         s.dirty = true;
         Ok(())
