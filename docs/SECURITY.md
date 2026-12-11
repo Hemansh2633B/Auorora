@@ -28,7 +28,7 @@ Relevant threat sources include:
 
 Aurora cannot defend against a fully compromised kernel, malicious firmware, or an attacker who already controls the user's account. These limits should be stated clearly.
 
-The 0.0.1 source prototype is not security-reviewed or runtime-validated. It caps total tracked toplevel windows by default, but does not yet enforce per-client surface/buffer/request quotas, implement clipboard mediation, or provide direct-session privilege boundaries. Do not treat the prototype as hardened for hostile clients.
+The 0.0.2 prototype has functional nested-client tests, not a security review. It caps total tracked toplevel windows by default, but does not yet enforce per-client surface/buffer/request quotas, implement clipboard mediation, or provide direct-session privilege boundaries. Do not treat the prototype as hardened for hostile clients.
 
 ## 3. Privilege boundaries
 

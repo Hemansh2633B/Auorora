@@ -1,4 +1,52 @@
-# Implementation status: Aurora 0.0.1 prototype
+# Implementation status: Aurora 0.0.2
+
+**Verified 2026-12-11:** [GitHub Actions run 48763086424](https://github.com/Hemansh2633B/Auorora/actions/runs/48763086424) passed formatting, Clippy, all-targets check, unit tests, docs and the nested runtime test on Ubuntu 24.04. Runtime evidence is from the Actions runner, not a graphical login on the development sandbox.
+
+## What changed
+
+The nested compositor now adapts XDG role events to `aurora-core` rather than deriving placement or focus from the order of Smithay's role list. `WindowId` survives unmap/remap. All registered roles count against `max_windows`; a rejected role gets a close request and never enters the scene. The single-output renderer and the pointer use the same front-to-back mapped stack.
+
+| Event | Policy effect |
+|---|---|
+| `get_toplevel` | Register as Created, with an initial floating rectangle; no focus or buffer required. |
+| Initial empty surface commit | Send initial size and remember the configure serial. |
+| Acknowledge initial configure | Configured, still invisible. |
+| Commit first buffer | Mapped; use actual logical root surface size. Raise, activate, focus. |
+| Commit replacement buffer | Update size without stealing focus. |
+| Click a mapped surface | Raise its toplevel. Update keyboard focus and activation; don't reconfigure unchanged focus. |
+| Commit null buffer | Unmapped. Remove from scene and hit testing, focus the next visible window. A new empty commit/configure/ack cycle is required before remapping. |
+| Destroy role or root surface, including disconnect | Remove the record, not just its contents. Subsequent registration gets a fresh ID. |
+
+Pointer targeting uses Smithay 0.7.0's `desktop` surface-tree helpers (including subsurface offsets and committed input regions). Keyboard, motion, button and focus events use Smithay's shared serial counter. Ctrl+Q intercepts both halves of the key and requests close; the client still owns destruction. Rendering remains full-output damage, at most 60 frames/s. Frame callbacks for scene elements follow successful GLES submission, and events are flushed even if no new client request arrives.
+
+## Reproduce the runtime checks
+
+On Ubuntu 24.04 install stable Rust and the native packages in [CI](../.github/workflows/ci.yml), including `libxkbcommon-x11-0` (loaded dynamically), Mesa software EGL, `xvfb`, `xauth`, `xdotool`, `weston`, `wayland-protocols` and `python3-pil`. Run from a normal user account; no GPU, host session or Weston server required:
+
+```sh
+PYTHON=/usr/bin/python3 scripts/test-nested-compositor.sh
+```
+
+Xvfb is **Aurora's host**, not the client protocol. The script creates a private mode-0700 runtime directory, unsets the parent Wayland connection, starts Winit on a private X display and passes Aurora's discovered socket to native Wayland clients. The small C probe uses libwayland-client and protocol headers generated from the installed stable XDG XML. It paints asymmetric pink/green SHM bands and waits for a frame callback. The Python driver separately reads RGB pixels from the **host framebuffer**; a successful commit or frame callback alone does not prove a visible frame.
+
+The scenario exercises a larger replacement buffer, null-buffer unmap, reconfigure/remap, two concurrent connections, loss of the top role, reconnection, clean protocol destruction, SIGINT, socket/lock removal and a fresh launch in the same directory. `weston-image` opens a generated PNG and `weston-simple-shm` continuously submits buffers. Host mouse and keyboard input is injected via X11; these clients talk only to Aurora. Timeouts fail the check. Logs are captured per process and failure tails are printed before temporary resources are removed.
+
+### What a pass establishes
+
+- **Protocol:** discover globals, create the role, acknowledge configure, attach and resize real SHM buffers, receive submitted-frame callbacks, respond to activation changes and close requests. The two-slot run proves a disconnected client's slot can be reused.
+- **Pixels:** sample both bands to catch vertical inversion, sample the newly exposed width on resize, verify erasure on unmap/destruction, and verify overlapping content changes when a click raises the lower window. This checks final X11 host pixels, not a renderer mock.
+- **Input:** the probe sees local `(13, 13)` at output `(45, 45)`, button press/release, keyboard enter, forwarded `A` press/release, and an XDG close without leaked `Q` events. Xvfb has no window manager, so the test explicitly focuses the host window before injecting input.
+- **Teardown:** clean role destruction on a live connection, abrupt ordinary-client exits, compositor exit status, absence of both socket and lock **before** deleting the runtime directory, then another successful map/frame/shutdown in that same directory.
+
+Relevant pinned upstream implementation: [XDG role/ack and unmap semantics](https://github.com/Smithay/smithay/blob/v0.7.0/src/wayland/shell/xdg/mod.rs), [surface-tree utilities](https://github.com/Smithay/smithay/blob/v0.7.0/src/desktop/wayland/utils.rs), [Winit minimal renderer and transform](https://github.com/Smithay/smithay/blob/v0.7.0/examples/minimal.rs).
+
+## Limits
+
+This is nested, single-output, scale-one testing of SHM clients on Mesa software rendering. Client-driven resize is tested, not an interactive edge-resize gesture. No desktop session, popup grabs, clipboard/DnD, hardware presentation timestamp, damage tracking, general HiDPI support, direct DRM/KMS, GPU matrix or 30-minute soak is claimed. `WindowManager` tracks the root content rectangle, not decorations or workspaces. M1 is not a release sign-off.
+
+## Historical baseline: 0.0.1
+
+The following report records the pre-hardening milestone and its validation gaps, not the current runtime design.
 
 **Status date:** 2026-12-11
 
