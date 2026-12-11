@@ -1,11 +1,11 @@
-# Managing windows in Aurora 0.0.4
+# Managing windows in Aurora
 
 ## Nested desktop preview · 0.1.0-alpha
 
 Nine global workspaces remain the default. Reflow now partitions by owner output and uses its [exclusive work area](LAYER_SHELL.md). Super+O transfers the focused window without moving its workspace; Super+Shift+O toggles the second virtual connector. Super+D toggles the shell launcher. Binding names: `move_output`, `virtual_hotplug`, `launcher`. See [example](../examples/desktop.toml).
 
 
-Aurora starts with nine numbered workspaces on one nested output. Existing configurations start in **floating** mode: open two native Wayland clients, press **Super+Space** to tile them, and press **Super+2** to switch to an empty workspace. **Super+1** brings both clients back. To start tiled, run `cargo run -p aurora-compositor -- --config examples/tiling.toml`.
+Without an explicit profile Aurora starts with nine numbered workspaces on one nested output. Existing configurations start in **floating** mode: open two native Wayland clients, press **Super+Space** to tile them, and press **Super+2** to switch to an empty workspace. **Super+1** brings both clients back. To start tiled, run `cargo run -p aurora-compositor -- --config examples/tiling.toml`.
 
 ## Keys
 
@@ -60,4 +60,4 @@ Client min/max hints bound the requested size for layout changes. When minimum s
 
 Run `cargo test --workspace`, then `PYTHON=/usr/bin/python3 scripts/test-nested-compositor.sh` with the [native dependencies and debugging setup](COMPOSITOR_TESTING.md). The script runs the floating/popup regression suite, then a separate ten-client workspace scenario. Each native SHM client has a distinctive color. The test samples final Xvfb pixels, not an internal tree or a configure log alone; it can delay a content commit after ack to check cropping and expose unpainted area. It also exercises inactive destruction/disconnect, focus, popup reordering and changing workspaces mid-drag. [Performance notes](PERFORMANCE.md) distinguish submit time from presentation latency.
 
-Scope: nested Winit/GLES, one scale-one output and a keyboard/pointer seat. No output migration, session restore, desktop shell, live configuration reload, direct DRM/KMS, XWayland or claim of a physical GPU/toolkit compatibility matrix.
+Historical 0.0.4 verification scope: nested Winit/GLES, one scale-one output and a keyboard/pointer seat. No output migration, session restore, desktop shell, live configuration reload, direct DRM/KMS, XWayland or claim of a physical GPU/toolkit compatibility matrix.

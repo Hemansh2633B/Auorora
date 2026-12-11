@@ -315,6 +315,24 @@ def run(stack, work, binary, runtime, start, until, quiet):
         os.environ.copy(),
     )
     until("session script desktop", panels, session)
+
+    def session_shell():
+        children = (
+            Path(f"/proc/{session.pid}/task/{session.pid}/children").read_text().split()
+        )
+        for child in children:
+            comm = Path(f"/proc/{child}/comm")
+            if comm.exists() and comm.read_text().strip() == "aurora-shell":
+                return int(child)
+        return None
+
+    child = until("session has separate shell child", session_shell, session)
+    os.kill(child, signal.SIGTERM)
+    until(
+        "supervisor restarts shell",
+        lambda: session_shell() not in (None, child) and panels(),
+        session,
+    )
     session.terminate()
     assert session.wait(timeout=8) == 143
     assert sentinel.read_text() == "keep" and not list(runtime.glob("aurora-preview.*"))

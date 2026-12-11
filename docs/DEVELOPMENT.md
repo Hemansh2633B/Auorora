@@ -7,7 +7,7 @@ For the integrated compositor + client use [session startup and soak commands](S
 
 ## 1. Current repository state
 
-The two-crate Rust workspace contains `aurora-core` and a Smithay 0.7.0 nested compositor. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation on Ubuntu 24.04; `Cargo.lock` is committed. Run `scripts/test-nested-compositor.sh` for the headless native-client and pixel checks. It provisions a temporary host with Xvfb; no graphical login is required. See [Implementation status](IMPLEMENTATION_STATUS.md) for exact results and limitations.
+The three-crate workspace contains pure policy (`aurora-core`), the Smithay 0.7.0 nested compositor and the SCTK shell. GitHub Actions has passed formatting, Clippy, workspace check, unit tests, and documentation on Ubuntu 24.04; `Cargo.lock` is committed. Run `scripts/test-nested-compositor.sh` for the headless native-client and pixel checks. It provisions a temporary host with Xvfb; no graphical login is required. See [Implementation status](IMPLEMENTATION_STATUS.md) for exact results and limitations.
 
 Re-run the documented checks after code or dependency changes, and update the committed lockfile whenever dependency resolution changes.
 
@@ -17,7 +17,7 @@ Start tiled with `cargo run --locked -p aurora-compositor -- --config examples/t
 
 ## 2. Recommended development environment
 
-Use a current stable Rust toolchain. Once the first compilable prototype exists, add a repository toolchain file and document the minimum supported Rust version.
+Use a current stable Rust toolchain. The workspace declares Rust 1.80.1 as its package MSRV; CI uses stable, not a dedicated MSRV job.
 
 A Linux development environment should provide the native libraries required by the selected Smithay backend. Exact package names differ across distributions.
 
