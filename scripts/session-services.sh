@@ -14,6 +14,10 @@ aurora_start_portal(){
     return 0
   fi
   GDK_BACKEND=wayland GTK_USE_PORTAL=0 "$backend" >"$1/portal.log" 2>&1 & portal=$!
+  if ! gdbus wait --session --timeout 5 org.freedesktop.impl.portal.desktop.aurora; then
+    echo 'Aurora portal backend did not acquire its name; frontend not started.' >&2
+    return 0
+  fi
   GDK_BACKEND=wayland /usr/libexec/xdg-desktop-portal >"$1/portal-frontend.log" 2>&1 & frontend=$!
 }
 

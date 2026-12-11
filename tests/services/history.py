@@ -41,6 +41,10 @@ with tempfile.TemporaryDirectory() as folder:
     until(app.win.is_active)
     cfg = {'privacy': {'clipboard_entries': 2, 'clipboard_max_bytes': 256}}
     app.configure(cfg)
+    assert app.clip.set_content(None)
+    app.keep(); assert app.note.get_text() == 'No eligible plain text selection'
+    for raw in (b'', b'\0', b'\xff'):
+        offer(raw); until(lambda:app.cancel is None); assert not app.entries
     offer(b'fixture'); until(lambda: len(app.entries) == 1)
     assert not app.path.exists()
     offer(b'not retained', True); assert app.note.get_text() == 'No eligible plain text selection'

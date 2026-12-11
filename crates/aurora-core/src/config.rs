@@ -188,10 +188,25 @@ impl Config {
 
     /// Read configuration from a file and validate it.
     pub fn read(path: &Path) -> Result<Self, ConfigError> {
-        let text = fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        use std::io::Read;
+        let read_error = |source| ConfigError::Read {
             path: path.to_owned(),
             source,
-        })?;
+        };
+        if !fs::metadata(path).map_err(read_error)?.is_file() {
+            return Err(ConfigError::InvalidValue(
+                "configuration must be a regular file",
+            ));
+        }
+        let mut text = String::new();
+        fs::File::open(path)
+            .map_err(read_error)?
+            .take(65537)
+            .read_to_string(&mut text)
+            .map_err(read_error)?;
+        if text.len() > 65536 {
+            return Err(ConfigError::InvalidValue("configuration exceeds 64 KiB"));
+        }
         Self::parse(&text)
     }
 

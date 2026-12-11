@@ -45,9 +45,9 @@ pub fn run(backend: crate::cli::Backend) -> Result<(), Box<dyn std::error::Error
                 }
                 count += 1;
                 if prefix == "event" {
-                    let kind = fs::read_to_string(e.path().join("device/name")).unwrap_or_default();
-                    println!("input {n}: {}", kind.trim());
-                } else if let Ok(driver) = fs::read_link(e.path().join("device/driver")) {
+                    continue;
+                }
+                if let Ok(driver) = fs::read_link(e.path().join("device/driver")) {
                     println!("{n} driver={:?}", driver.file_name());
                 }
                 let status = fs::read_to_string(e.path().join("status")).unwrap_or_default();

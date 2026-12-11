@@ -52,7 +52,12 @@ path.write_bytes(b'!corrupt\xff')
 rev, text, ok = call('Read')
 assert not ok
 rejected('Apply', '(ss)', rev, 'max_windows=2')
+call('RestoreBackup', '(s)', rev)
+assert path.read_bytes() == old
+assert path.with_name('config.toml.before-restore').read_bytes() == b'!corrupt\xff'
+path.write_bytes(b'!corrupt\xff')
 call('Reset', '(s)', rev)
+rejected('RestoreBackup', '(s)', call('Read')[0])
 assert path.with_suffix('.toml.bak').read_bytes() == b'!corrupt\xff'
 assert call('Read')[2]
 # Latency includes validation/worker dispatch. No profile contents in measurements.

@@ -30,6 +30,18 @@ def setter(key):
 
 
 wait(lambda: ui.rev and not ui.busy)
+# Query the actual accessibility objects rather than matching visible labels.
+from gi.repository import Atk, Gtk
+keyboard=ui.pages['Keyboard']
+tabs=keyboard.get_ancestor(Gtk.Notebook)
+tabs.set_current_page(tabs.page_num(keyboard.get_ancestor(Gtk.ScrolledWindow)))
+access=ui.window.get_accessible()
+def tree(node):
+    yield node
+    for i in range(node.get_n_accessible_children()):
+        child=node.ref_accessible_child(i)
+        if child is not None: yield from tree(child)
+wait(lambda:any(n.get_name()=='Open launcher' and n.ref_state_set().contains_state(Atk.StateType.EDITABLE) for n in tree(access)))
 old = ui.rev
 setter('default_workspace_count')(4)
 setter('launcher')('mod+return')

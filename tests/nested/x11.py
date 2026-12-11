@@ -23,6 +23,11 @@ def run(stack, work, binary, runtime, start, until):
     until('rootless GTK3 X11 window mapped and activated', lambda: 'owner focused' in output.read_text(), source)
     def key(keys):
         sp.run(['xdotool', 'key', keys], check=True, timeout=4)
+    key('t')
+    until('GTK X11 transient focused',lambda:'dialog focused' in output.read_text(),source)
+    dialog,=sp.check_output(['xdotool','search','--onlyvisible','--name','^Aurora transient fixture$'],env=env,text=True).splitlines()
+    assert 'window id #' in sp.check_output(['xprop','-id',dialog,'WM_TRANSIENT_FOR'],env=env,text=True)
+    key('Escape');until('transient destroyed',lambda:'dialog destroyed' in output.read_text(),source)
     key('Super_L+2'); key('Super_L+1')
     until('translated X11 window refocused on its workspace', lambda: output.read_text().count('owner focused') >= 2, source)
     key('Super_L+f')
@@ -43,11 +48,38 @@ def run(stack, work, binary, runtime, start, until):
     until('X11 destination focus', lambda: 'reader focused' in r2.read_text(), reader2)
     key('a')
     assert reader2.wait(timeout=15) == 0 and 'both verified' in r2.read_text()
+    # Focus the X client before publishing (selection writes need an actual seat serial).
+    foc, focuslog=start(stack,'x11-focus',[sys.executable,probe,'owner'],env)
+    until('new X client focused',lambda:'owner focused' in focuslog.read_text(),foc)
+    key('a');until('X input serial arrived',lambda:'published' in focuslog.read_text(),foc)
+    incr, chunks = start(stack,'x11-incr',[sys.executable,Path(__file__).with_name('x11_incr.py')],env)
+    until('INCR owner ready',lambda:'owner ready' in chunks.read_text(),incr)
+    reader3,r3=start(stack,'incr-paste',[sys.executable,probe,'reader'],dict(way,AURORA_INCR_FIXTURE='1'))
+    until('INCR destination focused',lambda:'reader focused' in r3.read_text(),reader3)
+    key('a');assert reader3.wait(timeout=15)==0, r3.read_text()
+    assert 'completed 64 chunks' in chunks.read_text()
+    # The private Xwayland's maximum request size is below 20 MiB. Check the
+    # INCR atom on the wire instead of inferring it from the payload size.
+    large, published=start(stack,'large-wayland-owner',[sys.executable,probe,'owner'],dict(way,AURORA_REVERSE_INCR='1'))
+    until('large source focused',lambda:'owner focused' in published.read_text(),large)
+    key('a');until('large source published',lambda:'published' in published.read_text(),large)
+    focus, got=start(stack,'x11-destination-focus',[sys.executable,probe,'reader'],env)
+    until('XWM owns destination focus',lambda:'reader focused' in got.read_text(),focus)
+    for how in ('disconnect','complete'):
+        rx, transfer=start(stack,'x11-incr-'+how,[sys.executable,Path(__file__).with_name('x11_receive.py'),how],env)
+        assert rx.wait(timeout=15)==0,transfer.read_text()
     # Signal exactly the X server for the display allocated to this test session.
     xpid, = sp.check_output(['pgrep','-f','^Xwayland ' + env['DISPLAY'] + ' '], text=True).splitlines()
     os.kill(int(xpid), signal.SIGKILL)
     source.wait(timeout=8)
     until('bounded X server restart', lambda: log.read_text().count('Authenticated XWayland ready') >= 2, comp)
+    # The restarted X server is a child of our private adapter (not Xvfb).
+    server,=sp.check_output(['pgrep','-f','^Xwayland '+env['DISPLAY']+' '],text=True).splitlines()
+    parent=int(Path(f'/proc/{server}/stat').read_text().rsplit(')',1)[1].split()[1])
+    assert Path(f'/proc/{parent}/exe').readlink().name=='xwayland-satellite'
+    os.kill(parent,signal.SIGKILL)
+    until('XWM crash recovered',lambda:log.read_text().count('Authenticated XWayland ready')>=3,comp)
+    sp.run(['xdpyinfo'],env=env,stdout=sp.DEVNULL,check=True,timeout=3)
     assert owner2.poll() is None
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=8) == 0 and not marker.parent.exists()

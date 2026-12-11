@@ -27,6 +27,8 @@ if [[ -x $here/run-nested-session.sh ]]; then
   case $preview in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
   printf '[D-BUS Service]\nName=org.aurora.Settings1\nExec="%s/aurora-configd"\n' "$preview" > "$XDG_DATA_HOME/dbus-1/services/org.aurora.Settings1.service"
   cp "$root/services/portal/aurora-portals.conf" "$XDG_CONFIG_HOME/xdg-desktop-portal/"
+  case $root in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
+  printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.aurora\nExec="%s/services/portal/aurora-portal"\n' "$root" > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
   mkdir -p "$XDG_DATA_HOME/applications" "$preview/bin"
   ln -s "$root/services/settings/clipboard_history.py" "$preview/bin/aurora-clipboard"
   ln -s "$root/services/settings/aurora-settings" "$preview/bin/aurora-settings"
@@ -38,4 +40,14 @@ else
   nested=$here/aurora-nested-session
 fi
 # No --systemd: do not import a nested environment into the login user manager.
-dbus-run-session -- env AURORA_ISOLATED_PREVIEW=1 "$nested" "$@"
+runner=
+finish(){
+  trap - EXIT TERM INT HUP
+  if [[ -n $runner ]]; then kill -TERM "$runner" 2>/dev/null || :; wait "$runner" || :; fi
+  cleanup
+}
+trap finish EXIT
+trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+# The nested supervisor creates the private session bus after Wayland is ready.
+AURORA_ISOLATED_PREVIEW=1 "$nested" "$@" & runner=$!
+rc=0; wait "$runner" || rc=$?; runner=; exit "$rc"

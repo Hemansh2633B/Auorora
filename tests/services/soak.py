@@ -1,6 +1,10 @@
 """Exercise actual desktop service processes; no private content, credentials or adapters."""
 from contextlib import ExitStack
 import os
+import json
+import platform
+import re
+import tempfile
 from pathlib import Path
 import signal
 from statistics import median
@@ -44,13 +48,15 @@ with ExitStack() as stack:
         stack.callback(stop)
         return proc
 
+    launch=time.monotonic()
     comp = start('compositor', bindir/'aurora-compositor')
     deadline = time.monotonic() + 10
     while not (sockets := list(runtime.glob('aurora-control-wayland-*'))):
         assert comp.poll() is None and time.monotonic()<deadline
         time.sleep(.05)
+    ready_ms=(time.monotonic()-launch)*1000
     os.environ.update(WAYLAND_DISPLAY=sockets[0].name.removeprefix('aurora-control-'), GDK_BACKEND='wayland')
-    start('shell', bindir/'aurora-shell')
+    shell=start('shell', bindir/'aurora-shell')
     start('notification', 'services/notifications/aurora-notifications')
     start('settings', 'services/settings/aurora-settings')
     start('portal', 'services/portal/aurora-portal')
@@ -72,13 +78,72 @@ with ExitStack() as stack:
         call(names[0],'/org/freedesktop/Notifications',names[0],'Notify',args)
         durations.append((time.monotonic_ns()-t)/1e6)
     print(f'::notice::128 Notify calls median={median(durations):.2f} ms p95={sorted(durations)[121]:.2f} ms')
+    # Active phase is separate from the idle CPU denominator. All input goes to
+    # Xvfb; the clipboard below belongs to this test compositor, never the host.
+    def key(keys="a"):
+        sp.run(['xdotool','key',keys],check=True,timeout=4)
+    def wait_marker(log, marker, proc):
+        deadline=time.monotonic()+12
+        while marker not in log.read_text():
+            if proc.poll() is not None or time.monotonic()>deadline:
+                # Only report protocol event names/counts from synthetic fixtures;
+                # never emit trace lines, keycodes, file names or clipboard data.
+                summary={}
+                for trace in log.parent.glob('*.wire'):
+                    wire=trace.read_text(errors='replace')
+                    summary[trace.stem]={name:len(re.findall(pattern,wire)) for name,pattern in {
+                        'keyboard_enter':r'wl_keyboard[@#]\d+\.enter\(', 'keyboard_leave':r'wl_keyboard[@#]\d+\.leave\(',
+                        'publish':r'\.set_selection\(', 'offer':r'(?:wl_data_device|primary_selection_device_v1)[@#]\d+\.data_offer\(',
+                        'withdraw':r'\.selection\(nil', 'cancelled':r'\.cancelled\('}.items()}
+                raise AssertionError(f'cycle {cycle}: missing {marker}; {summary}')
+            time.sleep(.02)
+    probe=Path('tests/nested/gtk_selection.py')
+    def fixture(group,role,log):
+        output=group.enter_context(log.open('w'))
+        wire=group.enter_context(log.with_suffix('.wire').open('w'))
+        proc=sp.Popen([sys.executable,probe,role],stdout=output,stderr=wire,stdin=sp.DEVNULL,env=dict(os.environ,AURORA_WAIT_SELECTION='1',WAYLAND_DEBUG='client'))
+        def stop():
+            if proc.poll() is None: proc.kill()
+            proc.wait()
+        group.callback(stop)
+        return proc
+    sp.run(['xdotool','search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'],check=True,timeout=5)
+    # Keep the real Settings/history windows alive for resource sampling but
+    # do not race their initial activation for focus. The user switches to a
+    # fresh workspace for this synthetic copy workload; input policy is unchanged.
+    key('Super_L+2')
+    batches=[]
+    for cycle in range(1,4):
+        shell.kill();shell.wait(timeout=4)
+        shell=start('shell',bindir/'aurora-shell')
+        with ExitStack() as clients:
+            logs=Path(clients.enter_context(tempfile.TemporaryDirectory()))
+            owner=fixture(clients,'owner',logs/'owner')
+            wait_marker(logs/'owner','owner focused',owner);key()
+            wait_marker(logs/'owner','published',owner)
+            reader=fixture(clients,'reader',logs/'reader')
+            wait_marker(logs/'reader','both text offers ready',reader);key()
+            assert reader.wait(timeout=15)==0
+            timing=next(l for l in (logs/'reader').read_text().splitlines() if l.startswith('transfer batch us='))
+            batches.append(int(timing.split('=')[1]))
+    print('::notice::Three restart/launch/copy/close cycles; four paired paste rounds per batch (us):',batches)
     time.sleep(2)
     before={k:sample(pid) for k,pid in processes.items()}
     t=time.monotonic(); time.sleep(int(sys.argv[1])); elapsed=time.monotonic()-t
+    report={'schema':1, 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
+            'copy_batch_us':batches, 'shell_restarts':3, 'compositor_to_control_ms':ready_ms,'idle_seconds':elapsed,'notify_count':len(durations),
+            'notify_median_ms':median(durations),'notify_p95_ms':sorted(durations)[121],'processes':{}}
     for k,pid in processes.items():
         pss,cpu,wake=sample(pid); prev=before[k]
+        report['processes'][k]={'pss_kib':pss,'start_pss_kib':prev[0], 'cpu_percent':100*(cpu-prev[1])/elapsed,
+                                'wakeups':wake-prev[2] if wake is not None and prev[2] is not None else None}
         print(f'::notice::{k}: {pss} KiB PSS, {100*(cpu-prev[1])/elapsed:.2f}% CPU over {elapsed:.1f}s; '
               f'wakeups={wake-prev[2] if wake is not None and prev[2] is not None else "unavailable"}')
     call(names[0],'/org/freedesktop/Notifications',names[0],'GetCapabilities')
+    report['sampled_total_pss_kib']=sum(p['pss_kib'] for p in report['processes'].values())
+    report['sampled_total_cpu_percent']=sum(p['cpu_percent'] for p in report['processes'].values())
+    print(f"::notice::Sum of the seven measured process PSS samples: {report['sampled_total_pss_kib']} KiB")
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=6)==0
+    if output := os.environ.get('AURORA_SOAK_RESULT'):
+        Path(output).write_text(json.dumps(report, indent=2)+'\n')

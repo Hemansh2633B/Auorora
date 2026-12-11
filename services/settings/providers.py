@@ -18,6 +18,9 @@ class Provider:
         self.box, self.name, self.snapshot, self.draw = box, name, snapshot, draw
         self.bus = self.owner = None
         self.subs = []
+        self.cancel = None
+        self.closed = False
+        self.generation = 0
         self.pending = self.again = False
         self.wake = 0
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -31,7 +34,20 @@ class Provider:
         for c in self.body.get_children():
             c.destroy()
 
+    def close(self):
+        if self.closed: return
+        self.closed = True
+        Gio.bus_unwatch_name(self.watch)
+        self.vanish()
+
     def vanish(self, *_):
+        self.generation += 1
+        if self.cancel:
+            self.cancel.cancel()
+            self.cancel = None
+        if self.wake:
+            GLib.source_remove(self.wake)
+            self.wake = 0
         if getattr(self, "agent", None):
             self.agent.destroy()
             self.agent = None
@@ -48,7 +64,9 @@ class Provider:
         self.note.set_text(self.name + ' unavailable')
 
     def appear(self, bus, _, owner):
+        if self.closed: return
         self.vanish()
+        self.cancel = Gio.Cancellable()
         self.bus, self.owner = bus, owner
         if self.name == BLUE:
             self.agent = Pairing(self)
@@ -87,11 +105,12 @@ class Provider:
         return False
 
     def call(self, path, iface, method, params, finish, interactive=False):
+        generation = self.generation
         owner = self.owner
         if not owner:
             return
         def reply(bus, result):
-            if owner != self.owner:
+            if generation != self.generation or owner != self.owner:
                 return
             value = None
             try:
@@ -108,7 +127,7 @@ class Provider:
         if interactive:
             flags |= Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
         self.bus.call(owner, path, iface, method, params, None, flags, 30000 if interactive else 4000,
-                      None, reply)
+                      self.cancel, reply)
 
     def label(self, text):
         self.body.add(Gtk.Label(label=text, xalign=0, wrap=True, selectable=True))
@@ -117,7 +136,7 @@ class Provider:
         button = Gtk.Button(label=title)
         owner = self.owner
         def click(_):
-            if owner != self.owner:
+            if owner != self.owner or button.get_parent() != self.body:
                 return
             if confirm:
                 dialog = Gtk.MessageDialog(transient_for=self.box.get_toplevel(), modal=True,
@@ -166,7 +185,9 @@ def bluetooth(p, value):
             d = item.get('org.bluez.Device1', {})
             if d.get('Adapter') != path:
                 continue
-            p.label(d.get('Alias', 'Device')[:96] + (' · Trusted' if d.get('Trusted') else ''))
+            states = ['Paired' if d.get('Paired') else 'Not paired', 'Connected' if d.get('Connected') else 'Disconnected']
+            if d.get('Trusted'): states.append('Trusted')
+            p.label(' · '.join([d.get('Alias', 'Device')[:96], *states]))
             if not d.get('Paired'):
                 p.agent.button(dev, d.get('Alias', 'Device')[:96])
             else:
@@ -196,7 +217,8 @@ def network(p, value):
         if kind not in (1, 2):
             continue
         found = True
-        p.label(('Wired' if kind == 1 else 'Wi-Fi') + (' · Active' if d.get('State') == 100 else ' · Inactive'))
+        status = {10:'Unmanaged',20:'Unavailable',30:'Disconnected',100:'Active',110:'Disconnecting',120:'Failed'}.get(d.get('State'), 'Connecting' if d.get('State') in (40,50,60,70,80,90) else 'Unknown')
+        p.label(('Wired' if kind == 1 else 'Wi-Fi') + ' · ' + status)
         if d.get('State') == 100:
             p.action('Disconnect', dev, NM + '.Device', 'Disconnect')
         elif kind == 1 and d.get('AvailableConnections'):
@@ -283,7 +305,7 @@ def session_actions(p, _):
             p.schedule()
         p.bus.call_with_unix_fd_list(owner, '/org/freedesktop/login1', LOGIN+'.Manager', 'Inhibit',
             GLib.Variant('(ssss)', ('idle', 'Aurora Settings', 'User requested idle inhibition', 'block')),
-            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 10000, None, None, reply)
+            GLib.VariantType.new('(h)'), Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION, 10000, None, p.cancel, reply)
     button.connect('toggled', toggle)
     p.body.add(button)
     for label, method in [('Suspend', 'Suspend'), ('Restart', 'Reboot'), ('Shut down', 'PowerOff')]:

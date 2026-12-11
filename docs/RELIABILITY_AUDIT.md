@@ -1,0 +1,20 @@
+# 0.3.1 reliability audit (development)
+
+Baseline: main `e36e717` merged PR #7; `baad492` adds a nested startup diagnostic only. No open PR at intake. GitHub runs [Rust](https://github.com/Hemansh2633B/Auorora/actions/runs/48817836473), [native](https://github.com/Hemansh2633B/Auorora/actions/runs/48817836395), [services](https://github.com/Hemansh2633B/Auorora/actions/runs/48817836476), [RPM](https://github.com/Hemansh2633B/Auorora/actions/runs/48817836414) passed at baseline and were requested again before hardening. No host display, Cargo installation, live system bus or physical GPU available in the editing sandbox. Use runner results for those checks.
+
+| Path | Implemented / tested at intake | Gap or fragile assumption |
+|---|---|---|
+| `backend`, `state`, core and shell | Both backends share window/workspace policy; nested pixel, focus, popup, drag, shell restart, idle and rollback tests | Private display fd is a datagram: peer exit isn't an EOF event. Keep originally checked names, not exact achieved geometry. No physical modeset CI. |
+| X11 | Cookie-authenticated rootless satellite, bounded supervisor, two-direction small GTK selection, fullscreen/workspace tests; ordinary Wayland client survives X server restart | X11 is not an isolation boundary between X clients. No evidence of general INCR, arbitrary modality, output scale or application compatibility. |
+| Wayland data | Smithay direct fd transfer; serial/focus and drag origin checks; explicit bounded history, password hint rejection | Reader compares one fixture; no proof of arbitrary-MIME or disconnect coverage. History can't recognize unmarked sensitive text. |
+| Portal | Public desktop frontend, GIO chooser, explicit user selection, per-request object, unique frontend owner, parent import | Dialogs could occupy four slots indefinitely; ignored unsupported options; sandbox grants and parent loss not proven. No capture capability. |
+| System pages | Unique-owner snapshots, finite calls, mock disappearance/return, virtual mixer | Name equality alone doesn't invalidate a row for a removed device on the same bus connection. No physical radio, system polkit or power qualification. |
+| Settings1 | Serialized revision comparison, Rust validator, fsync/rename and one backup; migration, conflict and corrupt reset tests | Group-writable profile accepted; metadata prepended during migration can cross 64 KiB. Missing write-fault tests. |
+| GTK/SCTK | GTK widget labels and keyboard navigation, GTK high contrast, launcher key handling | Not an AT-SPI implementation for the custom shell. No audited end-to-end screen-reader flow. |
+| Supervision/perf/RPM | Private preview, bounded shell/X restarts, split RPM install/remove, nested idle and burst samples | Software renderer only. No previous-package upgrade proof, universal child restart or aggregate system memory figure. |
+
+A passing synthetic test is evidence only for its exercised path. Device revocation, resume, loss of the final physical monitor, policy denial and successful/rejected pairing need a disposable hardware login and recovery VT. User reports of a working session don't identify all these paths. See the compatibility matrix and release checklist for gates.
+
+## Changes after intake
+
+Preview confirmation is now proposal- and presentation-bound, with pidfd-based editor-loss rollback. Settings1 rejects unsafe modes and oversize migrations, and locks the profile during compare-and-replace across independent sessions. Provider calls carry a generation and cancellable; file choosers reject unsupported options and release timed-out requests. X11 children inherit parent placement, and the cookie is display-specific. Selection handlers limit retained MIME offers without copying payloads. Private preview activation now starts with the nested client environment. For concrete oracles rather than implementation-only claims see the [matrix](COMPATIBILITY_MATRIX.md), [display recovery](DISPLAY_RECOVERY.md), [portal security](PORTAL_SECURITY.md) and [fault tests](FAULT_INJECTION.md). Baseline reruns finished green; none involved a physical modeset.

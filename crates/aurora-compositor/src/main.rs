@@ -13,6 +13,17 @@ use tracing::info;
 fn main() {
     if let Err(error) = run() {
         eprintln!("aurora-compositor: {error}");
+        let mut cause = error.source();
+        while let Some(detail) = cause {
+            eprintln!("  caused by: {detail}");
+            cause = detail.source();
+        }
+        if matches!(
+            error.downcast_ref::<smithay::backend::winit::Error>(),
+            Some(smithay::backend::winit::Error::EventLoopCreation(_))
+        ) {
+            eprintln!("The nested preview needs a reachable host display. Run it from a terminal inside your Wayland or X11 desktop, not a bare VT. Do not set DISPLAY or WAYLAND_DISPLAY to a guessed value.");
+        }
         std::process::exit(1);
     }
 }

@@ -12,7 +12,7 @@ else bin=$here; fi
 umask 077
 parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
 work=$(mktemp -d -- "$parent/aurora-preview.XXXXXXXX")
-comp= shell= portal= frontend= notify=
+comp= shell= portal= frontend= notify= session_bus=
 cleanup(){
   trap - EXIT INT TERM
   local p
@@ -22,6 +22,10 @@ cleanup(){
   for p in "$shell" "$frontend" "$portal" "$notify" "$comp"; do
     [[ -z $p ]] || wait "$p" || :
   done
+  if [[ -n $session_bus ]]; then
+    kill -TERM "$session_bus" 2>/dev/null || :; wait "$session_bus" || :
+    if mountpoint -q "$work/doc"; then fusermount3 -uz "$work/doc" || :; fi
+  fi
   rm -rf --one-file-system -- "$work"
 }
 trap cleanup EXIT
@@ -31,6 +35,11 @@ host=${WAYLAND_DISPLAY:-wayland-0}
 if [[ $host != /* ]]; then host=$parent/$host; fi
 export XDG_RUNTIME_DIR=$work
 unset WAYLAND_SOCKET
+if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
+  # Even compositor-launched children must never resolve names on the host bus.
+  addr=$(python3 -c 'import os,sys,urllib.parse; print(urllib.parse.quote_from_bytes(os.fsencode(sys.argv[1]),safe="/"))' "$work/bus")
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$addr
+fi
 if [[ -S $host ]]; then export WAYLAND_DISPLAY=$host; else unset WAYLAND_DISPLAY; fi
 "$bin/aurora-compositor" "${args[@]}" >"$work/compositor.log" 2>&1 & comp=$!
 # Smithay chooses the first available nested socket (often wayland-1).
@@ -50,6 +59,15 @@ done
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
+  # Launch only now: activated services inherit the *client* socket and runtime,
+  # not the display used to host the nested window. No global activation update.
+  dbus-daemon --session --nofork --address="$DBUS_SESSION_BUS_ADDRESS" --print-address=1 >"$work/bus-ready" & session_bus=$!
+  for ((i=0;i<100;i++)); do
+    [[ -s $work/bus-ready && -S $work/bus ]] && break
+    kill -0 "$session_bus" 2>/dev/null || { echo 'Private bus failed to start' >&2; exit 1; }
+    sleep .02
+  done
+  [[ -s $work/bus-ready && -S $work/bus ]] || { echo 'Private bus readiness timeout' >&2; exit 1; }
   aurora_start_portal "$work"
   aurora_start_notifications "$work"
 fi

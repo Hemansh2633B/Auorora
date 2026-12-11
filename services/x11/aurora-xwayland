@@ -82,8 +82,8 @@ def run():
         auth = directory / 'authority'
         def field(data):
             return struct.pack('>H', len(data)) + data
-        # FamilyWild entry for exactly this display; cookie never appears in argv or logs.
-        auth.write_bytes(b'\xff\xff' + field(b'') + field(n.encode()) + field(b'MIT-MAGIC-COOKIE-1') + field(secrets.token_bytes(16)))
+        # FamilyLocal for this host + display. Some X clients do not match FamilyWild.
+        auth.write_bytes(struct.pack('>H', 256) + field(os.fsencode(socket.gethostname())) + field(n.encode()) + field(b'MIT-MAGIC-COOKIE-1') + field(secrets.token_bytes(16)))
         stack.callback(auth.unlink, missing_ok=True)
         ready = directory / 'display'
         stack.callback(ready.unlink, missing_ok=True)

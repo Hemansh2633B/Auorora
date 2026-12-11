@@ -19,6 +19,7 @@ check_build_deps(){
   fi
   echo 'Native build pkg-config modules found (seat access not tested).'
 }
+if [[ $# == 1 && $1 == --inventory-json ]]; then exec python3 "$(dirname "$0")/native-report.py"; fi
 if [[ $# == 1 && $1 == --check-build-deps ]]; then check_build_deps; exit; fi
 [[ ${1:-} == --take-seat && $# -le 2 ]] || { echo 'Opt-in hardware test: from an active local VT, run scripts/test-native-session.sh --take-seat [config.toml]. This modesets the display until Ctrl+C.' >&2; exit 2; }
 (( EUID != 0 )) || { echo 'Refusing root' >&2; exit 1; }
@@ -33,4 +34,6 @@ umask 077; export AURORA_NATIVE_LOG_DIR; AURORA_NATIVE_LOG_DIR=$(mktemp -d -- "$
 cargo run --locked -p aurora-compositor -- --backend drm --diagnose > "$AURORA_NATIVE_LOG_DIR/inventory.txt"
 args=(); if [[ $# == 2 ]]; then args=(--config "$2"); fi
 start=$(date +%s); rc=0; AURORA_RESOURCE_TRACE=1 RUST_LOG=info,aurora_compositor::backend::drm=debug scripts/run-native-session.sh "${args[@]}" || rc=$?
-printf 'start_epoch=%s stop_epoch=%s supervisor_exit=%s\n' "$start" "$(date +%s)" "$rc" > "$AURORA_NATIVE_LOG_DIR/result.txt"; exit "$rc"
+printf 'start_epoch=%s stop_epoch=%s supervisor_exit=%s\n' "$start" "$(date +%s)" "$rc" > "$AURORA_NATIVE_LOG_DIR/result.txt"
+python3 scripts/native-report.py --directory "$AURORA_NATIVE_LOG_DIR" --exit-code "$rc" > "$AURORA_NATIVE_LOG_DIR/report.json"
+exit "$rc"

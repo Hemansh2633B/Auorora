@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Summarize private opt-in evidence. No EDID, addresses, input names or raw key events."""
+import argparse
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+
+
+def query(*args):
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def inventory():
+    drm = Path('/sys/class/drm')
+    cards = [p for p in drm.glob('card*') if re.fullmatch(r'card\d+', p.name)]
+    connectors = {}
+    for status in drm.glob('card*-*/status'):
+        try:
+            connectors[status.parent.name] = {'status': status.read_text().strip(),
+                'modes': (status.parent/'modes').read_text().splitlines()[:128]}
+        except OSError:
+            connectors[status.parent.name] = {'status':'unavailable'}
+    session = os.environ.get('XDG_SESSION_ID')
+    gpus = {}
+    for p in cards:
+        try:
+            fields = dict(line.split('=',1) for line in (p/'device/uevent').read_text().splitlines() if '=' in line)
+            gpus[p.name] = {k:fields[k] for k in ('DRIVER','PCI_ID') if k in fields}
+        except OSError:  # card disappeared during enumeration
+            gpus[p.name] = {'status':'unavailable'}
+    return {'schema':1,'kernel':platform.release(), 'distribution':platform.freedesktop_os_release().get('PRETTY_NAME'),
+            'mesa_rpm':query('rpm','-q','mesa-libEGL'), 'seat_provider_requested':os.environ.get('LIBSEAT_BACKEND','auto'),
+            'login_active':query('loginctl','show-session',session,'-p','Active','--value') if session else None,
+            'cards':gpus,
+            'connectors':connectors, 'connected_count':sum(c['status']=='connected' for c in connectors.values()),
+            'input_event_count':len(list(Path('/sys/class/input').glob('event*')))}
+
+
+def summarize(directory, rc):
+    report = inventory()
+    report['checks'] = {k:'NOT RUN' for k in ('startup','shutdown','visible_pixels','input','hotplug','preview_rollback','seat_resume','suspend_resume')}
+    if rc is not None:
+        log = directory/'compositor.log'
+        ready = False; intervals=[]; selected={}; submissions=pauses=activations=0
+        if log.exists():
+            with log.open(errors='replace') as f:
+                for line in f:
+                    ready |= bool(re.match(r'^AURORA_READY=wayland-\d+',line))
+                    line=re.sub(r'\x1b\[[0-9;]*m','',line)
+                    if m:=re.search(r'kernel_flip_interval_us=(\d+)',line):
+                        if len(intervals)<4096: intervals.append(int(m[1]))
+                    if 'session paused' in line: pauses+=1
+                    if 'reacquiring active seat' in line: activations+=1
+                    if 'queued KMS frame' in line: submissions+=1
+                    if 'physical output enabled' in line:
+                        name=re.search(r'connector=(\S+)',line)
+                        mode=re.search(r'width_px=(\d+).*height_px=(\d+).*refresh_mhz=(\d+)',line)
+                        if name and mode:selected[name[1]]=list(map(int,mode.groups()))
+        report.update(seat_pause_events=pauses,seat_activation_events=activations,supervisor_exit=rc,submitted_frames=submissions,first_flip_intervals_us=intervals,observed_enabled_modes=selected,
+                      resources_file='resources.log' if (directory/'resources.log').exists() else None)
+        report['checks'].update(startup='PASS' if ready else 'FAIL', shutdown=('PASS' if rc in (0,130,143) and (directory/'cleanup.log').is_file() else 'FAIL') if ready else 'NOT RUN')
+        result=directory/'result.txt'
+        if result.exists():
+            times=re.search(r'start_epoch=(\d+) stop_epoch=(\d+)',result.read_text())
+            if times: report['supervised_elapsed_s']=int(times[2])-int(times[1])
+        resources={}
+        if (directory/'resources.log').exists():
+            with (directory/'resources.log').open() as f:
+                for row in f:
+                    cols=row.split()
+                    if len(cols)!=5 or not cols[3].isdigit(): continue
+                    name='shell' if cols[1]=='aurora-shell' else 'compositor'
+                    values=resources.setdefault(name,{'samples':0,'max_pss_kib':0,'max_cpu_pct':None})
+                    values['samples']+=1
+                    values['max_pss_kib']=max(values['max_pss_kib'],int(cols[3]))
+                    if cols[4]!='NA': values['max_cpu_pct']=max(values['max_cpu_pct'] or 0,float(cols[4]))
+        report['sampled_resources']=resources
+    return report
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--directory',type=Path,default=Path('.'));parser.add_argument('--exit-code',type=int)
+    args=parser.parse_args();print(json.dumps(summarize(args.directory,args.exit_code),indent=2))

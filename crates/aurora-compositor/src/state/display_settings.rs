@@ -12,7 +12,16 @@ use std::{
     time::Duration,
 };
 
+struct Target {
+    name: String,
+    enabled: bool,
+    scale: u8,
+    position: (i32, i32),
+    rotation: Orientation,
+    mode: Mode,
+}
 struct Preview {
+    target: Target,
     before: Vec<Connector>,
     scale: u8,
     secondary: Option<u8>,
@@ -35,6 +44,8 @@ pub(crate) struct Displays {
     editor: Option<Editor>,
     handle: Option<LoopHandle<'static, AppState>>,
     socket: String,
+    listed: Option<String>,
+    sequence: u64,
 }
 impl Displays {
     pub fn setup(&mut self, handle: LoopHandle<'static, AppState>, name: &str) {
@@ -49,17 +60,13 @@ impl Displays {
 }
 impl AppState {
     pub(super) fn open_display_settings(&mut self) {
-        if let Some(e) = self.displays.editor.as_mut() {
-            if matches!(e.0.try_wait(), Ok(None)) {
-                return;
-            }
+        if self.displays.editor.is_some() {
+            return;
         }
         let Some(handle) = self.displays.handle.clone() else {
             return;
         };
-        if let Some(old) = self.displays.editor.take() {
-            handle.remove(old.1);
-        }
+        self.displays.listed = None;
         self.revert_display();
         let start = || -> io::Result<Editor> {
             let (socket, peer) = UnixDatagram::pair()?;
@@ -98,7 +105,33 @@ impl AppState {
                 .stdin(Stdio::from(OwnedFd::from(peer)))
                 .spawn()
             {
-                Ok(p) => Ok(Editor(p, token)),
+                Ok(p) => {
+                    use smithay::reexports::rustix::process::{pidfd_open, Pid, PidfdFlags};
+                    let editor = Editor(p, token);
+                    let watch = || -> io::Result<()> {
+                        let fd = pidfd_open(Pid::from_child(&editor.0), PidfdFlags::empty())?;
+                        handle
+                            .insert_source(
+                                Generic::new(fd, Interest::READ, PollMode::Level),
+                                |_, _, state| {
+                                    state.revert_display();
+                                    if let Some(dead) = state.displays.editor.take() {
+                                        if let Some(h) = &state.displays.handle {
+                                            h.remove(dead.1);
+                                        }
+                                    }
+                                    Ok::<_, io::Error>(PostAction::Remove)
+                                },
+                            )
+                            .map_err(io::Error::other)?;
+                        Ok(())
+                    };
+                    if let Err(e) = watch() {
+                        handle.remove(token);
+                        return Err(e);
+                    }
+                    Ok(editor)
+                }
                 Err(e) => {
                     handle.remove(token);
                     Err(e)
@@ -144,20 +177,30 @@ impl AppState {
     }
     fn display_command(&mut self, cmd: &str) -> Option<String> {
         self.check_display_timeout();
-        match cmd {
-            "list" => return Some(self.inventory()),
-            "revert" => {
-                self.revert_display();
-                return Some("reverted".into());
-            }
-            "keep" => {
-                if self.displays.preview.as_ref()?.presented && self.host_focused {
+        if cmd == "list" {
+            let list = self.inventory();
+            self.displays.listed = Some(list.clone());
+            return Some(list);
+        }
+        if let Some((verb, seq)) = cmd.split_once(' ') {
+            if verb == "keep" || verb == "revert" {
+                let p = self.displays.preview.as_ref()?;
+                if seq.parse::<u64>().ok()? != self.displays.sequence {
+                    return None;
+                }
+                if verb == "revert" {
+                    self.revert_display();
+                    return Some("reverted".into());
+                }
+                if p.presented && self.host_focused {
                     self.displays.preview = None;
                     return Some("kept".into());
                 }
                 return None;
             }
-            _ => (),
+        }
+        if self.displays.listed.as_ref() != Some(&self.inventory()) {
+            return Some("stale".into());
         }
         if !self.host_focused || self.displays.preview.is_some() {
             return None;
@@ -204,6 +247,17 @@ impl AppState {
             return None;
         }
         let preview = Preview {
+            target: Target {
+                name: (*name).into(),
+                enabled,
+                scale,
+                position: (x, y),
+                rotation: transform,
+                mode: Mode {
+                    size: (w, h).into(),
+                    refresh: r,
+                },
+            },
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
             secondary: self.config.outputs.secondary_scale,
@@ -276,14 +330,30 @@ impl AppState {
             self.resize_output(self.canvas);
         }
         self.displays.preview = Some(preview);
-        Some("preview".into())
+        self.displays.listed = None;
+        self.displays.sequence = self.displays.sequence.wrapping_add(1);
+        Some(format!("preview {}", self.displays.sequence))
     }
     pub(crate) fn display_presented(&mut self) {
         if let Some(p) = self.displays.preview.as_mut() {
-            p.presented = p
-                .expected
-                .iter()
-                .all(|name| self.topology.iter().any(|(_, m)| m.name == *name));
+            let t = &p.target;
+            let target_ok = self.topology.iter().find(|(_, m)| m.name == t.name).map_or(
+                !t.enabled,
+                |(id, m)| {
+                    t.enabled
+                        && m.scale == t.scale
+                        && m.orientation == t.rotation
+                        && (m.bounds.x, m.bounds.y) == t.position
+                        && (!self.native
+                            || self.monitors.get(&id).and_then(|v| v.output.current_mode())
+                                == Some(t.mode))
+                },
+            );
+            p.presented = target_ok
+                && self.topology.iter().count() == p.expected.len()
+                && p.expected
+                    .iter()
+                    .all(|name| self.topology.iter().any(|(_, m)| m.name == *name));
         }
     }
     pub(crate) fn check_display_timeout(&mut self) {
@@ -304,5 +374,50 @@ impl AppState {
             self.resize_output(self.canvas);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::reexports::wayland_server::Display;
+
+    #[test]
+    fn preview_faults_without_a_device_or_clock_sleep() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut s = AppState::new(
+            d.handle(),
+            Config::default(),
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        let try_two = "try aurora-0 1 800x600@60000 2 0 0 Normal";
+        assert_eq!(s.display_command(try_two).as_deref(), Some("stale"));
+        s.display_command("list").unwrap();
+        for bad in [
+            "try absent 1 800x600@60000 2 0 0 Normal",
+            "try aurora-0 0 800x600@60000 1 0 0 Normal",
+            "try aurora-0 1 800x600@60001 2 0 0 Normal",
+            "try aurora-0 1 800x600@60000 5 0 0 Normal",
+            "try aurora-0 1 800x600@60000 1 0 0 Sideways",
+        ] {
+            assert!(s.display_command(bad).is_none(), "{bad}");
+        }
+        assert_eq!(s.display_command(try_two).as_deref(), Some("preview 1"));
+        assert!(s.display_command("keep 1").is_none());
+        s.displays.preview.as_mut().unwrap().deadline = Instant::now();
+        s.check_display_timeout();
+        assert_eq!(s.config.outputs.scale, 1);
+        s.display_command("list").unwrap();
+        assert_eq!(s.display_command(try_two).as_deref(), Some("preview 2"));
+        s.display_presented();
+        assert!(s.display_command("keep 1").is_none());
+        assert_eq!(s.display_command("keep 2").as_deref(), Some("kept"));
+        assert_eq!(s.config.outputs.scale, 2);
+        s.display_command("list").unwrap();
+        s.resize_output((1024, 768));
+        assert_eq!(s.display_command(try_two).as_deref(), Some("stale"));
     }
 }

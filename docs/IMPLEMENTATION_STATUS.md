@@ -1,5 +1,9 @@
 # Implementation status
 
+## 0.3.1 reliability work
+
+The [reliability audit](RELIABILITY_AUDIT.md) records what changed from main; the [compatibility matrix](COMPATIBILITY_MATRIX.md) separates exercised toolkit and service paths from untested ones. Use the [release checklist](RELEASE_CHECKLIST.md) before promoting this development build. Winit remains the default; physical display recovery and sandbox document grants are not qualified.
+
 ## 0.3 desktop integration · development branch
 
 Base: merged [PR #6](https://github.com/Hemansh2633B/Auorora/pull/6) at `9d4c52c`; [independent beta rerun, attempt 2](https://github.com/Hemansh2633B/Auorora/actions/runs/48785493624/attempts/2). Baseline two-output Winit preview: 133,367 + 10,381 = 143,748 KiB PSS, 125 s idle 0.05%/0.01% CPU and two submissions, not a native measure. Native and Fedora jobs on this main commit also passed. Reviewed v0.7.0 Anvil, XWM, seat selection delegates and system RPM dependencies; the sandbox has no live system bus, graphical session or Fedora devices.

@@ -48,11 +48,16 @@ def window(title="Open file"):
     return proc.stdout.decode().splitlines() if proc.returncode == 0 else []
 
 
-def request(method='OpenFile', title='Open file', **extra):
+def begin(method='OpenFile', title='Open file', **extra):
     options = {'handle_token': GLib.Variant('s', 'test' + str(next(tokens))),
                'current_folder': GLib.Variant('ay', os.fsencode(path.parent) + b'\x00'), **extra}
     handle, = outward(front, root, 'org.freedesktop.portal.FileChooser', method,
                       GLib.Variant('(ssa{sv})', ('', 'Synthetic file request', options))).unpack()
+    return handle
+
+
+def request(method='OpenFile', title='Open file', **extra):
+    handle = begin(method, title, **extra)
     win = wait('user-visible chooser', lambda: window(title))[-1]
     subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle
@@ -63,6 +68,40 @@ path.parent.mkdir()
 path.write_text('public portal integration fixture')
 scheme,=outward(front,root,'org.freedesktop.portal.Settings','Read',GLib.Variant('(ss)',('org.freedesktop.appearance','color-scheme'))).unpack()
 assert scheme==1
+# A repeated token is not authority over another live request. The real
+# desktop frontend can disambiguate the path or reject the duplicate.
+opts={'handle_token':GLib.Variant('s','same')}
+first=begin(**opts); wait('first repeated-token chooser',window)
+try:
+    second=begin(**opts)
+except GLib.Error as err:
+    assert 'InvalidArgument' in str(err) or 'Exists' in str(err)
+else:
+    assert second!=first
+    wait('independent duplicate-token chooser',lambda:len(window())==2)
+    outward(front,second,'org.freedesktop.portal.Request','Close',None)
+wait('first request still open',lambda:len(window())==1)
+outward(front,first,'org.freedesktop.portal.Request','Close',None)
+wait('duplicate-token cleanup',lambda:not window())
+# Separate unique bus owner, not a simulated NameOwnerChanged signal.
+peer=Gio.DBusConnection.new_for_address_sync(os.environ['DBUS_SESSION_BUS_ADDRESS'],
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+peer.call_sync(front,root,'org.freedesktop.portal.FileChooser','OpenFile',
+    GLib.Variant('(ssa{sv})',('','Ephemeral requester',{})),None,Gio.DBusCallFlags.NONE,5000,None)
+wait('ephemeral requester dialog',window)
+peer.close_sync(None);wait('requester loss removes dialog',lambda:not window())
+# Four outstanding backend Request objects; rejecting a fifth must not close a sibling.
+handles = [begin() for _ in range(4)]
+wait('four distinct dialogs', lambda: len(window()) == 4)
+overflow = begin()
+assert wait('concurrency limit', lambda: responses.get(overflow))[0] != 0
+for i, handle in enumerate(handles):
+    outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
+    wait('only the selected request closed', lambda: len(window()) == 3-i)
+    assert not responses.get(handle) or responses[handle][0] != 0
+unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'false')]))
+assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
+assert not window()
 handle = request()
 subprocess.run(['xdotool', 'key', 'Escape'], check=True)
 assert wait('user cancelled', lambda: responses.get(handle))[0] == 1

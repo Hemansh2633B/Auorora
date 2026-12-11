@@ -199,7 +199,7 @@ def run(stack, work, binary, runtime, start, until, quiet):
     key("d")
     wait("reopen launcher", lambda: px(720, 273) == panel or px(720, 274) == panel)
     mouse("type", "preview")
-    mouse("key", "Down", "Return")
+    mouse("key", "End", "Page_Up", "Home", "Down", "KP_Enter")
     wait("selected real desktop entry executes", marker.exists)
     assert not (work / "launched-bad").exists()
     wait("launcher closes on activation", lambda: px(720, 273) == blue)

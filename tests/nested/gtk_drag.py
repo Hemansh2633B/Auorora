@@ -20,6 +20,8 @@ if source:
     box.connect('drag-end',lambda *_: print('end',flush=True))
     box.connect('drag-data-get',lambda _,ctx,data,i,t: data.set_text('Synthetic drag',-1))
 else:
+    box.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+    box.connect('button-press-event',lambda *_:print('click',flush=True) or False)
     box.drag_dest_set(Gtk.DestDefaults.ALL,targets,Gdk.DragAction.COPY)
     def received(_,ctx,x,y,data,info,t):
         if data.get_text()=='Synthetic drag':print('received',flush=True)

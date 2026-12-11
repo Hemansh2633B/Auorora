@@ -2,7 +2,7 @@
 # Private desktop/bus/profile only. Optional longer soak: AURORA_SOAK_SECONDS=1800.
 set -euo pipefail
 cd "$(dirname "$0")/.."; umask 077
-seconds=${AURORA_SOAK_SECONDS:-180}; [[ $seconds =~ ^[0-9]{1,4}$ ]] && ((10#$seconds>=120 && 10#$seconds<=3600)) || exit 2
+seconds=${AURORA_SOAK_SECONDS:-300}; [[ $seconds =~ ^[0-9]{1,4}$ ]] && ((10#$seconds>=120 && 10#$seconds<=3600)) || exit 2
 cargo build --workspace --locked --no-default-features
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{data/dbus-1/services,config,runtime,home,state}

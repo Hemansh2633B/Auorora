@@ -23,6 +23,11 @@ cleanup(){
   trap - EXIT TERM INT HUP
   for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
   for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -n ${socket:-} ]]; then
+    if [[ ! -e $runtime/$socket && ! -e $runtime/aurora-control-$socket ]]; then
+      printf 'owned sockets removed\n' >"$logs/cleanup.log"
+    fi
+  fi
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} ]]; then mkdir -p -- "$AURORA_NATIVE_LOG_DIR"; cp -- "$logs/"*.log "$AURORA_NATIVE_LOG_DIR/"; fi
   rm -rf -- "$logs"
 }

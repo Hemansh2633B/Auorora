@@ -6,7 +6,9 @@ umask 077
 work=$(mktemp -d)
 cleanup(){
   # document-portal uses a private FUSE mount; wait for bus shutdown before rm.
-  if mountpoint -q "$work/runtime/doc"; then fusermount3 -uz "$work/runtime/doc" || :; fi
+  for doc in "$work/runtime/doc" "$work/restart-runtime/doc"; do
+    if mountpoint -q "$doc"; then fusermount3 -uz "$doc" || :; fi
+  done
   rm -rf --one-file-system -- "$work"
 }
 trap cleanup EXIT
@@ -20,3 +22,6 @@ cp services/portal/aurora.portal "$XDG_DESKTOP_PORTAL_DIR/"
 cp services/portal/aurora-portals.conf "$XDG_CONFIG_HOME/xdg-desktop-portal/"
 sed "s|^Exec=.*|Exec=$PWD/services/portal/aurora-portal|" services/portal/*.service > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
 timeout 75 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/portal-client.py
+export XDG_RUNTIME_DIR=$work/restart-runtime
+mkdir "$XDG_RUNTIME_DIR"
+timeout 65 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/portal-restart.py

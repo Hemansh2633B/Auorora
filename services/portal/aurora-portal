@@ -45,7 +45,8 @@ def label(value, limit):
 
 
 class Backend:
-    def __init__(self, bus):
+    def __init__(self, bus, request_seconds):
+        self.request_seconds = request_seconds
         self.bus = bus
         self.front = None
         self.pending = {}
@@ -91,7 +92,8 @@ class Backend:
     def finish(self, handle, code, values=None):
         entry = self.pending.pop(handle, None)
         if entry:
-            call, dialog, reg = entry
+            call, dialog, reg, timer = entry
+            GLib.source_remove(timer)
             self.bus.unregister_object(reg)
             dialog.destroy()
             result(call, code, values)
@@ -108,7 +110,10 @@ class Backend:
         if args.get_size() > 65536 or len(self.pending) >= 4 or method == 'SaveFiles':
             return result(call, 2)
         handle, app, parent, title, opts = args.unpack()
-        if handle in self.pending or not handle.startswith(ROOT + '/request/') or opts.get('choices'):
+        supported = {'modal','filters','current_filter','current_folder','accept_label','choices'}
+        supported.update(('current_name','current_file') if method=='SaveFile' else ('multiple','directory'))
+        if (handle in self.pending or not handle.startswith(ROOT + '/request/') or opts.get('choices')
+                or set(opts) - supported):
             return result(call, 2)
         dialog = None
         try:
@@ -133,9 +138,17 @@ class Backend:
                 name = opts.get('current_name', '')
                 if name and '/' not in name and name not in ('.', '..'):
                     dialog.set_current_name(name)
+            current_file = os.fsdecode(bytes(opts.get('current_file', [])).removesuffix(b'\x00'))
+            if current_file and (not os.path.isabs(current_file) or '\x00' in current_file):
+                raise ValueError('invalid initial file')
             folder = os.fsdecode(bytes(opts.get('current_folder', [])).removesuffix(b'\x00'))
             if folder.startswith('/') and '\x00' not in folder:
                 dialog.set_current_folder(folder)
+            if save and current_file:
+                dialog.set_filename(current_file)
+            # Keep Aurora's operation name on the affirmative button; caller text is descriptive only.
+            if opts.get('accept_label'):
+                banner.set_text(banner.get_text() + '\n' + label(opts['accept_label'], 80))
             filters = {}
             for spec in opts.get('filters', []):
                 name, rules = spec
@@ -162,7 +175,12 @@ class Backend:
                         or not gdk_window.set_transient_for_exported(parent[8:])):
                     raise ValueError('unsupported parent')
             reg = bus.register_object(handle, API.interfaces[1], self.close, None, None)
-            self.pending[handle] = (call, dialog, reg)
+            def expire():
+                self.finish(handle, 1)
+                return False
+            timer = GLib.timeout_add_seconds(self.request_seconds, expire)
+            self.pending[handle] = (call, dialog, reg, timer)
+            dialog.connect('destroy', lambda *_: self.finish(handle, 1))
 
             def response(widget, response_id):
                 if response_id != Gtk.ResponseType.ACCEPT:
@@ -187,12 +205,12 @@ class Backend:
                 result(call, 2)
 
 
-def main():
+def main(request_seconds=300):
     if not Gtk.init_check()[0]:
         return 1
     loop = GLib.MainLoop()
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    backend = Backend(bus)
+    backend = Backend(bus, request_seconds)
     owner = Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                                            None, lambda *_: loop.quit())
     try:

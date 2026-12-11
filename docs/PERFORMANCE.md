@@ -229,3 +229,19 @@ Each preview release should include:
 [Run 48810021764](https://github.com/Hemansh2633B/Auorora/actions/runs/48810021764), `454fea8`: private Ubuntu/Xvfb software-rendered session, synthetic profile, no physical peripherals or real system services. 128 synchronous Notify requests: median 2.57 ms, p95 10.81 ms (not time-to-photon). After a 125-second idle interval: compositor 104141 KiB PSS / 0.04% CPU; shell 6029 KiB, notifications 22961 KiB, Settings 31255 KiB, file backend 15835 KiB, history 202664 KiB, config daemon 12480 KiB, all 0.00% CPU at displayed precision. These are process samples, not total machine memory. The GTK4 history window was open under software rendering; do not start it on every copy. Scheduler wakeups were unavailable rather than estimated. Not a release-head measurement or a physical desktop benchmark. Repeat with `scripts/soak-desktop-integration.sh` (3 min) or `AURORA_SOAK_SECONDS=1800 scripts/soak-desktop-integration.sh`.
 
 [Run 48811998366](https://github.com/Hemansh2633B/Auorora/actions/runs/48811998366), `946bf28`: same 125-second soak, GTK4 history now using the Cairo renderer. PSS in KiB: compositor 124414, shell 6488, notifications 23771, Settings 32177, file backend 17040, history 28125, config daemon 12232. Compositor/shell averaged 0.04%/0.01% CPU; other sampled processes rounded to 0.00%. Notify median/p95 2.70/13.96 ms. Scheduler wakeups unavailable. The **separate** two-output nested test in this run measured 0.316 s from launch to panel pixels and render-submit median/p95 18.989/32.030 ms (113 samples) on llvmpipe, 4 vCPUs, AMD EPYC 9V74. The lower history PSS is one observation on a different runner, not a hardware-independent saving.
+
+## 0.3.1 five-minute software-rendered sample
+
+[`e08d788`, Rust CI job 150121794946](https://github.com/Hemansh2633B/Auorora/actions/runs/48824463672/job/150121794946): Ubuntu 24.04 Xvfb, llvmpipe LLVM 20.1.2, kernel 7.0.0-1020-azure, AMD EPYC 9V45, four vCPUs. After 128 synchronous Notify requests (median **2.12 ms**, p95 **12.44 ms**) the integrated fixture idled 300.0 s:
+
+| Process | Final PSS (KiB) | CPU (% of one core) |
+|---|---:|---:|
+| Compositor | 124762 | 0.04 |
+| Shell | 6374 | 0.00 |
+| Notifications | 23713 | 0.00 |
+| Settings | 32675 | 0.00 |
+| Portal backend | 16889 | 0.00 |
+| History | 28311 | 0.00 |
+| Config service | 12222 | 0.00 |
+
+Sum **244946 KiB (239.2 MiB)**, not total machine/session memory. Wakeups unavailable. This does not demonstrate the 220 MiB ambition. Separate two-output test: startup to observed pixels 273 ms, 3 clients/6 surfaces, two frames in 125 s idle, render submit median 7330.5 µs/p95 24689 µs (106 samples), SIGINT to exit 32 ms. Not native scanout or end-to-end input latency. One Qt launch/close series ended at 109863, 112263, 114663 KiB compositor PSS; three observations cannot distinguish allocator retention from leakage. Reproduce before inferring a trend.
