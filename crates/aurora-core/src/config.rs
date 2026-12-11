@@ -100,10 +100,7 @@ impl Config {
         if let Some(base) = dir {
             match Self::read(&base.join("aurora/config.toml")) {
                 Err(ConfigError::Read { source, .. })
-                    if source.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    ()
-                }
+                    if source.kind() == std::io::ErrorKind::NotFound => {}
                 result => return result,
             }
         }
