@@ -1,0 +1,167 @@
+#!/usr/bin/python3
+"""Aurora's interactive FileChooser implementation, not a portal frontend."""
+import os
+import sys
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib, Gtk
+
+FRONT = 'org.freedesktop.portal.Desktop'
+NAME = 'org.freedesktop.impl.portal.desktop.aurora'
+IFACE = 'org.freedesktop.impl.portal.FileChooser'
+REQUEST = 'org.freedesktop.impl.portal.Request'
+ROOT = '/org/freedesktop/portal/desktop'
+ARGS = ''.join(f'<arg type="{typ}" direction="in"/>' for typ in ('o', 's', 's', 's', 'a{sv}'))
+ARGS += '<arg type="u" direction="out"/><arg type="a{sv}" direction="out"/>'
+API = Gio.DBusNodeInfo.new_for_xml('<node><interface name="' + IFACE + '">' + ''.join(
+    f'<method name="{method}">{ARGS}</method>' for method in ('OpenFile', 'SaveFile', 'SaveFiles')
+) + '</interface><interface name="' + REQUEST + '"><method name="Close"/></interface></node>')
+
+
+def result(call, code, values=None):
+    call.return_value(GLib.Variant('(ua{sv})', (code, values or {})))
+
+
+def denied(call):
+    call.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied', 'Portal frontend required')
+
+
+def label(value, limit):
+    # Caller-supplied titles are never used for decisions or interpreted as markup.
+    return ''.join(c for c in value[:limit] if c.isprintable())
+
+
+class Backend:
+    def __init__(self, bus):
+        self.bus = bus
+        self.front = None
+        self.pending = {}
+        self.reg = bus.register_object(ROOT, API.interfaces[0], self.dispatch, None, None)
+        self.watch = Gio.bus_watch_name_on_connection(bus, FRONT, Gio.BusNameWatcherFlags.NONE,
+                                                      self.appeared, self.vanished)
+
+    def appeared(self, bus, name, owner):
+        self.front = owner
+
+    def vanished(self, *_):
+        self.front = None
+        for handle in list(self.pending):
+            self.finish(handle, 2)
+
+    def finish(self, handle, code, values=None):
+        entry = self.pending.pop(handle, None)
+        if entry:
+            call, dialog, reg = entry
+            self.bus.unregister_object(reg)
+            dialog.destroy()
+            result(call, code, values)
+
+    def close(self, bus, sender, path, iface, method, args, call):
+        if sender != self.front:
+            return denied(call)
+        self.finish(path, 1)
+        call.return_value(None)
+
+    def dispatch(self, bus, sender, path, iface, method, args, call):
+        if sender != self.front:
+            return denied(call)
+        if args.get_size() > 65536 or len(self.pending) >= 4 or method == 'SaveFiles':
+            return result(call, 2)
+        handle, app, parent, title, opts = args.unpack()
+        if handle in self.pending or not handle.startswith(ROOT + '/request/') or opts.get('choices'):
+            return result(call, 2)
+        dialog = None
+        try:
+            save = method == 'SaveFile'
+            directory = not save and opts.get('directory', False)
+            action = (Gtk.FileChooserAction.SAVE if save else Gtk.FileChooserAction.SELECT_FOLDER
+                      if directory else Gtk.FileChooserAction.OPEN)
+            verb = 'Save file' if save else 'Select folder' if directory else 'Open file'
+            dialog = Gtk.FileChooserDialog(title='Aurora — ' + verb, action=action)
+            dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, verb, Gtk.ResponseType.ACCEPT)
+            dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+            banner = Gtk.Label(label=f'{verb} · {label(app, 180) or "Local application"}\n{label(title, 180)}')
+            banner.show()
+            dialog.set_extra_widget(banner)
+            dialog.set_modal(opts.get('modal', True))
+            dialog.set_local_only(True)
+            dialog.set_select_multiple(not save and opts.get('multiple', False))
+            if save:
+                dialog.set_do_overwrite_confirmation(True)
+                name = opts.get('current_name', '')
+                if name and '/' not in name and name not in ('.', '..'):
+                    dialog.set_current_name(name)
+            folder = os.fsdecode(bytes(opts.get('current_folder', [])).removesuffix(b'\x00'))
+            if folder.startswith('/') and '\x00' not in folder:
+                dialog.set_current_folder(folder)
+            filters = {}
+            for spec in opts.get('filters', []):
+                name, rules = spec
+                filt = Gtk.FileFilter()
+                filt.set_name(label(name, 100))
+                for kind, pattern in rules:
+                    if kind == 0:
+                        filt.add_pattern(pattern)
+                    elif kind == 1:
+                        filt.add_mime_type(pattern)
+                    else:
+                        raise ValueError('unknown filter')
+                dialog.add_filter(filt)
+                filters[filt] = spec
+                if opts.get('current_filter') == spec:
+                    dialog.set_filter(filt)
+            if parent:
+                # Never silently pretend to parent a sensitive dialog to an unrelated window.
+                gi.require_version('GdkWayland', '3.0')
+                from gi.repository import GdkWayland
+                dialog.realize()
+                gdk_window = dialog.get_window()
+                if (not parent.startswith('wayland:') or not isinstance(gdk_window, GdkWayland.WaylandWindow)
+                        or not gdk_window.set_transient_for_exported(parent[8:])):
+                    raise ValueError('unsupported parent')
+            reg = bus.register_object(handle, API.interfaces[1], self.close, None, None)
+            self.pending[handle] = (call, dialog, reg)
+
+            def response(widget, response_id):
+                if response_id != Gtk.ResponseType.ACCEPT:
+                    return self.finish(handle, 1)
+                files = widget.get_files()
+                if not files or len(files) > 256 or any(not f.is_native() for f in files):
+                    return self.finish(handle, 2)
+                values = {'uris': GLib.Variant('as', [f.get_uri() for f in files])}
+                selected = filters.get(widget.get_filter())
+                if selected:
+                    values['current_filter'] = GLib.Variant('(sa(us))', selected)
+                self.finish(handle, 0, values)
+
+            dialog.connect('response', response)
+            dialog.show()
+        except (GLib.Error, ValueError, TypeError, AttributeError, OverflowError):
+            if handle in self.pending:
+                self.finish(handle, 2)
+            else:
+                if dialog:
+                    dialog.destroy()
+                result(call, 2)
+
+
+def main():
+    if not Gtk.init_check()[0]:
+        return 1
+    loop = GLib.MainLoop()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    backend = Backend(bus)
+    owner = Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                           None, lambda *_: loop.quit())
+    try:
+        loop.run()
+    finally:
+        backend.vanished()
+        Gio.bus_unown_name(owner)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

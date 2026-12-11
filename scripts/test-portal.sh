@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Real xdg-desktop-portal frontend; no calls on the developer's session bus.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+umask 077
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+export XDG_DATA_HOME=$work/data XDG_CONFIG_HOME=$work/config XDG_RUNTIME_DIR=$work/runtime HOME=$work/home
+export XDG_CURRENT_DESKTOP=Aurora GDK_BACKEND=x11 GSETTINGS_BACKEND=memory GTK_USE_PORTAL=0 NO_AT_BRIDGE=1 LC_ALL=C.UTF-8
+export XDG_DESKTOP_PORTAL_DIR=$work/portals
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS XAUTHORITY
+mkdir -p "$XDG_RUNTIME_DIR" "$HOME" "$XDG_DATA_HOME/dbus-1/services" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_DESKTOP_PORTAL_DIR"
+cp services/portal/aurora.portal "$XDG_DESKTOP_PORTAL_DIR/"
+cp services/portal/aurora-portals.conf "$XDG_CONFIG_HOME/xdg-desktop-portal/"
+sed "s|^Exec=.*|Exec=$PWD/services/portal/aurora-portal|" services/portal/*.service > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
+timeout 75 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/portal-client.py

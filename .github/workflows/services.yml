@@ -1,0 +1,20 @@
+name: Desktop services
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  portal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install public portal frontend and native toolkit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xdg-desktop-portal python3-gi gir1.2-gtk-3.0 dbus-daemon xvfb xauth xdotool
+      - name: Public portal client and file chooser on private display and bus
+        run: |
+          if ! scripts/test-portal.sh >/tmp/portal.log 2>&1; then
+            cat /tmp/portal.log
+            tail -c 3800 /tmp/portal.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi

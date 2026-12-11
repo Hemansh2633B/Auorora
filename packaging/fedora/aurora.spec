@@ -19,6 +19,13 @@ Requires:       bash mesa-libEGL libxkbcommon xkeyboard-config
 A nested Wayland desktop preview and optional experimental single-card DRM backend.
 The experimental session file is staged, not enabled in the login manager.
 
+%package portal
+Summary:        Interactive FileChooser backend for the Aurora session
+Requires:       python3-gobject gtk3 xdg-desktop-portal
+
+%description portal
+Optional GTK file selection backend. No screenshot or screen recording access.
+
 %prep
 %autosetup -n aurora-%{upstream} -a 1
 mkdir -p .cargo
@@ -37,6 +44,10 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 services/portal/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
+install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop-portal/portals/aurora.portal
+install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-desktop-portal/aurora-portals.conf
+install -Dm644 services/portal/*.service %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service
 install -Dm755 target/release/aurora-compositor %{buildroot}%{_bindir}/aurora-compositor
 install -Dm755 target/release/aurora-shell %{buildroot}%{_bindir}/aurora-shell
 install -Dm755 scripts/run-nested-session.sh %{buildroot}%{_bindir}/aurora-nested-session
@@ -67,3 +78,10 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-native-session
 %endif
 %{_datadir}/aurora/
+
+%files portal
+%license LICENSE
+%{_libexecdir}/aurora-portal
+%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service
+%{_datadir}/xdg-desktop-portal/portals/aurora.portal
+%{_datadir}/xdg-desktop-portal/aurora-portals.conf
