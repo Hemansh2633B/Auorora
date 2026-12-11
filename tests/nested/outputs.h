@@ -15,7 +15,7 @@ static void out_geo(void *d, struct wl_output *o, int x, int y, int w, int h,
 static void out_mode(void *d, struct wl_output *o, unsigned f, int w, int h,
                      int rate) {}
 static void out_done(void *d, struct wl_output *o) {}
-static void out_scale(void *d, struct wl_output *o, int n) {}
+static void out_scale(void *d, struct wl_output *o, int n) { printf("output scale %d\n", n); }
 static void out_desc(void *d, struct wl_output *o, const char *s) {}
 static const struct wl_output_listener out_events = {
     out_geo, out_mode, out_done, out_scale, out_name, out_desc};

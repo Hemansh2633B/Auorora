@@ -268,6 +268,24 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
 impl App {
     pub fn launch(&self) -> std::io::Result<Child> {
         let mut cmd = Command::new(&self.argv[0]);
+        // Never accidentally launch an X11 client on Winit's *host* display.
+        cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");
+        if let (Some(runtime), Ok(socket)) =
+            (env::var_os("XDG_RUNTIME_DIR"), env::var("WAYLAND_DISPLAY"))
+        {
+            if !socket.contains('/') {
+                let dir = PathBuf::from(runtime).join(format!("aurora-x11-{socket}"));
+                if let Ok(f) = fs::File::open(dir.join("display")) {
+                    let mut n = String::new();
+                    if f.take(6).read_to_string(&mut n).is_ok()
+                        && n.parse::<u16>().is_ok_and(|v| (200..4000).contains(&v))
+                    {
+                        cmd.env("DISPLAY", format!(":{n}"))
+                            .env("XAUTHORITY", dir.join("authority"));
+                    }
+                }
+            }
+        }
         cmd.args(&self.argv[1..]);
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);

@@ -1,5 +1,10 @@
 # Aurora Security Model
 
+## 0.3 service boundaries
+
+The profile service accepts bounded proposals for a fixed user-owned path, not command strings. wl_data_device owners stream to fds; history is user-initiated, size-bounded and volatile unless explicitly persisted. X11 uses a separate authenticated server. The display settings child receives a private fd only from the compositor keyboard binding; mode previews roll back on timeout. Portal FileChooser accepts sensitive calls from the current unique frontend owner and requires a visible choice. No capture API, Wi-Fi password store, PIN log or privileged Aurora helper exists. The system bus and its authorization agents decide privileged requests. Treat arbitrary programs running unconfined under the same UID as trusted peers, not as securely sandboxed applications.
+
+
 ## Native device boundary
 
 Only the unprivileged compositor acquires card/input fds through libseat. Its server and shell reuse the same-user v1 control endpoint; no IPC verb opens a device or executes commands. Native startup requires an owned 0700 login runtime. Diagnostics read the process/sysfs inventory without opening a seat, reading input events or changing modes. Use a local active session: never chmod/chown DRM/input nodes or launch the compositor as root. `scripts/test-native-session.sh` requires explicit `--take-seat`; ordinary CI never switches a VT. [Revocation and teardown](SESSION_LIFECYCLE.md).

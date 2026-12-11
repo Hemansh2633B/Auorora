@@ -9,6 +9,10 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// Missing in beta profiles; version one is backwards compatible.
+    pub schema_version: u16,
+    pub privacy: Privacy,
+    pub notifications: Notifications,
     pub native: crate::native::Native,
     pub xwayland: bool,
     pub outputs: OutputConfig,
@@ -26,6 +30,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            schema_version: 1,
+            privacy: Default::default(),
+            notifications: Default::default(),
             xwayland: false,
             native: Default::default(),
             outputs: Default::default(),
@@ -39,6 +46,40 @@ impl Default for Config {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Privacy {
+    pub clipboard_entries: u8,
+    pub clipboard_max_bytes: u32,
+    pub clipboard_persist: bool,
+}
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            clipboard_entries: 16,
+            clipboard_max_bytes: 16384,
+            clipboard_persist: false,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notifications {
+    pub history_limit: u8,
+    pub normal_expiry_ms: u32,
+    pub do_not_disturb: bool,
+    pub muted_apps: Vec<String>,
+}
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            history_limit: 64,
+            normal_expiry_ms: 6000,
+            do_not_disturb: false,
+            muted_apps: Vec::new(),
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputConfig {
@@ -68,6 +109,8 @@ impl Default for OutputConfig {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
+    pub theme: Theme,
+    pub font_family: String,
     pub panel_edge: PanelEdge,
     pub panel_height: u16,
     pub background: u32,
@@ -79,9 +122,35 @@ pub enum PanelEdge {
     Top,
     Bottom,
 }
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+impl ShellConfig {
+    pub fn chrome_palette(&self) -> [u32; 4] {
+        #[derive(Deserialize)]
+        struct Tokens {
+            dark: [u32; 4],
+            light: [u32; 4],
+        }
+        let t: Tokens = toml::from_str(include_str!("../../../services/settings/design.toml"))
+            .expect("checked-in design tokens");
+        if self.theme == Theme::Light {
+            t.light
+        } else {
+            t.dark
+        }
+    }
+}
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
+            theme: Theme::Dark,
+            font_family: String::new(),
             panel_edge: PanelEdge::Top,
             panel_height: 36,
             background: 0x182b37,
@@ -128,10 +197,34 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if self.xwayland {
+        if self.schema_version != 1 {
             return Err(ConfigError::InvalidValue(
-                "XWayland is disabled until an XWM adapter and selection bridge have been tested",
+                "unsupported configuration schema",
             ));
+        }
+        if !(1..=32).contains(&self.privacy.clipboard_entries)
+            || !(256..=65536).contains(&self.privacy.clipboard_max_bytes)
+            || !(1..=128).contains(&self.notifications.history_limit)
+            || !(500..=60000).contains(&self.notifications.normal_expiry_ms)
+            || self.notifications.muted_apps.len() > 128
+            || self
+                .notifications
+                .muted_apps
+                .iter()
+                .any(|s| s.is_empty() || s.len() > 96 || s.chars().any(char::is_control))
+        {
+            return Err(ConfigError::InvalidValue(
+                "invalid clipboard or notification bounds",
+            ));
+        }
+        if self.shell.font_family.len() > 80
+            || !self
+                .shell
+                .font_family
+                .chars()
+                .all(|c| c.is_alphanumeric() || " -_".contains(c))
+        {
+            return Err(ConfigError::InvalidValue("invalid font family"));
         }
         self.native.validate()?;
         if !(1..=4).contains(&self.outputs.scale)
@@ -260,6 +353,11 @@ mod tests {
             "[shell]\npanel_height=65535",
             "[shell]\nbackground=0x1000000",
             "[shell]\npanel_edge='middle'",
+            "[shell]\nfont_family='/etc/passwd'",
+            "[privacy]\nclipboard_entries=0",
+            "[privacy]\nclipboard_max_bytes=1048576",
+            "[notifications]\nhistory_limit=129",
+            "[native.input]\npointer_speed=-101",
             "[keybindings.bindings]\nlauncher='mod+o'",
         ] {
             assert!(Config::parse(invalid).is_err(), "{invalid}");

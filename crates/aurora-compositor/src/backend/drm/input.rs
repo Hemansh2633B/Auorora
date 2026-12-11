@@ -19,6 +19,31 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
                     tap_fingers = fingers,
                     "input device added"
                 );
+                let prefs = &s.config.native.input;
+                if let Some(speed) = prefs
+                    .pointer_speed
+                    .filter(|_| device.config_accel_is_available())
+                {
+                    if let Err(e) = device.config_accel_set_speed(f64::from(speed) / 100.) {
+                        tracing::warn!(?e, "pointer speed unavailable");
+                    }
+                }
+                if let Some(on) = prefs
+                    .left_handed
+                    .filter(|_| device.config_left_handed_is_available())
+                {
+                    if let Err(e) = device.config_left_handed_set(on) {
+                        tracing::warn!(?e, "primary button unavailable");
+                    }
+                }
+                if let Some(on) = prefs
+                    .natural_scroll
+                    .filter(|_| device.config_scroll_has_natural_scroll())
+                {
+                    if let Err(e) = device.config_scroll_set_natural_scroll_enabled(on) {
+                        tracing::warn!(?e, "natural scroll unavailable");
+                    }
+                }
                 if fingers > 0 {
                     if let Some(enable) = s.config.native.input.tap_to_click {
                         if let Err(e) = device.config_tap_set_enabled(enable) {

@@ -18,6 +18,10 @@ AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --witho
 
 The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon, Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
 
+## Optional desktop packages (0.3 development)
+
+The base RPM does **not** require the integration packages. The same build produces `aurora-desktop-{config,settings,notifications,portal,xwayland}`. Install desired local RPMs with DNF together with their local `-config` dependency. Settings can show “unavailable” without a Bluetooth adapter, PipeWire or other provider; install `pulseaudio-utils` only to use the optional PipeWire mixer client. Nothing changes system network or power policy on install. The session file is still staged. CI installs and removes all packages on Fedora 44 and uploads unsigned binary artifacts. Keep `.rpm` and `.service` files for the same revision together.
+
 ## Install and remove
 
 ```sh
@@ -30,6 +34,10 @@ aurora-native-session --config /usr/share/aurora/examples/native.toml
 ```
 
 Binaries and supervisors go under `/usr/bin`; samples go under `/usr/share/aurora/examples`. To customize, copy a sample to `$XDG_CONFIG_HOME/aurora/config.toml` (default `~/.config/aurora/config.toml`), or pass `--config`. Installing the package never overwrites user configuration. The experimental Wayland session entry is **staged** under `/usr/share/aurora/staging/`, **not installed** into `/usr/share/wayland-sessions/`. Do not make this your only way to log in. Keep a working VT/desktop for recovery. Uninstall with `dnf remove aurora-desktop`; user-created configurations and evidence directories are yours to retain/remove.
+
+## Troubleshooting a missing libseat prerequisite
+
+The checkout’s hardware recorder builds Aurora from source. Its pkg-config check is for development metadata (`libseat.pc`), not a test of logind, seatd, or DRM permissions. Run `scripts/test-native-session.sh --check-build-deps` from the checkout without taking a seat. On Fedora, `sudo dnf install pkgconf-pkg-config 'pkgconfig(libseat)'` installs the lookup tool and the package providing that module; `pkg-config --modversion libseat` should then print a version. Install build dependencies in the **same environment** that runs Cargo. If using an installed native RPM instead, use `/usr/bin/aurora-compositor --backend drm --diagnose` directly: no Cargo or `.pc` files are required.
 
 ## Seat setup
 

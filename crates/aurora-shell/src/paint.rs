@@ -1,19 +1,25 @@
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use font8x8::UnicodeFonts;
 use std::{fs::File, io::Read};
-pub const PANEL: u32 = 0x15232d;
-pub const FG: u32 = 0xeaf2f2;
-pub const MUTED: u32 = 0x9eb4bc;
-pub const HOVER: u32 = 0x324b59;
 pub const BRAND: i32 = 96;
 pub const STEP: i32 = 28;
-pub fn font() -> Option<FontArc> {
-    for path in [
+pub fn font(family: &str) -> Option<FontArc> {
+    let preferred = (!family.is_empty())
+        .then(|| {
+            std::process::Command::new("fc-match")
+                .args(["--format=%{file}", "--", family])
+                .output()
+                .ok()
+        })
+        .flatten()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok());
+    for path in preferred.as_deref().into_iter().chain([
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
         "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/liberation-sans/LiberationSans-Regular.ttf",
-    ] {
+    ]) {
         if let Ok(f) = File::open(path) {
             let mut b = Vec::new();
             if f.take(8_000_001).read_to_end(&mut b).is_ok() && b.len() <= 8_000_000 {

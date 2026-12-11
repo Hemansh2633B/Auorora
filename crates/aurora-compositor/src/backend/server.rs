@@ -16,6 +16,7 @@ use std::{
 use tracing::{error, warn};
 pub(super) struct Server {
     pub state: AppState,
+    pub adapter: Option<super::x11::Adapter>,
     pub event_loop: EventLoop<'static, AppState>,
     pub control: Control,
     pub socket_name: String,
@@ -38,9 +39,10 @@ pub(super) fn new(
         signal.wakeup();
     })?;
 
-    let state = AppState::new(display_handle, config, size, running, seat)?;
+    let mut state = AppState::new(display_handle, config, size, running, seat)?;
     let listener = ListeningSocketSource::new_auto()?;
     let socket_name = listener.socket_name().to_string_lossy().into_owned();
+    state.displays.setup(event_loop.handle(), &socket_name);
     let clients = std::rc::Rc::new(std::cell::RefCell::new(
         Vec::<std::sync::Weak<ClientState>>::new(),
     ));
@@ -76,7 +78,13 @@ pub(super) fn new(
     )?;
 
     let control = crate::control::Control::install(event_loop.handle(), &socket_name)?;
+    let adapter = if state.config.xwayland {
+        super::x11::Adapter::start(&socket_name)
+    } else {
+        None
+    };
     Ok(Server {
+        adapter,
         state,
         event_loop,
         control,

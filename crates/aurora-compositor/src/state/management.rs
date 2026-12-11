@@ -3,6 +3,7 @@ use super::*;
 use aurora_core::bindings::Action;
 impl AppState {
     pub(crate) fn shortcut(&mut self, action: Action, serial: Serial) {
+        self.cancel_client_drag(serial);
         let old = self.windows.focused();
         if action == Action::Close {
             if let Some(id) = old {
@@ -33,6 +34,7 @@ impl AppState {
         self.pointer.clone().frame(self);
         self.input_token = None;
         match action {
+            Action::Displays => self.open_display_settings(),
             Action::Launcher => {
                 self.launcher = if self.launcher.is_none() {
                     self.topology.active

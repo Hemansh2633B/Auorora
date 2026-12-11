@@ -1,0 +1,53 @@
+"""An authenticated X server distinct from Xvfb, with a real translated GTK window."""
+import os
+from pathlib import Path
+import signal
+import subprocess as sp
+import sys
+
+
+def run(stack, work, binary, runtime, start, until):
+    config = work / 'x11.toml'
+    config.write_text('xwayland = true\n[outputs]\nvirtual_pair=true\n')
+    comp, log = start(stack, 'compat', [binary, '--config', config], os.environ.copy())
+    marker = until('authenticated X server and XWM', lambda: next(runtime.glob('aurora-x11-*/display'), None), comp)
+    ws = marker.parent.name.removeprefix('aurora-x11-')
+    env = dict(os.environ, DISPLAY=':' + marker.read_text(), XAUTHORITY=str(marker.parent/'authority'),
+               WAYLAND_DISPLAY=ws, GDK_BACKEND='x11', AURORA_X11_FIXTURE='1')
+    assert env['DISPLAY'] != os.environ['DISPLAY']
+    assert sp.run(['xdpyinfo'], env=dict(env, XAUTHORITY='/dev/null'), stdout=sp.DEVNULL,
+                  stderr=sp.DEVNULL, timeout=3).returncode != 0
+    sp.run(['xdotool','search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'], check=True, timeout=3)
+    probe = Path(__file__).with_name('gtk_selection.py')
+    source, output = start(stack, 'x11-owner', [sys.executable, probe, 'owner'], env)
+    until('rootless GTK3 X11 window mapped and activated', lambda: 'owner focused' in output.read_text(), source)
+    def key(keys):
+        sp.run(['xdotool', 'key', keys], check=True, timeout=4)
+    key('Super_L+2'); key('Super_L+1')
+    until('translated X11 window refocused on its workspace', lambda: output.read_text().count('owner focused') >= 2, source)
+    key('Super_L+f')
+    until('X11 fullscreen geometry matches first logical output', lambda: 'owner size 640 800' in output.read_text(), source)
+    key('Super_L+o'); key('Super_L+f')
+    sp.run(['xdotool','key','a'], check=True, timeout=3)
+    until('X client received physical host key', lambda: 'published' in output.read_text(), source)
+    reader, result = start(stack, 'wayland-paste-x', [sys.executable, probe, 'reader'], dict(env, GDK_BACKEND='wayland'))
+    until('native destination focus', lambda: 'reader focused' in result.read_text(), reader)
+    sp.run(['xdotool','key','a'], check=True, timeout=3)
+    assert reader.wait(timeout=15) == 0 and 'both verified' in result.read_text()
+    way = dict(env, GDK_BACKEND='wayland')
+    owner2, o2 = start(stack, 'wayland-copy-x', [sys.executable, probe, 'owner'], way)
+    until('Wayland owner focused', lambda: 'owner focused' in o2.read_text(), owner2)
+    key('a')
+    until('Wayland published', lambda: 'published' in o2.read_text(), owner2)
+    reader2, r2 = start(stack, 'x11-paste', [sys.executable, probe, 'reader'], env)
+    until('X11 destination focus', lambda: 'reader focused' in r2.read_text(), reader2)
+    key('a')
+    assert reader2.wait(timeout=15) == 0 and 'both verified' in r2.read_text()
+    # Signal exactly the X server for the display allocated to this test session.
+    xpid, = sp.check_output(['pgrep','-f','^Xwayland ' + env['DISPLAY'] + ' '], text=True).splitlines()
+    os.kill(int(xpid), signal.SIGKILL)
+    source.wait(timeout=8)
+    until('bounded X server restart', lambda: log.read_text().count('Authenticated XWayland ready') >= 2, comp)
+    assert owner2.poll() is None
+    comp.send_signal(signal.SIGINT)
+    assert comp.wait(timeout=8) == 0 and not marker.parent.exists()

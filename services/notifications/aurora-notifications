@@ -1,0 +1,251 @@
+#!/usr/bin/python3
+"""Session-local notification server. Never log a message or persist a payload."""
+from collections import OrderedDict
+from datetime import datetime
+import re
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent / ("../settings" if Path(__file__).parent.name == "notifications" else "aurora")))
+from profile_client import Preferences
+from style import install_style
+
+import gi
+
+gi.require_version('Gtk', '3.0')
+gi.require_version('GtkLayerShell', '0.1')
+from gi.repository import Gio, GLib, Gtk, GtkLayerShell as Layer
+
+NAME = 'org.freedesktop.Notifications'
+PATH = '/org/freedesktop/Notifications'
+UI = 'org.aurora.NotificationCenter1'
+API = Gio.DBusNodeInfo.new_for_xml('''<node><interface name="org.freedesktop.Notifications">
+<method name="Notify"><arg type="s" direction="in"/><arg type="u" direction="in"/><arg type="s" direction="in"/>
+<arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="a{sv}" direction="in"/>
+<arg type="i" direction="in"/><arg type="u" direction="out"/></method>
+<method name="CloseNotification"><arg type="u" direction="in"/></method>
+<method name="GetCapabilities"><arg type="as" direction="out"/></method>
+<method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="s" direction="out"/></method>
+<signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+<signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal></interface>
+<interface name="org.aurora.NotificationCenter1"><method name="Show"/></interface></node>''')
+
+
+def clean(s, n):
+    return ''.join(c for c in s[:n] if c.isprintable() or c == '\n')
+
+
+class Center:
+    def __init__(self, bus):
+        self.style=None
+        self.bus = bus
+        self.entries = OrderedDict()
+        self.next = 1
+        self.muted = set()
+        self.dnd = False
+        self.retention = 64
+        self.expiry = 6000
+        self.preferences = Preferences(self.configure)
+        self.toast = self.panel = None
+        self.toast_id = self.toast_timer = 0
+        for iface in API.interfaces:
+            bus.register_object(PATH, iface, self.dispatch, None, None)
+
+    def configure(self, profile):
+        if profile is None:
+            return  # Service loss must not silently unmute an existing profile.
+        prefs = profile.get('notifications', {})
+        self.dnd = prefs.get('do_not_disturb', False)
+        self.expiry = prefs.get('normal_expiry_ms', 6000)
+        self.retention = prefs.get('history_limit', 64)
+        self.muted = set(prefs.get('muted_apps', []))
+        if self.dnd or self.entries.get(self.toast_id, {}).get('app') in self.muted:
+            self.hide_toast()
+        while len(self.entries) > self.retention:
+            self.close(next(iter(self.entries)), 4, True)
+        self.refresh()
+
+    def signal(self, sender, name, fmt, args):
+        self.bus.emit_signal(sender, PATH, NAME, name, GLib.Variant(fmt, args))
+
+    def hide_toast(self):
+        if self.toast_timer:
+            GLib.source_remove(self.toast_timer)
+        self.toast_timer = self.toast_id = 0
+        if self.toast:
+            self.toast.destroy()
+            self.toast = None
+        return False
+
+    def close(self, ident, reason, forget=False):
+        e = self.entries.get(ident)
+        if not e:
+            return
+        if self.toast_id == ident:
+            self.hide_toast()
+        if e['timer']:
+            GLib.source_remove(e['timer'])
+            e['timer'] = 0
+        if e['live']:
+            self.signal(e['sender'], 'NotificationClosed', '(uu)', (ident, reason))
+        e['live'] = False
+        if forget or e['transient']:
+            self.entries.pop(ident)
+        self.refresh()
+
+    def dispatch(self, bus, sender, path, iface, method, params, call):
+        if method == 'GetCapabilities':
+            return call.return_value(GLib.Variant('(as)', (['body', 'actions'],)))
+        if method == 'GetServerInformation':
+            return call.return_value(GLib.Variant('(ssss)', ('Aurora', 'Aurora', '0.3-dev', '1.2')))
+        if method == 'Show':
+            self.show_panel()
+            return call.return_value(None)
+        if params.get_size() > 65536:
+            return call.return_dbus_error('org.freedesktop.DBus.Error.LimitsExceeded', 'Message too large')
+        if method == 'CloseNotification':
+            ident, = params.unpack()
+            if ident in self.entries and self.entries[ident]['sender'] == sender:
+                self.close(ident, 3, True)
+            return call.return_value(None)
+        app, ident, icon, summary, body, actions, hints, delay = params.unpack()
+        if len(actions) % 2 or len(actions) > 16 or delay < -1:
+            return call.return_dbus_error('org.freedesktop.DBus.Error.InvalidArgs', 'Invalid notification')
+        prev = self.entries.get(ident)
+        if not prev or not prev['live'] or prev['sender'] != sender:
+            ident = self.next
+            self.next = self.next % 0xffffffff + 1
+        elif prev['timer']:
+            GLib.source_remove(prev['timer'])
+        if self.toast_id == ident:
+            self.hide_toast()
+        urgency = hints.get('urgency', 1)
+        app = clean(app, 96) or 'Application'
+        e = dict(sender=sender, app=app, summary=clean(summary, 256), body=clean(body, 2048),
+                 icon=icon if re.fullmatch(r'[A-Za-z0-9_.-]{1,96}', icon) else 'dialog-information',
+                 actions=list(zip(actions[::2], actions[1::2])), time=datetime.now().strftime('%H:%M'),
+                 critical=urgency == 2, transient=hints.get('transient') is True, live=True, timer=0)
+        self.entries[ident] = e
+        self.entries.move_to_end(ident)
+        while len(self.entries) > self.retention:
+            self.close(next(iter(self.entries)), 4, True)
+        if delay == -1:
+            delay = 0 if e['critical'] else self.expiry
+        if delay:
+            def expire():
+                e['timer'] = 0
+                self.close(ident, 1)
+                return False
+            e['timer'] = GLib.timeout_add(delay, expire)
+        self.refresh()
+        if not self.dnd and app not in self.muted:
+            self.hide_toast()
+            self.toast = self.window('Aurora notification', False)
+            self.toast.add(self.card(ident, e))
+            self.toast_id = ident
+            self.toast.show_all()
+            self.toast_timer = GLib.timeout_add(10000 if e['critical'] else self.expiry, self.hide_toast)
+        call.return_value(GLib.Variant('(u)', (ident,)))
+
+    def window(self,title, panel):
+        w = Gtk.Window(title=title)
+        w.get_style_context().add_class('aurora-chrome')
+        if self.style is None:self.style=install_style(w)
+        Layer.init_for_window(w)
+        Layer.set_namespace(w, 'aurora-notification-center' if panel else 'aurora-toast')
+        Layer.set_layer(w, Layer.Layer.OVERLAY)
+        Layer.set_keyboard_mode(w, Layer.KeyboardMode.ON_DEMAND if panel else Layer.KeyboardMode.NONE)
+        for edge in (Layer.Edge.TOP, Layer.Edge.RIGHT):
+            Layer.set_anchor(w, edge, True)
+            Layer.set_margin(w, edge, 40 if edge == Layer.Edge.TOP else 8)
+        w.set_default_size(300, 280 if panel else -1)
+        return w
+
+    def card(self, ident, e):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin=8)
+        header = Gtk.Box(spacing=8)
+        header.add(Gtk.Image.new_from_icon_name(e['icon'], Gtk.IconSize.BUTTON))
+        header.add(Gtk.Label(label=e['time'] + '  ' + e['app'], ellipsize=3, max_width_chars=24))
+        close = Gtk.Button.new_from_icon_name('window-close-symbolic', Gtk.IconSize.BUTTON)
+        close.connect('clicked', lambda *_: self.close(ident, 2, True))
+        header.pack_end(close, False, False, 0)
+        box.add(header)
+        for text in [('Critical: ' if e['critical'] else '') + e['summary'], e['body']]:
+            label = Gtk.Label(label=text, xalign=0, wrap=True, max_width_chars=35, ellipsize=3, lines=4)
+            box.add(label)
+        if e['live']:
+            for key, title in e['actions']:
+                button = Gtk.Button(label=clean(title, 48))
+                def act(_, key=key):
+                    if self.entries.get(ident) is e and e['live']:
+                        self.signal(e['sender'], 'ActionInvoked', '(us)', (ident, key))
+                        self.close(ident, 2, True)
+                button.connect('clicked', act)
+                box.add(button)
+        return box
+
+    def refresh(self):
+        if not self.panel:
+            return
+        for child in self.listing.get_children():
+            child.destroy()
+        if not self.entries:
+            self.listing.add(Gtk.Label(label='No notifications', margin=12))
+        apps = {}
+        for ident, e in reversed(self.entries.items()):
+            apps.setdefault(e['app'], []).append((ident, e))
+        for app, entries in apps.items():
+            mute = Gtk.CheckButton(label='Mute ' + app)
+            mute.set_active(app in self.muted)
+            def toggled(widget, app=app):
+                if not widget.get_active():
+                    self.muted.discard(app)
+                elif len(self.muted) < 128:
+                    self.muted.add(app)
+                else:
+                    widget.set_active(False)
+                if self.toast_id and self.entries[self.toast_id]['app'] == app:
+                    self.hide_toast()
+            mute.connect('toggled', toggled)
+            self.listing.add(mute)
+            for ident, e in entries:
+                self.listing.add(self.card(ident, e))
+        self.listing.show_all()
+
+    def show_panel(self):
+        self.hide_toast()
+        if self.panel:
+            self.panel.present()
+            return
+        self.panel = self.window('Notification center', True)
+        self.panel.connect('destroy', lambda *_: setattr(self, 'panel', None))
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=8)
+        top = Gtk.Box(spacing=4)
+        dnd = Gtk.CheckButton(label='Do not disturb')
+        dnd.set_active(self.dnd)
+        dnd.connect('toggled', lambda w: setattr(self, 'dnd', w.get_active()))
+        top.add(dnd)
+        clear = Gtk.Button(label='Clear all')
+        clear.connect('clicked', lambda *_: [self.close(i, 2, True) for i in list(self.entries)])
+        top.add(clear)
+        done = Gtk.Button(label='Done')
+        done.connect('clicked', lambda *_: self.panel.destroy())
+        top.add(done)
+        box.add(top)
+        scroll = Gtk.ScrolledWindow()
+        self.listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        scroll.add(self.listing)
+        box.pack_start(scroll, True, True, 0)
+        self.panel.add(box)
+        self.refresh()
+        self.panel.show_all()
+
+
+if __name__ == '__main__':
+    if not Gtk.init_check()[0] or not Layer.is_supported():
+        raise SystemExit('Aurora layer-shell display required')
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    center = Center(bus)
+    owner = Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
+                                           None, lambda *_: Gtk.main_quit())
+    Gtk.main()
+    Gio.bus_unown_name(owner)

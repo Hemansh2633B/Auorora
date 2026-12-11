@@ -1,0 +1,39 @@
+name: Desktop services
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  portal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install public portal frontend and native toolkit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xdg-desktop-portal python3-gi python3-pyatspi at-spi2-core gir1.2-gtk-3.0 gir1.2-gtk-4.0 dbus-daemon xvfb xauth xdotool
+      - name: Clipboard history on a disposable display and bus
+        run: |
+          if ! GDK_BACKEND=x11 timeout 30 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/history.py >/tmp/history 2>&1; then
+            tail -c 3800 /tmp/history | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+      - name: Public portal client and file chooser on private display and bus
+        run: |
+          if ! scripts/test-portal.sh >/tmp/portal.log 2>&1; then
+            cat /tmp/portal.log
+            tail -c 3800 /tmp/portal.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+      - name: Test provider absence, arrival, removal and restart on disposable buses
+        run: |
+          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          if ! xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/system-pages.py >/tmp/pages 2>&1; then
+            tail -c 3800 /tmp/pages | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+      - name: Virtual PipeWire mixing
+        run: |
+          if ! dbus-run-session -- scripts/test-audio.sh >/tmp/audio 2>&1; then
+            tail -c 3800 /tmp/audio | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi

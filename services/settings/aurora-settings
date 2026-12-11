@@ -1,0 +1,217 @@
+#!/usr/bin/python3
+"""An ordinary GTK client. Profile edits are proposals; no direct display/device access."""
+import platform
+import gi
+import tomlkit
+
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib, Gtk, Gdk
+from style import install_style
+import providers
+from audio import Mixer
+
+NAME = 'org.aurora.Settings1'
+PATH = '/org/aurora/Settings1'
+
+
+class Settings:
+    def __init__(self):
+        self.window = Gtk.Window(title='Aurora Settings')
+        self.style=install_style(self.window)
+        self.window.set_default_size(640, 490)
+        self.window.connect('destroy', Gtk.main_quit)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        self.window.add(root)
+        tabs = Gtk.Notebook(scrollable=True)
+        root.pack_start(tabs, True, True, 0)
+        self.pages = {}
+        for name in ('Appearance', 'Keyboard', 'Mouse', 'Windows', 'Privacy', 'Notifications', 'Displays', 'Audio', 'Network', 'Bluetooth', 'Power', 'About'):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
+            scroll = Gtk.ScrolledWindow()
+            scroll.add(page)
+            tabs.append_page(scroll, Gtk.Label(label=name))
+            self.pages[name] = page
+        self.inputs = []
+        def field(page, title, table, key, default, low=None, high=None):
+            row = Gtk.Box(spacing=8)
+            label = Gtk.Label(label=title, xalign=0)
+            row.pack_start(label, True, True, 0)
+            if key in ('background','accent'):
+                widget = Gtk.ColorButton()
+                def get():
+                    c=widget.get_rgba()
+                    return (round(c.red*255)<<16) | (round(c.green*255)<<8) | round(c.blue*255)
+                def put(value):
+                    c=Gdk.RGBA();c.parse(f'#{value:06x}');widget.set_rgba(c)
+            elif key in ('theme','default_layout','panel_edge'):
+                choices={'theme':['system','light','dark'],'default_layout':['floating','master_stack','monocle'],'panel_edge':['top','bottom']}[key]
+                widget = Gtk.ComboBoxText()
+                for item in choices: widget.append_text(item)
+                get,put=widget.get_active_text,lambda v: widget.set_active(choices.index(v))
+            elif isinstance(default,float):
+                widget=Gtk.SpinButton.new_with_range(low,high,.01)
+                get,put=widget.get_value,widget.set_value
+            elif type(default) is bool:
+                widget = Gtk.Switch()
+                get, put = widget.get_active, widget.set_active
+            elif low is not None:
+                widget = Gtk.SpinButton.new_with_range(low, high, 1)
+                get, put = widget.get_value_as_int, widget.set_value
+            else:
+                widget = Gtk.Entry(max_length=128)
+                get, put = widget.get_text, widget.set_text
+            widget.get_accessible().set_name(title)
+            label.set_mnemonic_widget(widget)
+            self.inputs.append((table.split('.'), key, default, get, put))
+            row.add(widget)
+            self.pages[page].add(row)
+        field('Privacy', 'Clipboard entries', 'privacy', 'clipboard_entries', 16, 1, 32)
+        field('Privacy', 'Maximum bytes per entry', 'privacy', 'clipboard_max_bytes', 16384, 256, 65536)
+        field('Privacy', 'Keep saved text on disk', 'privacy', 'clipboard_persist', False)
+        field('Notifications', 'Do not disturb', 'notifications', 'do_not_disturb', False)
+        field('Notifications', 'History limit', 'notifications', 'history_limit', 64, 1, 128)
+        field('Notifications', 'Normal timeout (ms)', 'notifications', 'normal_expiry_ms', 6000, 500, 60000)
+        field('Appearance', 'Panel height', 'shell', 'panel_height', 36, 24, 64)
+        field('Appearance','Scheme','shell','theme','dark')
+        field('Appearance','Font family (empty uses default)','shell','font_family','')
+        field('Appearance','Accent','shell','accent',0x85e0bd)
+        field('Appearance','Background','shell','background',0x182b37)
+        field('Appearance','Panel edge','shell','panel_edge','top')
+        field('Windows','Default layout','window_management','default_layout','floating')
+        field('Windows', 'Workspace count', 'window_management', 'default_workspace_count', 9, 1, 9)
+        field('Windows', 'Master windows', 'window_management', 'master_count', 1, 1, 256)
+        field('Windows','Master ratio','window_management','master_ratio',.55,.05,.95)
+        field('Mouse','Pointer speed','native.input','pointer_speed',0,-100,100)
+        field('Mouse','Natural scrolling','native.input','natural_scroll',False)
+        field('Mouse','Left-handed buttons','native.input','left_handed',False)
+        field('Mouse','Tap to click','native.input','tap_to_click',False)
+        field('Keyboard', 'Primary modifier', 'keybindings', 'modifier', 'super')
+        for key, title, chord in [('launcher', 'Open launcher', 'mod+d'), ('display_settings', 'Display editor', 'mod+shift+d'),
+                                  ('layout', 'Cycle layout', 'mod+space'), ('fullscreen', 'Fullscreen', 'mod+f'),
+                                  ('next', 'Next window', 'mod+j'), ('previous', 'Previous window', 'mod+k')]:
+            field('Keyboard', title, 'keybindings.bindings', key, chord)
+        self.pages['Keyboard'].add(Gtk.Label(label='Use mod for the primary modifier. Empty chords disable an action. Conflicts are rejected on save.', wrap=True, xalign=0))
+        field('Keyboard', 'XKB layout', 'native.input', 'xkb_layout', '')
+        field('Keyboard', 'XKB variant', 'native.input', 'xkb_variant', '')
+        field('Keyboard', 'XKB options', 'native.input', 'xkb_options', '')
+        field('Keyboard', 'Repeat rate', 'native.input', 'repeat_rate', 25, 0, 100)
+        field('Keyboard', 'Repeat delay (ms)', 'native.input', 'repeat_delay', 600, 100, 2000)
+        field('Mouse', 'Cursor theme', 'native.input', 'cursor_theme', 'default')
+        field('Mouse', 'Cursor size', 'native.input', 'cursor_size', 24, 8, 128)
+        field('Windows', 'Inner gap', 'window_management', 'inner_gap', 8, 0, 128)
+        field('Windows', 'Outer gap', 'window_management', 'outer_gap', 12, 0, 128)
+        self.display_hint = "Default display editor shortcut: Super+Shift+D."
+        display = self.window.get_display()
+        def monitors(*_):
+            page = self.pages['Displays']
+            for child in page.get_children():
+                child.destroy()
+            for i in range(display.get_n_monitors()):
+                monitor = display.get_monitor(i)
+                g = monitor.get_geometry()
+                page.add(Gtk.Label(xalign=0, label=f'{monitor.get_model() or "Output"}: {g.width}×{g.height} logical, '
+                                   f'({g.x}, {g.y}), scale {monitor.get_scale_factor()}'))
+            page.add(Gtk.Label(label=self.display_hint, wrap=True))
+            page.show_all()
+        self.monitors = monitors
+        monitors()
+        display.connect('monitor-added', monitors)
+        display.connect('monitor-removed', monitors)
+        self.providers = providers.attach(self.pages)
+        self.mixer = Mixer(self.pages['Audio'])
+        self.window.connect('destroy', self.mixer.close)
+        self.pages['About'].add(Gtk.Label(xalign=0, wrap=True, label='Aurora · 0.3 development\nKernel ' +
+            platform.release() + '\nNative DRM session: experimental. No qualified driver list.\n'
+            'Display properties are reported by the client toolkit. No live modesetting from Settings.'))
+        self.note = Gtk.Label(xalign=0, wrap=True, label='Connecting to profile service…')
+        root.add(self.note)
+        buttons = Gtk.Box(spacing=6)
+        root.add(buttons)
+        self.buttons = []
+        for title, cb in [('Reload profile', self.read), ('Save for next login', self.save), ('Reset profile', self.reset)]:
+            button = Gtk.Button(label=title)
+            button.connect('clicked', lambda _, cb=cb: cb())
+            self.buttons.append(button)
+            buttons.add(button)
+        self.rev = None
+        self.bus = None
+        self.busy = False
+        self.window.show_all()
+        Gio.bus_get(Gio.BusType.SESSION, None, self.connected)
+
+    def connected(self, _, result):
+        try:
+            self.bus = Gio.bus_get_finish(result)
+        except GLib.Error:
+            self.note.set_text('Session bus unavailable')
+            return
+        self.bus.signal_subscribe(NAME, NAME, 'Changed', PATH, None, Gio.DBusSignalFlags.NONE,
+                                  self.changed, None)
+        self.read()
+
+    def changed(self, bus, sender, path, iface, method, params, _):
+        if self.rev != params.unpack()[0]:
+            self.note.set_text('Profile changed. Reload before making another edit.')
+
+    def call(self, method, params, success):
+        if not self.bus or self.busy:
+            return
+        self.busy = True
+        def reply(bus, result):
+            self.busy = False
+            try:
+                success(bus.call_finish(result).unpack())
+            except GLib.Error as e:
+                self.note.set_text('Request failed: ' + (Gio.DBusError.get_remote_error(e) or 'Service unavailable'))
+        self.bus.call(NAME, PATH, NAME, method, params, None, Gio.DBusCallFlags.NONE, 5000, None, reply)
+
+    def read(self):
+        def loaded(values):
+            self.rev, text, ok = values
+            self.doc = tomlkit.parse(text)
+            self.original = []
+            for table, key, default, get, put in self.inputs:
+                section = self.doc
+                for path in table:
+                    section = section.get(path, {})
+                put(section.get(key, default))
+                self.original.append(get())
+            keys = self.doc.get('keybindings', {})
+            chord = keys.get('bindings', {}).get('display_settings', 'mod+shift+d')
+            shortcut = '+'.join(keys.get('modifier', 'super') if k == 'mod' else k for k in chord.split('+'))
+            self.display_hint = ('Saved display editor shortcut: ' + shortcut if chord else 'Display editor shortcut disabled in saved profile.') + ' The running session may use a different profile.'
+            self.monitors()
+            self.buttons[1].set_sensitive(ok)
+            self.note.set_text('Per-user profile · takes effect at next startup (unless --config overrides it).'
+                               if ok else 'Invalid profile. Reset to back it up and restore defaults.')
+        self.call('Read', None, loaded)
+
+    def save(self):
+        if self.rev is None:
+            return
+        doc = tomlkit.parse(tomlkit.dumps(self.doc))
+        for old, (table, key, _, get, _) in zip(self.original, self.inputs):
+            if old != get():
+                section = doc
+                for path in table:
+                    if path not in section:
+                        section[path] = tomlkit.table()
+                    section = section[path]
+                section[key] = get()
+        self.call('Apply', GLib.Variant('(ss)', (self.rev, tomlkit.dumps(doc))), lambda _: self.read())
+
+    def reset(self):
+        if self.rev is None:
+            return
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   text='Back up the current profile and reset to defaults?')
+        dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, '_Reset', Gtk.ResponseType.OK)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer == Gtk.ResponseType.OK:
+            self.call('Reset', GLib.Variant('(s)', (self.rev,)), lambda _: self.read())
+
+
+if __name__ == '__main__':
+    app = Settings()
+    Gtk.main()

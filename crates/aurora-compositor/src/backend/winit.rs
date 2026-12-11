@@ -35,6 +35,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let super::server::Server {
         mut state,
         mut event_loop,
+        adapter: _adapter,
         control,
         socket_name,
         clients,
@@ -71,8 +72,13 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             .then(|| next_frame.saturating_duration_since(Instant::now()));
         // Idle means an fd wait. Only a dirty frame or a pending, not-yet-mapped
         // popup grab needs a timeout. Ctrl+C explicitly wakes the poller.
-        let wait = frame.into_iter().chain(state.popup_timeout()).min();
+        let wait = frame
+            .into_iter()
+            .chain(state.popup_timeout())
+            .chain(state.displays.wait())
+            .min();
         event_loop.dispatch(wait, &mut state)?;
+        state.check_display_timeout();
         state.cleanup_surfaces();
 
         if state.dirty {
@@ -90,6 +96,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 render_us = submitting.elapsed().as_micros(),
                 "nested frame submitted"
             );
+            state.display_presented();
             state.dirty = false;
         }
         // Input and post-submit frame callbacks are queued outside display dispatch, too.
@@ -121,7 +128,7 @@ fn render_frame(
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
 
-    let scene = state.scene();
+    let scene = state.render_scene();
     let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<CropRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>> =

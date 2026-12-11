@@ -41,6 +41,9 @@ pub struct Input {
     pub cursor_size: u32,
     pub cursor_theme: String,
     pub tap_to_click: Option<bool>,
+    pub pointer_speed: Option<i16>,
+    pub natural_scroll: Option<bool>,
+    pub left_handed: Option<bool>,
 }
 impl Default for Input {
     fn default() -> Self {
@@ -53,6 +56,9 @@ impl Default for Input {
             cursor_size: 24,
             cursor_theme: "default".into(),
             tap_to_click: None,
+            pointer_speed: None,
+            natural_scroll: None,
+            left_handed: None,
         }
     }
 }
@@ -108,7 +114,8 @@ impl Native {
             ));
         }
         let i = &self.input;
-        if !(0..=100).contains(&i.repeat_rate)
+        if i.pointer_speed.is_some_and(|v| !(-100..=100).contains(&v))
+            || !(0..=100).contains(&i.repeat_rate)
             || !(100..=5000).contains(&i.repeat_delay)
             || !(8..=128).contains(&i.cursor_size)
             || !valid_name(&i.cursor_theme)
@@ -199,7 +206,11 @@ mod tests {
         let c =
             crate::config::Config::parse(include_str!("../../../examples/native.toml")).unwrap();
         assert_eq!(c.native.input.repeat_rate, 25);
-        assert!(crate::config::Config::parse("xwayland=true").is_err());
+        assert!(
+            crate::config::Config::parse("xwayland=true")
+                .unwrap()
+                .xwayland
+        );
         let r = crate::desktop::Rect {
             x: 0,
             y: 0,

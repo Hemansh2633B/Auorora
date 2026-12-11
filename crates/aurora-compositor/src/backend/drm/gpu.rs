@@ -83,6 +83,7 @@ impl Gpu {
     }
     pub fn scan(&mut self, s: &mut AppState) -> NativeResult<()> {
         let res = self.drm.resource_handles()?;
+        s.displays.modes.clear();
         let mut connected = vec![];
         for h in res.connectors() {
             let c = self.drm.get_connector(*h, true)?;
@@ -101,15 +102,22 @@ impl Gpu {
                     name,
                     ..Default::default()
                 });
-            if !p.enabled {
-                continue;
-            }
+
             let modes: Vec<_> = c
                 .modes()
                 .iter()
                 .copied()
                 .filter(|m| m.hsync().2 != 0 && m.vsync().2 != 0)
                 .collect();
+            if s.displays.modes.len() < 8 {
+                s.displays.modes.insert(
+                    p.name.clone(),
+                    modes.iter().take(64).copied().map(Mode::from).collect(),
+                );
+            }
+            if !p.enabled {
+                continue;
+            }
             let candidates: Vec<_> = modes
                 .iter()
                 .map(|m| {

@@ -1,8 +1,10 @@
+mod display_settings;
 mod interaction;
 mod layers;
 mod management;
 mod outputs;
 mod popup;
+mod selection;
 use aurora_core::output::{OutputId, Topology};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 pub type Scene = (
@@ -52,6 +54,10 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
+        selection::{
+            data_device::{set_data_device_focus, DataDeviceState},
+            primary_selection::{set_primary_focus, PrimarySelectionState},
+        },
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XdgShellHandler, XdgShellState,
@@ -92,16 +98,24 @@ type PointerTarget = (WlSurface, Point<f64, Logical>);
 /// State shared by Smithay protocol handlers and the calloop dispatch loop.
 pub struct AppState {
     pub display_handle: DisplayHandle,
+    pub(crate) displays: display_settings::Displays,
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
+    foreign: smithay::wayland::xdg_foreign::XdgForeignState,
+    _viewporter: smithay::wayland::viewporter::ViewporterState,
+    data_device: DataDeviceState,
+    primary_selection: PrimarySelectionState,
     pub seat_state: SeatState<Self>,
     pub seat: Seat<Self>,
     popups: PopupManager,
     popup_grab: Option<(PopupGrab<Self>, Instant)>,
     input_token: Option<(Serial, WlSurface, Instant)>,
     dragging: Option<WindowId>,
+    selection_serials: std::collections::VecDeque<(WlSurface, Serial, Instant)>,
+    client_drag: bool,
+    drag_icon: Option<WlSurface>,
     pub keyboard: KeyboardHandle<Self>,
     pub pointer: PointerHandle<Self>,
     pub(super) monitors: std::collections::BTreeMap<OutputId, outputs::Published>,
@@ -178,7 +192,14 @@ impl AppState {
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            foreign: smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&display_handle),
+            _viewporter: smithay::wayland::viewporter::ViewporterState::new::<Self>(
+                &display_handle,
+            ),
+            data_device: DataDeviceState::new::<Self>(&display_handle),
+            primary_selection: PrimarySelectionState::new::<Self>(&display_handle),
             display_handle,
+            displays: Default::default(),
             compositor_state,
             xdg_shell_state,
             shm_state,
@@ -189,6 +210,9 @@ impl AppState {
             popup_grab: None,
             input_token: None,
             dragging: None,
+            selection_serials: Default::default(),
+            client_drag: false,
+            drag_icon: None,
             keyboard,
             pointer,
             monitors: Default::default(),
@@ -304,6 +328,7 @@ impl AppState {
                             return FilterResult::Forward;
                         }
                         if action != Action::Cancel
+                            || state.client_drag
                             || state.dragging.is_some()
                             || state.popup_grab.is_some()
                         {
@@ -315,6 +340,9 @@ impl AppState {
                 FilterResult::Forward
             },
         );
+        if action.is_none() {
+            self.remember_serial(keyboard.current_focus(), serial);
+        }
         if let Some(Some(act)) = action {
             self.shortcut(act, serial);
         } else if pressed && action.is_none() {
@@ -350,6 +378,7 @@ impl AppState {
         if state == ButtonState::Pressed && self.dragging.is_none() {
             self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
         }
+        self.remember_serial(pointer.current_focus(), serial);
         self.dirty |= self.popup_grab.is_some();
         pointer.button(
             self,
@@ -454,6 +483,7 @@ impl AppState {
         } else {
             loc
         };
+        self.dirty |= self.drag_icon.is_some();
         self.topology.point(loc.x, loc.y);
         self.pointer_time = Some(time);
         self.motion(loc, SERIAL_COUNTER.next_serial(), time);
@@ -568,6 +598,7 @@ impl AppState {
         }
         self.host_focused = focused;
         if !focused {
+            self.revert_display();
             self.host_blur();
         }
         let current = self.windows.focused();
@@ -675,6 +706,10 @@ impl CompositorHandler for AppState {
         let mut root = surface.clone();
         while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
             root = parent;
+        }
+        if self.drag_icon.as_ref() == Some(&root) {
+            self.dirty = true;
+            return;
         }
         if let Some(p) = self.popups.find_popup(&root) {
             if let Ok(s) = smithay::desktop::find_popup_root_surface(&p) {
@@ -945,7 +980,13 @@ impl SeatHandler for AppState {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        self.selection_serials.clear();
+        let dh = &self.display_handle;
+        let client = focused.and_then(|surface| dh.get_client(surface.id()).ok());
+        set_data_device_focus(dh, seat, client.clone());
+        set_primary_focus(dh, seat, client);
+    }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
         self.cursor = image;
@@ -983,3 +1024,12 @@ fn surface_geometry(s: &WlSurface) -> Rectangle<i32, Logical> {
 }
 
 smithay::delegate_layer_shell!(AppState);
+
+smithay::delegate_viewporter!(AppState);
+
+impl smithay::wayland::xdg_foreign::XdgForeignHandler for AppState {
+    fn xdg_foreign_state(&mut self) -> &mut smithay::wayland::xdg_foreign::XdgForeignState {
+        &mut self.foreign
+    }
+}
+smithay::delegate_xdg_foreign!(AppState);

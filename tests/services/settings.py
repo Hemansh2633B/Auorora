@@ -1,0 +1,62 @@
+"""Real Settings1 transactions on an isolated activation bus and disposable profile."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import os
+import stat
+import time
+from gi.repository import Gio, GLib
+
+name = 'org.aurora.Settings1'
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+path = Path(os.environ['XDG_CONFIG_HOME']) / 'aurora/config.toml'
+path.parent.mkdir(parents=True)
+old = b'# migrated beta profile\nmax_windows = 7\n'
+path.write_bytes(old)
+
+
+def call(method, fmt=None, *args):
+    params = GLib.Variant(fmt, args) if fmt else None
+    return bus.call_sync(name, '/org/aurora/Settings1', name, method, params, None,
+                         Gio.DBusCallFlags.NONE, 7000, None).unpack()
+
+
+def rejected(method, fmt, *args):
+    try:
+        call(method, fmt, *args)
+    except GLib.Error as err:
+        assert 'Rejected' in str(err)
+    else:
+        raise AssertionError('invalid proposal accepted')
+
+
+rev, text, ok = call('Read')
+assert ok and text.encode() == old
+rejected('Apply', '(ss)', rev, 'unknown = 1')
+rejected('Apply', '(ss)', rev, 'schema_version = 2')
+assert path.read_bytes() == old
+
+def compete(n):
+    try:
+        call('Apply', '(ss)', rev, text.replace('7', str(n)))
+        return True
+    except GLib.Error as e:
+        assert 'Rejected' in str(e)
+        return False
+
+with ThreadPoolExecutor(2) as pool:
+    assert sum(pool.map(compete, [9, 12])) == 1
+assert path.with_suffix('.toml.bak').read_bytes() == old
+assert stat.S_IMODE(path.stat().st_mode) == 0o600
+assert path.read_text().startswith('schema_version = 1\n')
+path.write_bytes(b'!corrupt\xff')
+rev, text, ok = call('Read')
+assert not ok
+rejected('Apply', '(ss)', rev, 'max_windows=2')
+call('Reset', '(s)', rev)
+assert path.with_suffix('.toml.bak').read_bytes() == b'!corrupt\xff'
+assert call('Read')[2]
+# Latency includes validation/worker dispatch. No profile contents in measurements.
+start = time.monotonic_ns()
+for _ in range(20):
+    call('Read')
+print('::notice::Settings1 Read roundtrip mean %.2f ms (20 warm synthetic calls)' % ((time.monotonic_ns()-start)/20e6))

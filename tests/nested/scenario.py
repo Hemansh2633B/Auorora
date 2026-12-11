@@ -11,7 +11,10 @@ import time
 
 import interaction
 import workspaces
+import drag_scenario
+import display_settings
 import desktop_session
+import x11
 from statistics import median
 
 from PIL import Image, ImageGrab
@@ -134,6 +137,32 @@ def scenario(stack, restart):
     if status != 0:
         raise RuntimeError(f'pattern exit {status}: {log.read_text()[-1000:]}')
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
+    if not restart:
+        env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
+        probe = Path(__file__).with_name('gtk_selection.py')
+        t0 = time.monotonic()
+        owner, owner_log = start(stack, 'gtk3-copy', [sys.executable, probe, 'owner'], env)
+        until('GTK3 owner has keyboard focus', lambda: 'owner focused' in owner_log.read_text(), owner)
+        interaction.record(f'GTK3 spawn to observed focus {(time.monotonic()-t0)*1000:.1f}ms')
+        sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
+        until('GTK3 published both selections', lambda: 'published' in owner_log.read_text(), owner)
+        reader, reader_log = start(stack, 'gtk4-paste', [sys.executable, probe, 'reader'], env)
+        until('GTK4 reader has keyboard focus', lambda: 'reader focused' in reader_log.read_text(), reader)
+        # Sample the compositor separately; this is not buffer allocation tracing or
+        # a peak from the client processes. Report the interval rather than infer zero copy cost.
+        start_pss = interaction.pss(aurora.pid)
+        samples = [start_pss]
+        sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
+        deadline = time.monotonic() + 12
+        while reader.poll() is None and time.monotonic() < deadline:
+            samples.append(interaction.pss(aurora.pid))
+            time.sleep(.01)
+        interaction.record(f'Wayland paste compositor PSS base={start_pss} sampled_max={max(samples)} KiB n={len(samples)} (includes reader exit)')
+        assert reader.wait(timeout=12) == 0 and 'both verified' in reader_log.read_text()
+        owner.terminate()
+        owner.wait(timeout=5)
+        daemon_test, daemon_log = start(stack, 'notification-client', ['dbus-run-session', '--', sys.executable, 'tests/services/notifications.py'], env)
+        assert daemon_test.wait(timeout=25) == 0, daemon_log.read_text()[-2000:]
     if restart:
         ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
         until('ephemeral client frame', lambda: b'frame\n' in transient_log.read_bytes(), ephemeral)
@@ -173,6 +202,13 @@ try:
         for restart in (False, True):
             with ExitStack() as stack:
                 scenario(stack, restart)
+    with ExitStack() as stack:
+        drag_scenario.run(stack, work, binary, runtime, start, until)
+    with ExitStack() as stack:
+        display_settings.run(stack, work, binary, runtime, start, until)
+    if os.environ.get("AURORA_TEST_X11"):
+        with ExitStack() as stack:
+            x11.run(stack, work, binary, runtime, start, until)
     with ExitStack() as stack:
         workspaces.run(stack, work, binary, runtime, start, until, assert_quiescent)
     with ExitStack() as stack:

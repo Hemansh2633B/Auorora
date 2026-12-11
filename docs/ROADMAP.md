@@ -1,5 +1,10 @@
 # Aurora Development Roadmap
 
+## 0.3 release gates
+
+Ship validated slices rather than equating D-Bus name ownership with compatibility. Current [desktop integration evidence](IMPLEMENTATION_STATUS.md) precedes wider app/hardware and denial-path testing. Screen capture remains unavailable pending an isolated compositor capability, protected-surface exclusions, trusted source selection and revocation tests. Do not advertise the login entry as stable.
+
+
 ## 0.2 beta gates
 
 Experimental native implementation and staging packaging are distinct from a supported native release. The next release gate is executing and recording [physical validation](HARDWARE_VALIDATION.md) on Fedora, including real modesets, pause/resume, input loss, shell restart and hotplug. XWayland remains [disabled](XWAYLAND.md).

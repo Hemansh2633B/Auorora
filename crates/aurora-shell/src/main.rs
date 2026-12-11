@@ -1,6 +1,7 @@
 //! Separate SCTK client; no compositor or renderer internals are linked here.
 mod apps;
 mod paint;
+mod status;
 use aurora_core::config::{Config, ShellConfig};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
@@ -73,6 +74,7 @@ struct Shell {
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
     ctl: UnixDatagram,
+    palette: [u32; 4],
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
     workspace: u8,
@@ -83,6 +85,7 @@ struct Shell {
     selected: usize,
     apps: Vec<apps::App>,
     minute: u64,
+    status: String,
     children: Vec<std::process::Child>,
 }
 struct SocketPath(PathBuf);
@@ -132,7 +135,9 @@ fn session(
     let conn = Connection::connect_to_env()?;
     let (globals, queue) = registry_queue_init(&conn)?;
     let qh = queue.handle();
+    let _status; // declared before the loop: drop sources before waiting on the helper
     let mut ev = EventLoop::<Shell>::try_new()?;
+    _status = status::start(ev.handle());
     *wake.lock().unwrap() = Some(ev.get_signal());
     WaylandSource::new(conn.clone(), queue).insert(ev.handle())?;
     let name = std::env::var("WAYLAND_DISPLAY")?;
@@ -175,8 +180,9 @@ fn session(
         keyboard: None,
         pointer: None,
         ctl,
+        palette: settings.chrome_palette(),
+        font: paint::font(&settings.font_family),
         settings,
-        font: paint::font(),
         workspace: 1,
         outputs: HashMap::new(),
         launcher: 0,
@@ -185,6 +191,7 @@ fn session(
         selected: 0,
         apps: vec![],
         minute: 0,
+        status: String::new(),
         children: vec![],
     };
     while running.load(Ordering::Relaxed) {
@@ -329,6 +336,7 @@ impl Shell {
     }
     fn render(&mut self) -> Result<()> {
         use paint::*;
+        let [panel, fg, muted, hover] = self.palette;
         let results = if self.launcher != 0 {
             self.filtered()
         } else {
@@ -371,14 +379,14 @@ impl Shell {
                     c.fill(self.settings.background);
                 }
                 Kind::Panel => {
-                    c.fill(PANEL);
+                    c.fill(panel);
                     let y = (h - 18) / 2;
                     if pane.hover == Some(0) {
-                        c.tile(3, 3, BRAND - 7, h - 6, HOVER)
+                        c.tile(3, 3, BRAND - 7, h - 6, hover)
                     }
                     c.tile(9, y + 2, 14, 14, accent);
-                    c.rect(13, y + 6, 6, 6, PANEL);
-                    c.text(29, y, 18., "Aurora", FG);
+                    c.rect(13, y + 6, 6, 6, panel);
+                    c.text(29, y, 18., "Aurora", fg);
                     for i in 1..=9 {
                         let x = BRAND + (i - 1) * STEP;
                         if pane.hover == Some(i) {
@@ -387,7 +395,7 @@ impl Shell {
                                 3,
                                 STEP - 2,
                                 h - 6,
-                                if pane.pressed { accent } else { HOVER },
+                                if pane.pressed { accent } else { hover },
                             );
                         }
                         if i == self.workspace as i32 {
@@ -399,13 +407,21 @@ impl Shell {
                             17.,
                             &i.to_string(),
                             if pane.pressed && pane.hover == Some(i) {
-                                PANEL
+                                panel
                             } else if i == self.workspace as i32 {
                                 accent
                             } else {
-                                MUTED
+                                muted
                             },
                         );
+                    }
+                    if !self.status.is_empty() && w >= 540 {
+                        let (left, text) = if w >= 800 {
+                            (w - 355, self.status.as_str())
+                        } else {
+                            (w - 182, "Settings")
+                        };
+                        c.text(left, y, 15., text, muted);
                     }
                     if w > BRAND + 9 * STEP + 100 {
                         c.text(
@@ -413,34 +429,34 @@ impl Shell {
                             y,
                             16.,
                             &format!("{:02}:{:02} UTC", (self.minute / 60) % 24, self.minute % 60),
-                            FG,
+                            fg,
                         );
                     }
                 }
                 Kind::Launcher => {
-                    c.fill(PANEL);
+                    c.fill(panel);
                     c.rect(0, 0, w, 3, accent);
                     c.text(
                         18,
                         15,
                         20.,
                         self.error.as_deref().unwrap_or("Applications"),
-                        FG,
+                        fg,
                     );
-                    c.tile(16, 47, w - 32, 34, HOVER);
+                    c.tile(16, 47, w - 32, 34, hover);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
                     if results.is_empty() {
-                        c.text(24, 105, 16., "No matching applications", MUTED);
+                        c.text(24, 105, 16., "No matching applications", muted);
                     }
                     let start = self.selected.saturating_sub(4);
                     for (row, &idx) in results.iter().skip(start).take(5).enumerate() {
                         let y = 92 + row as i32 * 40;
                         if start + row == self.selected {
-                            c.tile(16, y, w - 32, 38, HOVER);
+                            c.tile(16, y, w - 32, 38, hover);
                             c.rect(16, y, 3, 38, accent);
                         }
-                        c.text(26, y + 1, 17., &self.apps[idx].name, FG);
-                        c.text(26, y + 20, 13., &self.apps[idx].description, MUTED);
+                        c.text(26, y + 1, 17., &self.apps[idx].name, fg);
+                        c.text(26, y + 20, 13., &self.apps[idx].description, muted);
                     }
                 }
             }
@@ -708,7 +724,14 @@ impl PointerHandler for Shell {
                 continue;
             };
             let x = e.position.0 as i32;
-            let target = if x < paint::BRAND {
+            let width = p.size.0 as i32;
+            let quick = !self.status.is_empty()
+                && width >= 540
+                && x >= width - if width >= 800 { 355 } else { 182 }
+                && x < width - 90;
+            let target = if quick {
+                -1
+            } else if x < paint::BRAND {
                 0
             } else {
                 1 + (x - paint::BRAND) / paint::STEP
@@ -726,7 +749,15 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(0) {
+                    if hover == Some(-1) {
+                        if self.children.len() < 64 {
+                            if let Ok(child) =
+                                std::process::Command::new(status::settings_program()).spawn()
+                            {
+                                self.children.push(child);
+                            }
+                        }
+                    } else if hover == Some(0) {
                         if let Some(i) = self.id(&out) {
                             self.send(format!("1 launcher {i}"));
                         }

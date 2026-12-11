@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Clipboard History
+Comment=Keep selected plain text and restore it explicitly
+Type=Application
+Exec=/usr/libexec/aurora/aurora-clipboard
+Icon=edit-paste
+OnlyShowIn=Aurora;

@@ -1,0 +1,5 @@
+# Panel, main text, secondary text, hovered surface. Shared by SCTK and GTK UI.
+dark = [0x15232d, 0xeaf2f2, 0x9eb4bc, 0x324b59]
+light = [0xeaf2f2, 0x15232d, 0x354953, 0xc8d9dc]
+radius = 6
+spacing = 8

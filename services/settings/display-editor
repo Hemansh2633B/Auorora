@@ -1,0 +1,114 @@
+#!/usr/bin/python3
+"""Only receives a compositor capability when opened with the display-settings shortcut."""
+import socket
+import gi
+
+gi.require_version('Gtk', '3.0')
+from gi.repository import GLib, Gtk
+
+
+class Editor:
+    def __init__(self, peer):
+        self.sock = peer
+        self.outputs = {}
+        self.timer=0
+        self.window = Gtk.Window(title='Aurora · Display preview')
+        self.window.connect('destroy', Gtk.main_quit)
+        self.window.connect('focus-in-event',lambda *_: print('editor focused',flush=True) or False)
+        box = Gtk.Grid(column_spacing=12, row_spacing=8, margin=12)
+        self.window.add(box)
+        self.name = Gtk.ComboBoxText()
+        self.mode = Gtk.ComboBoxText()
+        self.orientation = Gtk.ComboBoxText()
+        for value in ('Normal','Right','Inverted','Left'):
+            self.orientation.append_text(value)
+        self.scale = Gtk.SpinButton.new_with_range(1,4,1)
+        self.x = Gtk.SpinButton.new_with_range(0,32768,1)
+        self.y = Gtk.SpinButton.new_with_range(0,32768,1)
+        self.enabled = Gtk.CheckButton(label='Output enabled')
+        for i,(name,w) in enumerate([('Connector',self.name),('Mode (pixels @ mHz)',self.mode),('Scale',self.scale),
+                                     ('Orientation',self.orientation),('Logical X',self.x),('Logical Y',self.y),('',self.enabled)]):
+            box.attach(Gtk.Label(label=name, xalign=0),0,i,1,1);box.attach(w,1,i,1,1)
+        self.name.connect('changed',self.select)
+        self.note = Gtk.Label(label='Connecting…', wrap=True, max_width_chars=42)
+        box.attach(self.note,0,7,2,1)
+        self.try_button = Gtk.Button.new_with_mnemonic('_Preview')
+        self.try_button.connect('clicked',self.preview)
+        self.keep = Gtk.Button.new_with_mnemonic('_Keep')
+        self.keep.connect('clicked',lambda *_: self.send('keep'))
+        self.revert = Gtk.Button.new_with_mnemonic('_Revert')
+        self.revert.connect('clicked',lambda *_: self.send('revert'))
+        buttons=Gtk.Box(spacing=6);buttons.add(self.try_button);buttons.add(self.keep);buttons.add(self.revert)
+        box.attach(buttons,0,8,2,1)
+        self.pending(False)
+        self.window.show_all()
+        GLib.io_add_watch(self.sock.fileno(),GLib.IO_IN|GLib.IO_HUP|GLib.IO_ERR,self.receive)
+        self.send('list')
+
+    def pending(self,on):
+        self.try_button.set_sensitive(not on)
+        self.keep.set_sensitive(on);self.revert.set_sensitive(on)
+
+    def send(self, cmd):
+        try:
+            self.sock.send(cmd.encode())
+        except OSError:
+            self.window.destroy()
+
+    def receive(self,fd,flags):
+        if flags & (GLib.IO_ERR|GLib.IO_HUP):
+            self.window.destroy();return False
+        msg=self.sock.recv(32768).decode().splitlines()
+        if not msg:
+            self.window.destroy();return False
+        if msg[0] in ('drm','winit'):
+            self.native = msg[0]=='drm'
+            self.name.remove_all();self.outputs.clear()
+            for row in msg[1:]:
+                name,*fields=row.split();self.outputs[name]=fields;self.name.append_text(name)
+            self.name.set_active(0)
+            print('editor inventory ready',flush=True)
+            self.note.set_text('Session-only preview. Unconfirmed changes revert after 15 seconds.')
+        elif msg==['preview']:
+            if self.timer: GLib.source_remove(self.timer)
+            self.pending(True)
+            self.note.set_text('Keep this configuration? Reverts in 15 seconds.')
+            self.timer=GLib.timeout_add_seconds(16,self.resync)
+        elif msg in (['kept'],['reverted']):
+            if self.timer: GLib.source_remove(self.timer);self.timer=0
+            self.pending(False);self.send('list')
+        else:
+            self.note.set_text('Rejected: check mode, overlap, presentation and seat focus.')
+        return True
+
+    def resync(self):
+        self.timer=0
+        self.pending(False);self.send('list');return False
+
+    def select(self,_):
+        fields=self.outputs.get(self.name.get_active_text())
+        if not fields:
+            return
+        enabled,mode,scale,x,y,orientation,*modes=fields
+        self.enabled.set_active(enabled=='1');self.mode.remove_all()
+        choices=list(dict.fromkeys([mode]+modes))
+        for m in choices:self.mode.append_text(m)
+        self.mode.set_active(0);self.scale.set_value(int(scale));self.x.set_value(int(x));self.y.set_value(int(y))
+        self.orientation.set_active(('Normal','Right','Inverted','Left').index(orientation))
+        for w in (self.x,self.y,self.enabled,self.mode,self.orientation):w.set_sensitive(self.native)
+        self.scale.grab_focus()
+
+    def preview(self,_):
+        name=self.name.get_active_text()
+        if name:
+            self.send(f'try {name} {int(self.enabled.get_active())} {self.mode.get_active_text()} '
+                      f'{self.scale.get_value_as_int()} {self.x.get_value_as_int()} {self.y.get_value_as_int()} '
+                      f'{self.orientation.get_active_text()}')
+
+
+if __name__=='__main__':
+    try:
+        peer=socket.socket(fileno=0)
+    except OSError:
+        raise SystemExit('Open this editor with Super+Shift+D in Aurora')
+    editor=Editor(peer);Gtk.main()

@@ -1,5 +1,10 @@
 # Aurora Dependencies and Technology Choices
 
+## Optional 0.3 integration
+
+Smithay remains exactly 0.7.0. Optional runtime tools: Python 3.11+, GTK3/GTK4, PyGObject/GIO, gtk-layer-shell, tomlkit (settings UI), fontconfig for optional family lookup, xdg-desktop-portal, xwayland-satellite/Xwayland/xdpyinfo and pactl. None requires a compositor async runtime. GTK and libnotify probes, dbusmock, AT-SPI, WirePlumber and a virtual sink are test dependencies, not requirements to run the base compositor.
+
+
 ## Native feature graph and environment audit
 
 Smithay stays `=0.7.0`, default features off. Aurora's `native` Cargo feature (on by default) adds `backend_drm`, `backend_gbm`, `backend_udev`, `backend_libinput`, `backend_session_libseat`, plus `xcursor` for theme parsing. Existing GLES/EGL and Wayland support are reused; no `renderer_multi`, Vulkan, XWayland or Smithay X11 backend. `--no-default-features` builds Winit without native device libraries. Upstream source inspected at tag v0.7.0 (`a166cf4c`), especially Anvil `udev.rs`, libseat, libinput and the GBM buffered surface. The research archive is not a dependency.

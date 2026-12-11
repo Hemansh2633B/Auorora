@@ -65,6 +65,7 @@ pub fn run(config: Config) -> NativeResult<()> {
     let super::server::Server {
         mut state,
         mut event_loop,
+        adapter: _adapter,
         control,
         socket_name,
         clients,
@@ -169,6 +170,11 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
+        if e.rescan || e.reopen {
+            state.revert_display();
+        }
+        state.check_display_timeout();
+        e.reopen |= std::mem::take(&mut state.displays.recreate);
         if let Some(reason) = e.fault.take() {
             return Err(reason.into());
         }
@@ -190,6 +196,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
                 drop(g);
             }
+            state.displays.modes.clear();
             e.selected = None;
             e.flips.clear();
             e.reopen = false;
@@ -270,6 +277,9 @@ pub fn run(config: Config) -> NativeResult<()> {
                         h.finish(started.elapsed(), meta)?;
                     }
                 }
+                if !g.heads.is_empty() && g.heads.values().all(|h| h.last_flip.is_some()) {
+                    state.display_presented();
+                }
                 if e.rescan {
                     g.scan(&mut state)?;
                 }
@@ -289,6 +299,10 @@ pub fn run(config: Config) -> NativeResult<()> {
                         h.render(&mut g.renderer, &state, &cursor)
                     };
                     if let Err(err) = result {
+                        if state.revert_display() {
+                            e.reopen = true;
+                            break;
+                        }
                         if retried {
                             return Err(format!(
                                 "{}: presentation still failing after renderer recreation: {err}",
@@ -333,6 +347,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 state
                     .popup_timeout()
                     .into_iter()
+                    .chain(state.displays.wait())
                     .chain(card.iter().flat_map(|g| g.heads.values()).filter_map(|h| {
                         h.queued_at
                             .map(|t| std::time::Duration::from_secs(3).saturating_sub(t.elapsed()))
