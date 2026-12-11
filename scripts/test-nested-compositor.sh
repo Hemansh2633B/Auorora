@@ -12,4 +12,4 @@ cc -Wall -I"$work" tests/nested/pattern.c "$work/protocol.c" -o "$work/pattern" 
 mkdir "$work/runtime"
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export XDG_RUNTIME_DIR="$work/runtime" XDG_CONFIG_HOME="$work/config" LIBGL_ALWAYS_SOFTWARE=1
-xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' python3 tests/nested/scenario.py "$work" "${CARGO_TARGET_DIR:-target}/debug/aurora-compositor"
+xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' "${PYTHON:-python3}" tests/nested/scenario.py "$work" "${CARGO_TARGET_DIR:-target}/debug/aurora-compositor"

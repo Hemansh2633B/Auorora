@@ -25,7 +25,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            xvfb xauth weston wayland-protocols libgl1-mesa-dri python3-pil
+            xvfb xauth xdotool weston wayland-protocols libgl1-mesa-dri python3-pil
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -45,4 +45,13 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Nested XDG client and framebuffer smoke test
-        run: PATH="/usr/bin:$PATH" scripts/test-nested-compositor.sh
+        env:
+          PYTHON: /usr/bin/python3
+        run: |
+          if ! scripts/test-nested-compositor.sh > "$RUNNER_TEMP/nested.log" 2>&1; then
+            cat "$RUNNER_TEMP/nested.log"
+            # Also expose diagnostics in the checks UI without downloading runner logs.
+            tail -c 6000 "$RUNNER_TEMP/nested.log" | while IFS= read -r line; do printf '::error::%s\n' "$line"; done
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/nested.log"

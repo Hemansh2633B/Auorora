@@ -2,12 +2,13 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess as sp
 import sys
 import time
 
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 
 work, binary = Path(sys.argv[1]), sys.argv[2]
 runtime = Path(os.environ['XDG_RUNTIME_DIR'])
@@ -65,13 +66,20 @@ def scenario(stack, restart):
         until('null-buffer unmap', lambda: not pixels(45, 45, pink), pattern)
         command('m')
         until('reconfigure and remap', lambda: pixels(45, 45, pink), pattern)
-        for _ in range(2):
-            ordinary, trace = start(stack, 'weston-simple-shm', ['weston-simple-shm'],
-                                    dict(client, WAYLAND_DEBUG='client'))
-            until('ordinary client frame callback', lambda: b'.done(' in trace.read_bytes().split(b'.attach(')[-1]
-                  or b'.done(' in trace.read_bytes().partition(b'.attach(')[2], ordinary)
-            ordinary.kill()  # exercise disconnect without role destruction requests
+        Image.new('RGB', (180, 160), (28, 62, 156)).save(work/'test.png')
+        for argv in (['weston-image', work/'test.png'], ['weston-simple-shm']):
+            ordinary, trace = start(stack, argv[0], argv, dict(client, WAYLAND_DEBUG='client'))
+            until('ordinary client frame callback', lambda: re.search(
+                rb'wl_callback[@#]\d+\.done\(', trace.read_bytes().partition(b'.attach(')[2]), ordinary)
+            until('ordinary window covers overlapping content', lambda: not pixels(100, 90, green), ordinary)
+            # Click the exposed strip of the lower window. Its content must now occlude the client.
+            sp.run(['xdotool', 'mousemove', '45', '45', 'click', '1'], check=True, timeout=5)
+            until('click raises lower window', lambda: pixels(100, 90, green), pattern)
+            ordinary.kill()  # disconnect without role destruction requests
             ordinary.wait(timeout=5)
+        sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=5)
+        until('keyboard shortcut delivered close to focused role',
+              lambda: b'close requested' in log.read_bytes(), pattern)
     command('q')
     assert pattern.wait(timeout=5) == 0
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
@@ -81,6 +89,11 @@ def scenario(stack, restart):
           'and clean teardown', flush=True)
 
 
+def terminate(signum, frame):
+    raise SystemExit(128 + signum)
+
+
+signal.signal(signal.SIGTERM, terminate)
 try:
     for restart in (False, True):
         with ExitStack() as stack:
