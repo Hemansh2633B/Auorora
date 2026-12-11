@@ -1,5 +1,9 @@
+mod interaction;
+mod popup;
+use aurora_core::floating::{Direction, Drag, Modes, Placement};
 use std::collections::HashMap;
 use std::sync::{atomic::AtomicBool, Arc};
+use std::time::Instant;
 
 use aurora_core::{
     config::Config,
@@ -15,7 +19,10 @@ use smithay::{
         renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
     delegate_compositor, delegate_output, delegate_seat, delegate_shm, delegate_xdg_shell,
-    desktop::{utils::under_from_surface_tree, WindowSurfaceType},
+    desktop::{
+        utils::{bbox_from_surface_tree, under_from_surface_tree},
+        PopupGrab, PopupKind, PopupManager, WindowSurfaceType,
+    },
     input::{
         keyboard::{keysyms, FilterResult, KeyboardHandle, Keycode},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent, PointerHandle},
@@ -24,17 +31,17 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::wayland_server::{
         backend::{ClientData, ClientId, DisconnectReason},
-        protocol::{wl_buffer, wl_surface::WlSurface},
+        protocol::{wl_buffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface},
         Client, DisplayHandle, Resource,
     },
-    utils::{Logical, Point, Serial, Transform, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, Serial, Transform, SERIAL_COUNTER},
     wayland::{
         buffer::BufferHandler,
-        compositor::{CompositorClientState, CompositorHandler, CompositorState},
+        compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
         shell::xdg::{
-            Configure, PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler,
-            XdgShellState,
+            Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
+            XdgShellHandler, XdgShellState,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -61,6 +68,8 @@ impl ClientData for ClientState {
 struct Role {
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
+    placement: Placement,
+    resize: Option<interaction::ResizeAnchor>,
 }
 
 type PointerTarget = (WlSurface, Point<f64, Logical>);
@@ -73,7 +82,11 @@ pub struct AppState {
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
     pub seat_state: SeatState<Self>,
-    pub _seat: Seat<Self>,
+    pub seat: Seat<Self>,
+    popups: PopupManager,
+    popup_grab: Option<(PopupGrab<Self>, Instant)>,
+    input_token: Option<(Serial, WlSurface, Instant)>,
+    dragging: Option<WindowId>,
     pub keyboard: KeyboardHandle<Self>,
     pub pointer: PointerHandle<Self>,
     pub output: Output,
@@ -96,7 +109,13 @@ impl AppState {
         running: Arc<AtomicBool>,
     ) -> Self {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
-        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(&display_handle, []);
+        let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
+            &display_handle,
+            [
+                xdg_toplevel::WmCapabilities::Maximize,
+                xdg_toplevel::WmCapabilities::Fullscreen,
+            ],
+        );
         let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
         let output_manager_state = OutputManagerState::new();
 
@@ -136,7 +155,11 @@ impl AppState {
             shm_state,
             output_manager_state,
             seat_state,
-            _seat: seat,
+            seat,
+            popups: PopupManager::default(),
+            popup_grab: None,
+            input_token: None,
+            dragging: None,
             keyboard,
             pointer,
             output,
@@ -164,11 +187,12 @@ impl AppState {
                 let key_state = event.state();
                 let was_suppressed = self.suppressed_close_key == Some(keycode);
                 let mut close_focused = false;
+                let serial = SERIAL_COUNTER.next_serial();
                 keyboard.input::<(), _>(
                     self,
                     keycode,
                     key_state,
-                    SERIAL_COUNTER.next_serial(),
+                    serial,
                     event.time_msec(),
                     |_, modifiers, key| {
                         if modifiers.ctrl
@@ -184,6 +208,11 @@ impl AppState {
                         }
                     },
                 );
+                if key_state == KeyState::Pressed && !close_focused {
+                    self.input_token = keyboard
+                        .current_focus()
+                        .map(|s| (serial, s, Instant::now()));
+                }
                 if close_focused {
                     self.suppressed_close_key = Some(keycode);
                 } else if was_suppressed && key_state == KeyState::Released {
@@ -208,8 +237,13 @@ impl AppState {
                         let previous = self.windows.focused();
                         self.windows.focus(id).expect("hit test yields mapped IDs");
                         self.sync_focus(previous, serial);
+                        self.modifier_drag(id, event.button_code(), serial);
                     }
                 }
+                if event.state() == ButtonState::Pressed && self.dragging.is_none() {
+                    self.input_token = pointer.current_focus().map(|s| (serial, s, Instant::now()));
+                }
+                self.dirty |= self.popup_grab.is_some();
                 pointer.button(
                     self,
                     &ButtonEvent {
@@ -246,22 +280,37 @@ impl AppState {
     }
 
     /// Front-to-back order is shared by rendering and hit testing. Rect is in output coordinates.
-    pub fn scene(&self) -> impl Iterator<Item = (WindowId, &ToplevelSurface, Rect)> {
-        self.windows.visible().filter_map(|(id, rect)| {
-            let top = &self.roles.get(&id)?.top;
-            top.alive().then_some((id, top, rect))
-        })
+    pub fn scene(&self) -> impl Iterator<Item = (WindowId, WlSurface, Point<i32, Logical>)> + '_ {
+        self.windows
+            .visible()
+            .filter_map(|(id, rect)| {
+                let top = &self.roles.get(&id)?.top;
+                top.alive()
+                    .then_some((id, top.wl_surface(), Point::from((rect.x, rect.y))))
+            })
+            .flat_map(|(id, root, loc)| {
+                let root_origin = loc - surface_geometry(root).loc;
+                PopupManager::popups_for_surface(root)
+                    .filter(|(p, _)| mapped(p.wl_surface()))
+                    .map(move |(p, offset)| {
+                        (
+                            id,
+                            p.wl_surface().clone(),
+                            loc + offset - surface_geometry(p.wl_surface()).loc,
+                        )
+                    })
+                    .chain(std::iter::once((id, root.clone(), root_origin)))
+            })
     }
 
+    fn output_size(&self) -> (i32, i32) {
+        let size = self.output.current_mode().unwrap().size;
+        (size.w, size.h)
+    }
     fn hit_test(&self, location: Point<f64, Logical>) -> Option<(WindowId, PointerTarget)> {
-        self.scene().find_map(|(id, top, rect)| {
-            under_from_surface_tree(
-                top.wl_surface(),
-                location,
-                (rect.x, rect.y),
-                WindowSurfaceType::ALL,
-            )
-            .map(|(surface, origin)| (id, (surface, origin.to_f64())))
+        self.scene().find_map(|(id, surface, origin)| {
+            under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
+                .map(|(surface, origin)| (id, (surface, origin.to_f64())))
         })
     }
 
@@ -316,7 +365,11 @@ impl AppState {
             }
             top.with_pending_state(|state| {
                 // Activation alone is not a request to resize back to the initial suggestion.
-                state.size = None;
+                if !state.states.contains(xdg_toplevel::State::Resizing)
+                    && self.roles[&id].placement.requested.floating()
+                {
+                    state.size = None;
+                }
                 if active {
                     state.states.set(xdg_toplevel::State::Activated);
                 } else {
@@ -333,20 +386,11 @@ impl AppState {
         self.dirty = true;
     }
 
-    fn decline_mode_change(&self, top: &ToplevelSurface) {
-        if let Some(id) = self.id_for(top.wl_surface()) {
-            if matches!(
-                self.windows.get(id),
-                Ok((WindowState::Configured | WindowState::Mapped, _))
-            ) {
-                top.send_configure();
-            }
-        }
-    }
-
     fn remove_root(&mut self, surface: &WlSurface) {
         if let Some(id) = self.id_for(surface) {
             let previous = self.windows.focused();
+            self.dismiss_descendants(surface);
+            self.cancel_drag(id);
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
             if surface.is_alive() {
@@ -377,6 +421,7 @@ impl AppState {
     /// Remove protocol objects that were destroyed by clients.
     pub fn cleanup_surfaces(&mut self) {
         self.output.cleanup();
+        self.popup_maintenance();
     }
 }
 
@@ -402,16 +447,20 @@ impl CompositorHandler for AppState {
         on_commit_buffer_handler::<Self>(surface);
         self.dirty = true;
         let Some(id) = self.id_for(surface) else {
+            self.popup_commit(surface);
             return;
         };
         let previous = self.windows.focused();
         let (state, mut rect) = self.windows.get(id).expect("registered window");
+        let output = self.output_size();
         let role = self.roles.get_mut(&id).unwrap();
         let size = with_renderer_surface_state(surface, |s| s.surface_size()).flatten();
         match (size, state) {
-            (Some(size), WindowState::Configured | WindowState::Mapped) => {
+            (Some(_), WindowState::Configured | WindowState::Mapped) => {
+                let size = surface_geometry(surface).size;
                 rect.width = size.w as u32;
                 rect.height = size.h as u32;
+                rect = interaction::committed_geometry(role, rect);
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
                     self.windows.map(id).unwrap();
@@ -419,16 +468,22 @@ impl CompositorHandler for AppState {
                 }
             }
             (None, WindowState::Mapped) => {
+                role.resize = None;
+                role.placement = Placement::default();
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
                 self.output.leave(surface);
+                self.dismiss_descendants(surface);
+                self.cancel_drag(id);
             }
             (None, WindowState::Created | WindowState::Unmapped)
                 if role.initial_serial.is_none() =>
             {
                 // Initial configure follows the empty commit, not get_toplevel. Repeat after unmap.
+                let target = role.placement.target(rect, output);
                 role.top.with_pending_state(|s| {
-                    s.size = Some((rect.width as i32, rect.height as i32).into());
+                    interaction::set_mode_flags(s, role.placement.requested);
+                    s.size = Some((target.width as i32, target.height as i32).into());
                     s.states.unset(xdg_toplevel::State::Activated);
                 });
                 role.initial_serial = Some(role.top.send_configure());
@@ -439,6 +494,7 @@ impl CompositorHandler for AppState {
             }
             _ => return,
         }
+        self.reactive_popups(surface);
         self.sync_focus(previous, SERIAL_COUNTER.next_serial());
     }
 
@@ -476,6 +532,8 @@ impl XdgShellHandler for AppState {
                     Role {
                         top: surface,
                         initial_serial: None,
+                        placement: Placement::default(),
+                        resize: None,
                     },
                 );
             }
@@ -505,38 +563,48 @@ impl XdgShellHandler for AppState {
         self.remove_root(surface.wl_surface());
     }
 
-    // Refuse unsupported modes with an unchanged configure. Before the initial empty
-    // commit, that response must be folded into the initial configure, not sent early.
     fn maximize_request(&mut self, top: ToplevelSurface) {
-        self.decline_mode_change(&top);
+        self.request_mode(&top, None, Some(true));
     }
-
-    fn fullscreen_request(
+    fn unmaximize_request(&mut self, top: ToplevelSurface) {
+        self.request_mode(&top, None, Some(false));
+    }
+    fn fullscreen_request(&mut self, top: ToplevelSurface, _: Option<WlOutput>) {
+        self.request_mode(&top, Some(true), None);
+    }
+    fn unfullscreen_request(&mut self, top: ToplevelSurface) {
+        self.request_mode(&top, Some(false), None);
+    }
+    fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        self.client_drag(top, seat, serial, Drag::Move);
+    }
+    fn resize_request(
         &mut self,
         top: ToplevelSurface,
-        _: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+        seat: WlSeat,
+        serial: Serial,
+        edge: xdg_toplevel::ResizeEdge,
     ) {
-        self.decline_mode_change(&top);
+        if let Some(drag) = interaction::edge_drag(edge) {
+            self.client_drag(top, seat, serial, drag);
+        }
     }
-
-    fn new_popup(&mut self, _surface: PopupSurface, _positioner: PositionerState) {
-        warn!("xdg popups are not rendered by this prototype yet");
+    fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
+        self.track_popup(surface, positioner);
     }
-
-    fn grab(
-        &mut self,
-        _surface: PopupSurface,
-        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
-        _serial: Serial,
-    ) {
+    fn grab(&mut self, surface: PopupSurface, seat: WlSeat, serial: Serial) {
+        self.request_popup_grab(surface, seat, serial);
     }
-
     fn reposition_request(
         &mut self,
-        _surface: PopupSurface,
-        _positioner: PositionerState,
-        _token: u32,
+        surface: PopupSurface,
+        positioner: PositionerState,
+        token: u32,
     ) {
+        self.reposition(surface, positioner, token);
+    }
+    fn popup_destroyed(&mut self, _: PopupSurface) {
+        self.dirty = true;
     }
 }
 
@@ -567,3 +635,18 @@ delegate_shm!(AppState);
 delegate_xdg_shell!(AppState);
 delegate_seat!(AppState);
 delegate_output!(AppState);
+
+fn mapped(s: &WlSurface) -> bool {
+    with_renderer_surface_state(s, |r| r.buffer().is_some()).unwrap_or(false)
+}
+fn surface_geometry(s: &WlSurface) -> Rectangle<i32, Logical> {
+    let bbox = bbox_from_surface_tree(s, (0, 0));
+    with_states(s, |d| {
+        d.cached_state
+            .get::<SurfaceCachedState>()
+            .current()
+            .geometry
+            .and_then(|g| g.intersection(bbox))
+    })
+    .unwrap_or(bbox)
+}
