@@ -1,7 +1,10 @@
 """Use Aurora's shared chrome tokens without replacing system accessibility themes."""
 from pathlib import Path
 import tomllib
-from gi.repository import Gdk, Gtk
+import gi
+gi.require_version('Gtk','3.0')
+gi.require_version('Gdk','3.0')
+from gi.repository import Gtk
 from profile_client import Preferences
 
 TOKENS = tomllib.loads(Path(__file__).with_name('design.toml').read_text())

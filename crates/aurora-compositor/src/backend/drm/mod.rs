@@ -170,6 +170,9 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
+        if e.rescan || e.reopen {
+            state.revert_display();
+        }
         state.check_display_timeout();
         e.reopen |= std::mem::take(&mut state.displays.recreate);
         if let Some(reason) = e.fault.take() {
@@ -193,6 +196,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
                 drop(g);
             }
+            state.displays.modes.clear();
             e.selected = None;
             e.flips.clear();
             e.reopen = false;

@@ -18,11 +18,11 @@ if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= portal= frontend=
 cleanup(){
   trap - EXIT TERM INT HUP
-  for p in "$sampler" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
-  for p in "$sampler" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
+  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} ]]; then mkdir -p -- "$AURORA_NATIVE_LOG_DIR"; cp -- "$logs/"*.log "$AURORA_NATIVE_LOG_DIR/"; fi
   rm -rf -- "$logs"
 }
@@ -43,6 +43,8 @@ for ((i=0;i<300;i++)); do
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
+if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
+aurora_start_portal "$logs"
 # Optional UI service; do not replace an existing bus owner or start on the host preview bus.
 # Reuse a distribution-provided *unprivileged* polkit authentication agent.
 # An existing session agent retains ownership; never replace it or collect secrets here.

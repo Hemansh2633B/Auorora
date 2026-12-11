@@ -12,14 +12,14 @@ else bin=$here; fi
 umask 077
 parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
 work=$(mktemp -d -- "$parent/aurora-preview.XXXXXXXX")
-comp= shell=
+comp= shell= portal= frontend= notify=
 cleanup(){
   trap - EXIT INT TERM
   local p
-  for p in "$shell" "$comp"; do
-    [[ -z $p ]] || kill -INT "$p" 2>/dev/null || :
+  for p in "$shell" "$frontend" "$portal" "$notify" "$comp"; do
+    [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :
   done
-  for p in "$shell" "$comp"; do
+  for p in "$shell" "$frontend" "$portal" "$notify" "$comp"; do
     [[ -z $p ]] || wait "$p" || :
   done
   rm -rf -- "$work"
@@ -48,6 +48,11 @@ for ((i=0;i<200;i++)); do
 done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora
+if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
+  if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
+  aurora_start_portal "$work"
+  if [[ -x /usr/libexec/aurora-notifications ]]; then GDK_BACKEND=wayland /usr/libexec/aurora-notifications >"$work/notifications.log" 2>&1 & notify=$!; fi
+fi
 start_shell(){
   "$bin/aurora-shell" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }

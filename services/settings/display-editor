@@ -11,6 +11,7 @@ class Editor:
     def __init__(self, peer):
         self.sock = peer
         self.outputs = {}
+        self.timer=0
         self.window = Gtk.Window(title='Aurora · Display preview')
         self.window.connect('destroy', Gtk.main_quit)
         self.window.connect('focus-in-event',lambda *_: print('editor focused',flush=True) or False)
@@ -69,16 +70,19 @@ class Editor:
             print('editor inventory ready',flush=True)
             self.note.set_text('Session-only preview. Unconfirmed changes revert after 15 seconds.')
         elif msg==['preview']:
+            if self.timer: GLib.source_remove(self.timer)
             self.pending(True)
             self.note.set_text('Keep this configuration? Reverts in 15 seconds.')
-            GLib.timeout_add_seconds(16,self.resync)
+            self.timer=GLib.timeout_add_seconds(16,self.resync)
         elif msg in (['kept'],['reverted']):
+            if self.timer: GLib.source_remove(self.timer);self.timer=0
             self.pending(False);self.send('list')
         else:
             self.note.set_text('Rejected: check mode, overlap, presentation and seat focus.')
         return True
 
     def resync(self):
+        self.timer=0
         self.pending(False);self.send('list');return False
 
     def select(self,_):

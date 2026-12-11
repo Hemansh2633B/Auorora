@@ -150,8 +150,8 @@ def scenario(stack, restart):
         assert reader.wait(timeout=12) == 0 and 'both verified' in reader_log.read_text()
         owner.terminate()
         owner.wait(timeout=5)
-        sp.run(['dbus-run-session', '--', sys.executable, 'tests/services/notifications.py'],
-               env=env, check=True, timeout=25)
+        daemon_test, daemon_log = start(stack, 'notification-client', ['dbus-run-session', '--', sys.executable, 'tests/services/notifications.py'], env)
+        assert daemon_test.wait(timeout=25) == 0, daemon_log.read_text()[-2000:]
     if restart:
         ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
         until('ephemeral client frame', lambda: b'frame\n' in transient_log.read_bytes(), ephemeral)

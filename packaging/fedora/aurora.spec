@@ -98,6 +98,8 @@ install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-d
 install -Dm644 services/portal/*.service %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service
 install -Dm755 target/release/aurora-compositor %{buildroot}%{_bindir}/aurora-compositor
 install -Dm755 target/release/aurora-shell %{buildroot}%{_bindir}/aurora-shell
+install -Dm644 scripts/session-services.sh %{buildroot}%{_libexecdir}/aurora-session-services.sh
+install -Dm755 scripts/run-integrated-preview.sh %{buildroot}%{_bindir}/aurora-integrated-preview
 install -Dm755 scripts/run-nested-session.sh %{buildroot}%{_bindir}/aurora-nested-session
 install -Dm644 examples/desktop.toml %{buildroot}%{_datadir}/aurora/examples/desktop.toml
 %if %{with native}
@@ -122,6 +124,8 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-compositor
 %{_bindir}/aurora-shell
 %{_bindir}/aurora-nested-session
+%{_bindir}/aurora-integrated-preview
+%{_libexecdir}/aurora-session-services.sh
 %if %{with native}
 %{_bindir}/aurora-native-session
 %endif
