@@ -1,5 +1,10 @@
 # Managing windows in Aurora 0.0.4
 
+## Nested desktop preview · 0.1.0-alpha
+
+Nine global workspaces remain the default. Reflow now partitions by owner output and uses its [exclusive work area](LAYER_SHELL.md). Super+O transfers the focused window without moving its workspace; Super+Shift+O toggles the second virtual connector. Super+D toggles the shell launcher. Binding names: `move_output`, `virtual_hotplug`, `launcher`. See [example](../examples/desktop.toml).
+
+
 Aurora starts with nine numbered workspaces on one nested output. Existing configurations start in **floating** mode: open two native Wayland clients, press **Super+Space** to tile them, and press **Super+2** to switch to an empty workspace. **Super+1** brings both clients back. To start tiled, run `cargo run -p aurora-compositor -- --config examples/tiling.toml`.
 
 ## Keys

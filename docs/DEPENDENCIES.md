@@ -1,5 +1,10 @@
 # Aurora Dependencies and Technology Choices
 
+## Nested desktop preview · 0.1.0-alpha
+
+The compositor stays on published Smithay =0.7.0. The new client pins SCTK =0.19.2, uses wayland-client 0.31, `ab_glyph` for bounded system-font rasterization, `font8x8` for fallback and `ctrlc` for shutdown. It reuses SCTK’s calloop integration and SHM pool; no additional UI framework or async runtime. See [manifest](../crates/aurora-shell/Cargo.toml) and [lockfile](../Cargo.lock).
+
+
 ## Status and policy
 
 This document records both the initial implementation's selected dependencies and future candidates. The workspace manifests are the source of truth for the prototype's direct dependencies, and the committed `Cargo.lock` records the resolved workspace graph. The selected Smithay API was checked against upstream tag `v0.7.0` on 2026-12-11.

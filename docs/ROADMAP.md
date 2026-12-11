@@ -1,5 +1,10 @@
 # Aurora Development Roadmap
 
+## Nested desktop preview · 0.1.0-alpha
+
+The nested desktop alpha integrates virtual output ownership, layer-shell and a separately restartable shell. Physical outputs, DRM/KMS, session/login integration and general toolkit compatibility remain future milestones. Do not treat nested tests as hardware validation.
+
+
 ## Status
 
 This roadmap is a proposed sequence, not a schedule commitment. Week counts are planning estimates for a focused developer or small team and will change with hardware coverage, contributor availability, and integration complexity.

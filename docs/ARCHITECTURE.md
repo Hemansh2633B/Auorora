@@ -1,5 +1,17 @@
 # Aurora Architecture
 
+## Nested desktop preview · 0.1.0-alpha
+
+```text
+Winit host → calloop + Smithay → one composed GLES canvas
+                   ↕ aurora-core (topology, workspaces, placement)
+      native apps ← Wayland → aurora-shell (panel, background, launcher)
+                                  ↕ private datagrams: requests / snapshots
+                              authoritative compositor
+```
+See [outputs](OUTPUTS.md), [layer ordering](LAYER_SHELL.md) and [control](DESKTOP_SHELL.md). The broader architecture below includes future components.
+
+
 ## 1. Scope and status
 
 Aurora is intended to be a complete Linux desktop environment written primarily in Rust. The design is Wayland-first and uses Smithay as a compositor building-block library.

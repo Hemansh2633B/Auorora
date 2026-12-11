@@ -1,5 +1,10 @@
 # Aurora Compatibility and Platform Support
 
+## Nested desktop preview · 0.1.0-alpha
+
+Nested X11/Wayland host via Winit; automated framebuffer checks use Xvfb + software EGL. `wl_output` v4, integer scale, XDG output and wlr-layer-shell v4 support the nested shell. [Outputs](OUTPUTS.md) are virtual regions, not DRM connectors. No fractional scale, XWayland, suspend/resume, hardware scanout or display-manager session claim.
+
+
 ## 1. Support philosophy
 
 Aurora is Wayland-first. The first target is a Linux user session on Fedora, followed by additional distributions once package dependencies and system integrations are documented.

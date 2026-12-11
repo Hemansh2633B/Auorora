@@ -4,23 +4,17 @@
 
 Aurora is a modular desktop environment for Linux, built around a purpose-built Wayland compositor, a lightweight desktop shell, system integration services, and native utilities.
 
-> **Project status: early implementation (0.0.4 nested prototype)**
->
-> The repository contains a two-crate Rust workspace and a Smithay-based nested compositor. It supports floating, master-stack and monocle layouts on nine persistent workspaces, plus XDG popup trees and interactive move/resize. Press **Super+Space** to change layout and **Super+1–9** to switch workspaces. See [Window management](docs/WINDOW_MANAGEMENT.md) for bindings and a tiling configuration. [Compositor testing](docs/COMPOSITOR_TESTING.md) describes the native-client checks and their framebuffer evidence. This remains an early prototype, not a desktop login session. See [Implementation status](docs/IMPLEMENTATION_STATUS.md) for verification details and limitations.
+## 0.1.0-alpha · nested desktop preview
 
-## Build and run the prototype
-
-On Linux, install stable Rust and the native dependencies documented in [Implementation status](docs/IMPLEMENTATION_STATUS.md). Then run:
+Start Aurora **inside** an existing Linux graphical session as a normal user:
 
 ```sh
-cargo fmt --all -- --check
-cargo check --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo run -p aurora-compositor -- --backend winit
+scripts/run-nested-session.sh --config examples/desktop.toml
 ```
 
-Run Aurora inside an existing X11 or Wayland graphical session. It logs an auto-selected Wayland socket name; set `WAYLAND_DISPLAY` to that name in a second terminal to connect a test client. For repeatable headless validation run `scripts/test-nested-compositor.sh`. This prototype does not include a desktop shell, direct DRM/KMS support, or broad application compatibility. Do not use it as a login session yet.
+This opens one Winit host window containing **two virtual Wayland outputs**, each with a background, panel and independent application layout. Click a workspace number or use **Super+1–9**. **Super+Space** cycles floating/master-stack/monocle. Click **Aurora** or press **Super+D**, type an application name and press Enter. **Super+O** moves the focused window between outputs. Ctrl+C in the starting terminal shuts down the preview. There is no DRM/KMS backend, physical multi-monitor support or login session.
+
+[Setup and client environment](docs/SESSION_STARTUP.md) · [Output model](docs/OUTPUTS.md) · [Layer policy](docs/LAYER_SHELL.md) · [Shell and control](docs/DESKTOP_SHELL.md) · [Measurements](docs/PERFORMANCE.md)
 
 ## Vision
 
@@ -44,7 +38,7 @@ The project is not intended to replace the Linux kernel, graphics drivers, or es
 | Visual direction | Minimal, compact, keyboard-first |
 | Repository license | GPL-3.0 (preserve the existing LICENSE) |
 
-## Main components
+## Project direction (not all implemented)
 
 - **Compositor:** owns the Wayland display, client surfaces, input routing, output management, rendering, focus, and window-management policy.
 - **Desktop shell:** provides the background, panel, launcher, overview, quick settings, and notification presentation as separate Wayland client processes.
@@ -70,7 +64,7 @@ The project is not intended to replace the Linux kernel, graphics drivers, or es
 
 ## Current workspace
 
-The workspace currently contains only `crates/aurora-core` (configuration and pure window-policy types) and `crates/aurora-compositor` (the nested Wayland compositor executable). Future crates remain proposals; see [Architecture — Repository layout](docs/ARCHITECTURE.md#repository-layout).
+The workspace contains `aurora-core` (configuration and pure policy), `aurora-compositor` (Smithay/calloop Winit server) and `aurora-shell` (independent SCTK SHM client).
 
 ## Development principles
 
@@ -99,7 +93,7 @@ The initial target is an idle session with a combined persistent-process proport
 
 - [Smithay v0.7.0 source](https://github.com/Smithay/smithay/tree/v0.7.0) — published upstream release pinned in `crates/aurora-compositor/Cargo.toml`.
 - [Smithay v0.7.0 API documentation](https://docs.rs/smithay/0.7.0/smithay/) — version-matched compositor APIs.
-- [Smithay source archive in this repository](https://github.com/Hemansh2633B/Auorora/blob/main/smithay-master.zip) — the supplied source snapshot identifies upstream commit [`18f064c`](https://github.com/Smithay/smithay/commit/18f064c34da9d5d4aa32f0ba44408e5934f2475c) (2026-12-09). It was opened and consulted as source/reference material; Aurora continues to build against the published v0.7.0 crate, not a vendored copy of this moving-branch snapshot.
+- [Historical upstream research revision](https://github.com/Smithay/smithay/commit/18f064c34da9d5d4aa32f0ba44408e5934f2475c) — not vendored or built.
 - [Smithay Anvil at the archived snapshot](https://github.com/Smithay/smithay/tree/18f064c34da9d5d4aa32f0ba44408e5934f2475c/anvil) — upstream reference compositor consulted for backend and API patterns; Aurora’s window policy is its own.
 - [Smithay Client Toolkit](https://github.com/Smithay/client-toolkit) — utilities for Wayland clients.
 - [SCTK layer-shell documentation](https://docs.rs/smithay-client-toolkit/latest/smithay_client_toolkit/shell/index.html) — desktop surfaces such as panels and backgrounds.

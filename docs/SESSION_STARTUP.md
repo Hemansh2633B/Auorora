@@ -1,0 +1,18 @@
+# Start a nested desktop
+
+In a normal graphical Linux user session, install the native dependencies listed in [Development](DEVELOPMENT.md) and run:
+
+```sh
+scripts/run-nested-session.sh --config examples/desktop.toml
+```
+
+The supervisor builds the locked workspace binaries, creates a **new private subdirectory** under your existing `XDG_RUNTIME_DIR`, resolves the host Wayland socket before changing directories (or uses X11), then starts the compositor and a separate shell on the new display. It prints a command for connecting `weston-terminal` plus the nested runtime/log directory. Copy both environment assignments into the terminal where you launch a test client; changing `WAYLAND_DISPLAY` alone targets the wrong directory. Inspect `compositor.log` and `shell.log` there while the preview is running. Ctrl+C stops both owned children and deletes only the temporary directory. The bare compositor still works without the shell. Do not run as root or install this as a display-manager session.
+
+For unattended checks on Ubuntu use the packages from [CI](../.github/workflows/ci.yml), including `xvfb`, `weston`, `xdotool`, `wayland-protocols`, Python Pillow and Mesa software EGL:
+
+```sh
+PYTHON=/usr/bin/python3 AURORA_IDLE_SECONDS=125 scripts/test-nested-compositor.sh
+PYTHON=/usr/bin/python3 scripts/soak-nested-session.sh   # 1800s idle; max 3600
+```
+
+Set `AURORA_EVIDENCE_DIR` to keep host framebuffer PNGs and `AURORA_TEST_LOG_DIR` for logs. Temporary clients, display sockets and the Xvfb instance are not global services. A compositor restart disconnects ordinary Wayland clients; shell reconnect does not restore those applications.
