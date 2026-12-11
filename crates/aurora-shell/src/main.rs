@@ -97,9 +97,12 @@ fn main() -> Result<()> {
         Some(flag) if flag == "--config" => {
             Config::read(&PathBuf::from(args.next().ok_or("missing config path")?))?
         }
-        None => Config::default(),
+        None => Config::load(None)?,
         _ => return Err("usage: aurora-shell [--config PATH]".into()),
     };
+    if args.next().is_some() {
+        return Err("unexpected shell argument".into());
+    }
     let running = Arc::new(AtomicBool::new(true));
     let wake: Arc<Mutex<Option<LoopSignal>>> = Default::default();
     let r = running.clone();

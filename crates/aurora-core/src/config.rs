@@ -86,6 +86,29 @@ impl Default for ShellConfig {
     }
 }
 impl Config {
+    /// Resolve the same configuration for both session processes. Only an absent
+    /// implicit file falls back to defaults; unreadable/malformed files are errors.
+    pub fn load(explicit: Option<&Path>) -> Result<Self, ConfigError> {
+        use std::path::PathBuf;
+        if let Some(p) = explicit {
+            return Self::read(p);
+        }
+        let dir = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".config")));
+        if let Some(base) = dir {
+            match Self::read(&base.join("aurora/config.toml")) {
+                Err(ConfigError::Read { source, .. })
+                    if source.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    ()
+                }
+                result => return result,
+            }
+        }
+        Ok(Self::default())
+    }
     /// Parse and validate TOML configuration text.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config: Self = toml::from_str(text)?;

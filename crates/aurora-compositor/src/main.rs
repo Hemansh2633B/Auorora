@@ -3,11 +3,11 @@ mod cli;
 mod control;
 mod state;
 
-use std::{error::Error, path::PathBuf};
+use std::error::Error;
 
 use aurora_core::config::Config;
 use clap::Parser;
-use tracing::{info, warn};
+use tracing::info;
 
 fn main() {
     if let Err(error) = run() {
@@ -18,7 +18,10 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = cli::Args::parse();
-    let config = load_config(args.config)?;
+    if smithay::reexports::rustix::process::geteuid().is_root() {
+        return Err("Run Aurora as an unprivileged graphical-session user".into());
+    }
+    let config = Config::load(args.config.as_deref())?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -36,23 +39,4 @@ fn run() -> Result<(), Box<dyn Error>> {
     backend::run_winit(config)?;
     info!("Aurora compositor stopped cleanly");
     Ok(())
-}
-
-fn load_config(path: Option<PathBuf>) -> Result<Config, Box<dyn Error>> {
-    if let Some(path) = path {
-        return Ok(Config::read(&path)?);
-    }
-
-    let config_path = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .map(|base| base.join("aurora/config.toml"));
-
-    if let Some(path) = config_path.filter(|path| path.exists()) {
-        info!(path = %path.display(), "Loading compositor configuration");
-        return Ok(Config::read(&path)?);
-    }
-
-    warn!("No configuration found; using built-in defaults");
-    Ok(Config::default())
 }

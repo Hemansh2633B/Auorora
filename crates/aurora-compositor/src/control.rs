@@ -7,7 +7,10 @@ use smithay::utils::SERIAL_COUNTER;
 use std::{
     cell::RefCell,
     fs, io,
-    os::unix::{fs::PermissionsExt, net::UnixDatagram},
+    os::unix::{
+        fs::{MetadataExt, PermissionsExt},
+        net::UnixDatagram,
+    },
     path::PathBuf,
     rc::Rc,
 };
@@ -31,7 +34,11 @@ impl Control {
         name: &str,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime directory")?);
-        if fs::metadata(&dir)?.permissions().mode() & 0o077 != 0 {
+        let meta = fs::metadata(&dir)?;
+        if !meta.is_dir()
+            || meta.uid() != smithay::reexports::rustix::process::geteuid().as_raw()
+            || meta.permissions().mode() & 0o077 != 0
+        {
             return Err("control requires a private (0700) XDG_RUNTIME_DIR".into());
         }
         let path = dir.join(format!("aurora-control-{name}"));
