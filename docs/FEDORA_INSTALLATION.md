@@ -18,6 +18,10 @@ AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --witho
 
 The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon, Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
 
+## Optional desktop packages (0.3 development)
+
+The base RPM does **not** require the integration packages. The same build produces `aurora-desktop-{config,settings,notifications,portal,xwayland}`. Install desired local RPMs with DNF together with their local `-config` dependency. Settings can show “unavailable” without a Bluetooth adapter, PipeWire or other provider; install `pulseaudio-utils` only to use the optional PipeWire mixer client. Nothing changes system network or power policy on install. The session file is still staged. CI installs and removes all packages on Fedora 44 and uploads unsigned binary artifacts. Keep `.rpm` and `.service` files for the same revision together.
+
 ## Install and remove
 
 ```sh

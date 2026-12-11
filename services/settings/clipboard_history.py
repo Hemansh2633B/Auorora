@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import stat
 
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
+os.environ.setdefault("GSK_RENDERER", "cairo")  # plain text list; avoid a GPU renderer per history window
 from gi.repository import Gdk, Gio, GLib, Gtk
 from profile_client import Preferences
 
@@ -74,7 +76,7 @@ class History(Gtk.Application):
                 fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
                 with os.fdopen(fd, 'rb') as f:
                     st = os.fstat(fd)
-                    if st.st_uid == os.getuid() and st.st_mode & 0o777 == 0o600:
+                    if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o777 == 0o600:
                         data = f.read(4194305)
                         if len(data) <= 4194304:
                             values = json.loads(data)

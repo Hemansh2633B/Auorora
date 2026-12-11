@@ -223,3 +223,7 @@ Each preview release should include:
 - Startup timing.
 - Frame-time percentiles.
 - Test repetitions and known measurement limitations.
+
+## 0.3 isolated desktop soak (development evidence)
+
+[Run 48810021764](https://github.com/Hemansh2633B/Auorora/actions/runs/48810021764), `454fea8`: private Ubuntu/Xvfb software-rendered session, synthetic profile, no physical peripherals or real system services. 128 synchronous Notify requests: median 2.57 ms, p95 10.81 ms (not time-to-photon). After a 125-second idle interval: compositor 104141 KiB PSS / 0.04% CPU; shell 6029 KiB, notifications 22961 KiB, Settings 31255 KiB, file backend 15835 KiB, history 202664 KiB, config daemon 12480 KiB, all 0.00% CPU at displayed precision. These are process samples, not total machine memory. The GTK4 history window was open under software rendering; do not start it on every copy. Scheduler wakeups were unavailable rather than estimated. Not a release-head measurement or a physical desktop benchmark. Repeat with `scripts/soak-desktop-integration.sh` (3 min) or `AURORA_SOAK_SECONDS=1800 scripts/soak-desktop-integration.sh`.

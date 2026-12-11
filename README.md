@@ -1,8 +1,14 @@
 # Aurora
 
+## 0.3 desktop integration · development, not a release
+
+Aurora remains a Rust/Smithay compositor with a separate SCTK shell. Optional desktop clients add [authenticated X11](docs/XWAYLAND.md), [clipboard and drag-and-drop](docs/CLIPBOARD.md), a [notification center](docs/NOTIFICATIONS.md), [file chooser and appearance portals](docs/PORTALS.md), and [Settings](docs/SETTINGS.md). Settings talks to [PipeWire](docs/AUDIO.md), [NetworkManager](docs/NETWORK.md), [BlueZ](docs/BLUETOOTH.md), [UPower and logind](docs/POWER.md); none is reimplemented inside the compositor. See the [service architecture](docs/DBUS_ARCHITECTURE.md) and [tested scope](docs/IMPLEMENTATION_STATUS.md). **No screenshot or ScreenCast grant is implemented.**
+
+Try the distribution-installed optional components on an isolated bus with `aurora-integrated-preview --config /usr/share/aurora/examples/desktop.toml`. See [Fedora packages](docs/FEDORA_INSTALLATION.md). Normal Winit preview and native diagnostics remain available without the integration packages. Use **Super+Shift+D** for a session-only reversible display preview; the display manager entry remains staged.
+
 ## 0.2.0-beta development · experimental native backend
 
-The default is still **Winit**. The optional direct backend uses one seat-managed DRM card, one GBM swapchain per physical output and libinput. It shares the existing Wayland desktop shell and window policy. **No physical GPU/display combination has been validated**; do not replace your working login session. Start with `cargo run --locked -p aurora-compositor -- --backend drm --diagnose` (read-only). See [native backend](docs/NATIVE_BACKEND.md), [Fedora build/install](docs/FEDORA_INSTALLATION.md) and [hardware validation](docs/HARDWARE_VALIDATION.md).
+The default is still **Winit**. The optional direct backend uses one seat-managed DRM card, one GBM swapchain per physical output and libinput. It shares the existing Wayland desktop shell and window policy. **No physical GPU/display combination is release-qualified**; do not replace your working login session. Start with `cargo run --locked -p aurora-compositor -- --backend drm --diagnose` (read-only). See [native backend](docs/NATIVE_BACKEND.md), [Fedora build/install](docs/FEDORA_INSTALLATION.md) and [hardware validation](docs/HARDWARE_VALIDATION.md).
 
 **A minimal, Rust-native Linux desktop environment built around Wayland.**
 

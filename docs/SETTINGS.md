@@ -4,7 +4,7 @@
 
 The only writer provided by Aurora is `org.aurora.Settings1`, activated on the user's session bus. `Read` returns a revision, text and validity. `Apply`/`Reset` require that revision; concurrent stale proposals are rejected. The Rust `aurora-config-check` executable uses exactly the parser and validator linked by the compositor. There is no shell command string or client-supplied filename. V1 is backwards compatible with unversioned beta TOML. Successful writes add the version, save the original bytes to `config.toml.bak`, write mode-0600 temporary files, fsync, rename and fsync the directory. Corrupt input is never silently replaced: explicitly reset to preserve a backup and recover. Unknown keys and future schema versions fail validation. `Changed` carries only the revision. One worker and at most eight requests; a 64 KiB file limit. Editors outside the service do not participate in its transaction lock.
 
-Display apply/revert, live compositor configuration, theming across toolkits and persistent notification/privacy preferences are not yet implemented. The service exposes no privileged device/power method. A session bus is a local-user trust boundary, not isolation from other full-trust processes under the same UID.
+Persistent shell and notification/privacy preferences use the profile service; display previews below are separately authorized by the compositor. No device or power method is available on the profile service. Unconfined processes of the same user are not sandboxed by the user bus.
 
 ## Live display preview
 

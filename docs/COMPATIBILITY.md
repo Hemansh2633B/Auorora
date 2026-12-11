@@ -1,5 +1,10 @@
 # Aurora Compatibility and Platform Support
 
+## 0.3 application evidence
+
+The automated GTK fixtures exchange text and primary selections on native Wayland. Separate GTK/X11 fixtures target an authenticated rootless Xwayland display. libnotify (`notify-send`) and a GIO portal test client exercise actual desktop services. Tests do not certify general GTK, Qt, Electron, browsers, games, arbitrary MIME types or all X11 INCR transfers. `pactl` tests use a virtual PipeWire sink; NetworkManager/BlueZ/UPower use disposable mock buses, not personal devices. See [integration status](IMPLEMENTATION_STATUS.md).
+
+
 ## Native status by evidence tier
 
 **Tested under Xvfb:** the Winit preview, two virtual outputs, real shell and real clients. **Built and policy-tested in CI:** the experimental single-GPU KMS/GLES/libinput backend. **Physical Fedora systems:** none qualified. libseat abstracts logind/seatd but no physical pause/resume, monitor, input or GPU/driver compatibility is asserted. No fractional scaling, touchscreen gestures, hardware direct scanout or cross-GPU import. [XWayland investigation](XWAYLAND.md) and [test matrix](HARDWARE_VALIDATION.md).

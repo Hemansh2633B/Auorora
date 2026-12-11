@@ -1,6 +1,6 @@
 # Hardware validation record
 
-**Physical runs: none recorded. Supported GPU/display combinations: none claimed.** CI runs nested X11 on Xvfb/llvmpipe and compiles the native path; it does not open physical displays. The development sandbox has no `/dev/dri` or `/dev/input`. Do not mark the physical tier complete from a build, socket, `wl_output` advertisement or a passing unit test.
+**0.2 beta: one user-reported successful Fedora native session**, AMD `amdgpu` on a laptop with built-in eDP at advertised 1366×768. No individual VT/suspend/hotplug check, exact commit, log bundle or performance result was supplied. **No driver qualification and no 0.3 hardware validation claimed.** CI runs nested X11 on Xvfb/llvmpipe and compiles the native path; it does not open physical displays. The development sandbox has no `/dev/dri` or `/dev/input`. Do not mark the physical tier complete from a build, socket, `wl_output` advertisement or a passing unit test.
 
 ## Opt in on a disposable test login
 
