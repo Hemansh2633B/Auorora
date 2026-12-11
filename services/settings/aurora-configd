@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import stat
 import subprocess
-import tempfile
 import tomllib
 
 
@@ -18,6 +17,7 @@ LIMIT = 65536
 XML = '''<node><interface name="org.aurora.Settings1">
 <method name="Read"><arg type="s" direction="out"/><arg type="s" direction="out"/><arg type="b" direction="out"/></method>
 <method name="Apply"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
+<method name="RestoreBackup"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
 <method name="Reset"><arg type="s" direction="in"/><arg type="s" direction="out"/></method>
 <signal name="Changed"><arg type="s"/></signal></interface></node>'''
 
@@ -28,9 +28,9 @@ class Store:
         self.path = directory / 'config.toml'
         self.checker = checker
 
-    def load(self):
+    def load(self, path=None):
         try:
-            fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            fd = os.open(self.path if path is None else path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except FileNotFoundError:
             return None
         with os.fdopen(fd, 'rb') as f:
@@ -52,7 +52,11 @@ class Store:
 
     def write(self, path, data):
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.directory, prefix='.aurora-')
+        # One reserved staging name under the profile lock. A killed writer
+        # cannot leave an accumulating set of temporary files. Never follow it.
+        tmp = self.directory / '.aurora-profile.pending'
+        tmp.unlink(missing_ok=True)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
             with os.fdopen(fd, 'wb') as f:
                 f.write(data)
@@ -98,6 +102,15 @@ class Store:
             return '(ssb)', (rev, (old if old is not None and ok else DEFAULT).decode(), ok)
         if rev != args[0]:
             raise ValueError('Configuration changed: reload before saving')
+        if method == 'RestoreBackup':
+            backup = self.load(self.directory / 'config.toml.bak')
+            if backup is None or not self.valid(backup):
+                raise ValueError('No valid profile backup to restore')
+            if old != backup:
+                if old is not None:
+                    self.write(self.directory / 'config.toml.before-restore', old)
+                self.write(self.path, backup)
+            return '(s)', (self.revision(backup),)
         proposal = DEFAULT if method == 'Reset' else args[1].encode()
         if len(proposal) > LIMIT or not self.valid(proposal):
             raise ValueError('Configuration rejected by Aurora schema')

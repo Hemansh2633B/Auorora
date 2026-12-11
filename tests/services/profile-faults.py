@@ -31,6 +31,25 @@ class Faults(unittest.TestCase):
             self.assertEqual(self.store.path.read_bytes(), self.old)
             self.assertFalse(list(self.store.directory.glob('.aurora-*')))
 
+    def test_process_loss_before_replace(self):
+        # Exit after staging and its file fsync; no Python finally/cleanup runs.
+        pid=os.fork()
+        if pid==0:
+            rename=os.replace
+            def interrupt(src,dst):
+                if dst==self.store.path: os._exit(73)
+                rename(src,dst)
+            with patch('os.replace',side_effect=interrupt):
+                self.store.transaction('Reset',(self.rev,))
+            os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(pid,0)[1]),73)
+        self.assertEqual(self.store.load(),self.old)
+        self.assertEqual(self.store.path.with_suffix('.toml.bak').read_bytes(),self.old)
+        self.store.transaction('Reset',(self.rev,))
+        self.assertFalse((self.store.directory/'.aurora-profile.pending').exists())
+        self.store.transaction('RestoreBackup',(self.store.revision(self.store.load()),))
+        self.assertEqual(self.store.load(),self.old)
+
     def test_migration_limit(self):
         with self.assertRaises(ValueError):
             self.store.transaction('Apply', (self.rev, '#' * module['LIMIT']))

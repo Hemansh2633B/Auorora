@@ -129,7 +129,7 @@ class Settings:
         buttons = Gtk.Box(spacing=6)
         root.add(buttons)
         self.buttons = []
-        for title, cb in [('Reload profile', self.read), ('Save for next login', self.save), ('Reset profile', self.reset)]:
+        for title, cb in [('Reload profile', self.read), ('Save for next login', self.save), ('Reset profile', self.reset), ('Restore backup', lambda: self.reset(restore=True))]:
             button = Gtk.Button(label=title)
             button.connect('clicked', lambda _, cb=cb: cb())
             self.buttons.append(button)
@@ -201,16 +201,17 @@ class Settings:
                 section[key] = get()
         self.call('Apply', GLib.Variant('(ss)', (self.rev, tomlkit.dumps(doc))), lambda _: self.read())
 
-    def reset(self):
+    def reset(self, restore=False):
         if self.rev is None:
             return
         dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
-                                   text='Back up the current profile and reset to defaults?')
-        dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, '_Reset', Gtk.ResponseType.OK)
+                                   text=('Restore the last validated backup? The current file will be kept separately.' if restore else 'Back up the current profile and reset to defaults?'))
+        dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, '_Restore' if restore else '_Reset', Gtk.ResponseType.OK)
+        dialog.set_default_response(Gtk.ResponseType.CANCEL)
         answer = dialog.run()
         dialog.destroy()
         if answer == Gtk.ResponseType.OK:
-            self.call('Reset', GLib.Variant('(s)', (self.rev,)), lambda _: self.read())
+            self.call('RestoreBackup' if restore else 'Reset', GLib.Variant('(s)', (self.rev,)), lambda _: self.read())
 
 
 if __name__ == '__main__':
