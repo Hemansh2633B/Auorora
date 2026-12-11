@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."; umask 077
+python3 tests/services/profile-faults.py
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 cargo build --locked -p aurora-core --bin aurora-config-check
 export XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data
