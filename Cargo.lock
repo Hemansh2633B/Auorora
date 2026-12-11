@@ -135,7 +135,7 @@ checksum = "628d228f918ac3b82fe590352cc719d30664a0c13ca3a60266fe02c7132d480a"
 
 [[package]]
 name = "aurora-compositor"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aurora-core",
  "calloop 0.14.5",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
