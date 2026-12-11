@@ -54,7 +54,7 @@ pub enum WindowState {
     Configured,
     /// Explicit null-buffer commit; remapping requires another handshake.
     Unmapped,
-    /// Mapped and visible but not focused.
+    /// Mapped and visible; focus is tracked independently.
     Mapped,
 }
 
@@ -197,6 +197,19 @@ impl WindowManager {
         Ok(())
     }
 
+    /// Keep each surface reachable after a host output resize, without pretending its
+    /// client-owned buffer shrank or changing the stack.
+    pub fn constrain_origins(&mut self, output: (u32, u32)) {
+        for window in &mut self.windows {
+            let rect = &mut window.geometry;
+            let edge = |length: u32, content| {
+                i32::try_from(length.saturating_sub(content)).unwrap_or(i32::MAX)
+            };
+            rect.x = rect.x.clamp(0, edge(output.0, rect.width));
+            rect.y = rect.y.clamp(0, edge(output.1, rect.height));
+        }
+    }
+
     /// Return the currently focused window, if any.
     #[must_use]
     pub const fn focused(&self) -> Option<WindowId> {
@@ -279,6 +292,45 @@ mod tests {
         manager.close(first).unwrap();
         assert_eq!(manager.focused(), None);
         assert_eq!(manager.get(first), Err(WindowError::UnknownWindow));
+    }
+
+    #[test]
+    fn remap_reuses_identity_but_replacement_does_not() {
+        let mut manager = WindowManager::new(1);
+        let id = manager.create(Rect::default()).unwrap();
+        assert_eq!(manager.get(id).unwrap().0, WindowState::Created);
+        manager.configure(id).unwrap();
+        assert_eq!(manager.get(id).unwrap().0, WindowState::Configured);
+        assert_eq!(manager.focus(id), Err(WindowError::InvalidTransition));
+        manager.map(id).unwrap();
+        manager.unmap(id).unwrap();
+        assert!(manager.visible().next().is_none());
+        manager.configure(id).unwrap();
+        manager.map(id).unwrap();
+        let geometry = Rect {
+            x: 70,
+            y: 80,
+            width: 50,
+            height: 120,
+        };
+        manager.set_geometry(id, geometry).unwrap();
+        manager.constrain_origins((100, 100));
+        assert_eq!(
+            manager.get(id).unwrap().1,
+            Rect {
+                x: 50,
+                y: 0,
+                ..geometry
+            }
+        );
+        manager.close(id).unwrap();
+        let replacement = manager.create(geometry).unwrap();
+        assert_ne!(id, replacement);
+        assert_eq!(manager.close(id), Err(WindowError::UnknownWindow));
+        assert_eq!(
+            manager.set_geometry(id, geometry),
+            Err(WindowError::UnknownWindow)
+        );
     }
 
     #[test]

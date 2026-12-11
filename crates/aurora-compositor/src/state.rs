@@ -25,7 +25,7 @@ use smithay::{
     reexports::wayland_server::{
         backend::{ClientData, ClientId, DisconnectReason},
         protocol::{wl_buffer, wl_surface::WlSurface},
-        Client, DisplayHandle,
+        Client, DisplayHandle, Resource,
     },
     utils::{Logical, Point, Serial, Transform, SERIAL_COUNTER},
     wayland::{
@@ -80,6 +80,7 @@ pub struct AppState {
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
     pointer_time: Option<u32>,
+    pointer_target: Option<PointerTarget>,
     suppressed_close_key: Option<Keycode>,
     pub config: Config,
     pub running: Arc<AtomicBool>,
@@ -142,6 +143,7 @@ impl AppState {
             windows: WindowManager::new(config.max_windows),
             roles: HashMap::new(),
             pointer_time: None,
+            pointer_target: None,
             suppressed_close_key: None,
             config,
             running,
@@ -265,6 +267,7 @@ impl AppState {
 
     fn motion(&mut self, location: Point<f64, Logical>, serial: Serial, time: u32) {
         let focus = self.hit_test(location).map(|(_, target)| target);
+        self.pointer_target.clone_from(&focus);
         let pointer = self.pointer.clone();
         pointer.motion(
             self,
@@ -278,13 +281,13 @@ impl AppState {
         pointer.frame(self);
     }
 
-    fn refresh_pointer(&mut self) {
+    pub fn refresh_pointer(&mut self) {
         if let Some(time) = self.pointer_time {
-            self.motion(
-                self.pointer.current_location(),
-                SERIAL_COUNTER.next_serial(),
-                time,
-            );
+            let location = self.pointer.current_location();
+            if self.hit_test(location).map(|(_, target)| target) == self.pointer_target {
+                return;
+            }
+            self.motion(location, SERIAL_COUNTER.next_serial(), time);
         }
     }
 
@@ -333,8 +336,10 @@ impl AppState {
             let previous = self.windows.focused();
             self.windows.close(id).expect("registered window");
             self.roles.remove(&id);
+            if surface.is_alive() {
+                self.output.leave(surface);
+            }
             self.sync_focus(previous, SERIAL_COUNTER.next_serial());
-            self.refresh_pointer();
             self.dirty = true;
         }
     }
@@ -351,6 +356,8 @@ impl AppState {
         self.output
             .change_current_state(Some(mode), None, None, None);
         self.output.set_preferred(mode);
+        self.windows
+            .constrain_origins((size.0 as u32, size.1 as u32));
         self.dirty = true;
     }
 
@@ -390,15 +397,12 @@ impl CompositorHandler for AppState {
         let size = with_renderer_surface_state(surface, |s| s.surface_size()).flatten();
         match (size, state) {
             (Some(size), WindowState::Configured | WindowState::Mapped) => {
-                let changed = (rect.width, rect.height) != (size.w as u32, size.h as u32);
                 rect.width = size.w as u32;
                 rect.height = size.h as u32;
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
                     self.windows.map(id).unwrap();
                     self.output.enter(surface);
-                } else if !changed {
-                    return;
                 }
             }
             (None, WindowState::Mapped) => {
@@ -423,7 +427,6 @@ impl CompositorHandler for AppState {
             _ => return,
         }
         self.sync_focus(previous, SERIAL_COUNTER.next_serial());
-        self.refresh_pointer();
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {
@@ -534,24 +537,3 @@ delegate_shm!(AppState);
 delegate_xdg_shell!(AppState);
 delegate_seat!(AppState);
 delegate_output!(AppState);
-
-/// Complete pending frame callbacks for a surface tree after rendering.
-pub fn send_frame_callbacks(surface: &WlSurface, time: u32) {
-    smithay::wayland::compositor::with_surface_tree_downward(
-        surface,
-        (),
-        |_, _, &()| smithay::wayland::compositor::TraversalAction::DoChildren(()),
-        |_surface, states, &()| {
-            for callback in states
-                .cached_state
-                .get::<smithay::wayland::compositor::SurfaceAttributes>()
-                .current()
-                .frame_callbacks
-                .drain(..)
-            {
-                callback.done(time);
-            }
-        },
-        |_, _, &()| true,
-    );
-}

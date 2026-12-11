@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     error::Error,
     sync::atomic::Ordering,
     time::{Duration, Instant},
@@ -12,7 +13,7 @@ use smithay::{
         renderer::{
             element::{
                 surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
-                Kind,
+                Element, Id, Kind,
             },
             gles::GlesRenderer,
             utils::draw_render_elements,
@@ -20,6 +21,7 @@ use smithay::{
         },
         winit::{self, WinitEvent},
     },
+    desktop::utils::send_frames_surface_tree,
     reexports::wayland_server::Display,
     utils::{Rectangle, Transform},
     wayland::socket::ListeningSocketSource,
@@ -28,7 +30,7 @@ use tracing::{error, info, warn};
 
 use crate::{
     backend::running_flag,
-    state::{send_frame_callbacks, AppState, ClientState},
+    state::{AppState, ClientState},
 };
 
 /// Run the nested compositor. Socket and event-loop sources are RAII-owned and removed on exit.
@@ -89,6 +91,8 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     );
 
     let started = Instant::now();
+    let interval = Duration::from_nanos(1_000_000_000 / 60);
+    let mut next_frame = started;
     while state.running.load(Ordering::Relaxed) {
         match winit.dispatch_new_events(|event| match event {
             WinitEvent::Resized { size, .. } => state.resize_output((size.w, size.h)),
@@ -108,10 +112,22 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             break;
         }
 
-        event_loop.dispatch(Some(Duration::from_millis(16)), &mut state)?;
+        let wait = if state.dirty && backend.window_size().w > 0 && backend.window_size().h > 0 {
+            next_frame
+                .saturating_duration_since(Instant::now())
+                .min(interval)
+        } else {
+            interval
+        };
+        event_loop.dispatch(Some(wait), &mut state)?;
         state.cleanup_surfaces();
 
         if state.dirty {
+            state.refresh_pointer();
+        }
+        let size = backend.window_size();
+        if state.dirty && Instant::now() >= next_frame && size.w > 0 && size.h > 0 {
+            next_frame = Instant::now() + interval;
             render_frame(&mut backend, &state, started.elapsed())?;
             state.dirty = false;
         }
@@ -130,7 +146,7 @@ fn render_frame(
     let size = backend.window_size();
     let damage = Rectangle::from_size(size);
 
-    {
+    let submitted: HashSet<Id> = {
         let (renderer, mut framebuffer) = backend.bind().map_err(|error| error.to_string())?;
         let mut elements: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = Vec::new();
         for (_, surface, placement) in state.scene() {
@@ -153,14 +169,27 @@ fn render_frame(
         draw_render_elements(&mut frame, 1.0, &elements, &[damage])
             .map_err(|error| error.to_string())?;
         let _ = frame.finish().map_err(|error| error.to_string())?;
-    }
+        elements
+            .iter()
+            .map(|element| element.id().clone())
+            .collect()
+    };
 
     backend
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
-    let frame_time = elapsed.as_millis() as u32;
     for (_, surface, _) in state.scene() {
-        send_frame_callbacks(surface.wl_surface(), frame_time);
+        send_frames_surface_tree(
+            surface.wl_surface(),
+            &state.output,
+            elapsed,
+            None,
+            |s, _| {
+                submitted
+                    .contains(&Id::from(s))
+                    .then(|| state.output.clone())
+            },
+        );
     }
     Ok(())
 }
