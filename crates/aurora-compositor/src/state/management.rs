@@ -67,16 +67,31 @@ impl AppState {
         self.layout_dirty = true;
         self.dirty = true;
         self.sync_focus(old, serial);
+        self.refresh_pointer();
     }
-    pub fn flush_layout(&mut self) {
+    pub(super) fn prepare_layout(&mut self) {
         if !std::mem::take(&mut self.layout_dirty) {
             return;
         }
         let size = self.output_size();
         for (id, r) in self.windows.reflow(size) {
+            self.roles.get_mut(&id).unwrap().layout_goal = Some(r);
+            self.reactive_popups(self.roles[&id].top.wl_surface());
+        }
+    }
+    pub fn flush_layout(&mut self) {
+        self.prepare_layout();
+        for (&id, role) in &mut self.roles {
+            if self.windows.owner(id).unwrap() != self.windows.active() {
+                continue;
+            }
+            let Some(r) = role.layout_goal.take() else {
+                continue;
+            };
+            let tiled = self.windows.slot(id).unwrap().is_some();
             let placement = self.windows.placement_mut(id).unwrap();
             if placement.requested.floating() {
-                let top = &self.roles[&id].top;
+                let top = &role.top;
                 let size = with_states(top.wl_surface(), |s| {
                     let mut cached = s.cached_state.get::<SurfaceCachedState>();
                     let s = cached.current();
@@ -90,9 +105,11 @@ impl AppState {
                         dimension(r.height, s.min_size.h, s.max_size.h),
                     )
                 });
-                top.with_pending_state(|s| s.size = Some(size.into()));
+                top.with_pending_state(|s| {
+                    interaction::set_tile_flags(s, tiled);
+                    s.size = Some(size.into())
+                });
                 let serial = top.send_pending_configure();
-                let role = self.roles.get_mut(&id).unwrap();
                 if serial.is_some() {
                     role.layout_serial = serial;
                 } else if role.layout_serial.is_none() {
@@ -101,7 +118,6 @@ impl AppState {
             } else {
                 placement.set_restore(r);
             }
-            self.reactive_popups(self.roles[&id].top.wl_surface());
         }
     }
     pub fn clip(&self, id: WindowId, surface: &WlSurface) -> Option<Rect> {

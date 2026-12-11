@@ -49,6 +49,16 @@ pub(super) fn committed_geometry(role: &mut Role, placement: &mut Placement, rec
     }
     rect
 }
+pub(super) fn set_tile_flags(s: &mut ToplevelState, tiled: bool) {
+    use xdg_toplevel::State::*;
+    for edge in [TiledLeft, TiledRight, TiledTop, TiledBottom] {
+        if tiled {
+            s.states.set(edge);
+        } else {
+            s.states.unset(edge);
+        }
+    }
+}
 pub(super) fn set_mode_flags(s: &mut ToplevelState, m: Modes) {
     for (flag, on) in [
         (xdg_toplevel::State::Fullscreen, m.fullscreen),
@@ -112,6 +122,7 @@ impl AppState {
         {
             top.with_pending_state(|s| {
                 set_mode_flags(s, mode);
+                set_tile_flags(s, mode.floating() && slot.is_some());
                 s.size = Some((target.width as i32, target.height as i32).into());
             });
             top.send_configure();

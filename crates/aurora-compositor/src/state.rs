@@ -71,6 +71,7 @@ struct Role {
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
     layout_serial: Option<Serial>,
+    layout_goal: Option<Rect>,
     resize: Option<interaction::ResizeAnchor>,
 }
 
@@ -414,6 +415,7 @@ impl AppState {
             self.cancel_popup_grab();
             self.input_token = None;
         }
+        self.prepare_layout();
         if previous == current {
             return;
         }
@@ -448,6 +450,7 @@ impl AppState {
                 && self.roles[&id].resize.is_none()
                 && self.windows.slot(id).unwrap().is_none()
                 && self.roles[&id].layout_serial.is_none()
+                && self.roles[&id].layout_goal.is_none()
             {
                 state.size = None;
             }
@@ -619,6 +622,7 @@ impl CompositorHandler for AppState {
             }
             (None, WindowState::Mapped) => {
                 role.resize = None;
+                role.layout_goal = None;
                 role.layout_serial = None;
                 self.layout_dirty = true;
                 self.windows.unmap(id).unwrap();
@@ -686,6 +690,7 @@ impl XdgShellHandler for AppState {
                         top: surface,
                         initial_serial: None,
                         layout_serial: None,
+                        layout_goal: None,
                         resize: None,
                     },
                 );
