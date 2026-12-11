@@ -67,7 +67,7 @@ subprocess.run(['xdotool', 'key', 'ctrl+l'], check=True)
 subprocess.run(['xdotool', 'type', str(path)], check=True)
 subprocess.run(['xdotool', 'key', 'Return'], check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
-assert code == 0 and values['uris'] == [path.as_uri()]
+assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
 try:
     outward(backend, root, 'org.freedesktop.impl.portal.FileChooser', 'OpenFile',
             GLib.Variant('(osssa{sv})', (handle, 'forged.app', '', 'Fake', {})))

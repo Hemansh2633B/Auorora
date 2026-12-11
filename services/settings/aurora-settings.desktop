@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Aurora Settings
+Comment=Edit your Aurora profile and manage system devices
+Type=Application
+Exec=aurora-settings
+Icon=preferences-system
+OnlyShowIn=Aurora;
+Categories=Settings;

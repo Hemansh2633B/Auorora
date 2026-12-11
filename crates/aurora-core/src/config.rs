@@ -9,6 +9,8 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    /// Missing in beta profiles; version one is backwards compatible.
+    pub schema_version: u16,
     pub native: crate::native::Native,
     pub xwayland: bool,
     pub outputs: OutputConfig,
@@ -26,6 +28,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            schema_version: 1,
             xwayland: false,
             native: Default::default(),
             outputs: Default::default(),
@@ -128,6 +131,9 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.schema_version != 1 {
+            return Err(ConfigError::InvalidValue("unsupported configuration schema"));
+        }
         if self.xwayland {
             return Err(ConfigError::InvalidValue(
                 "XWayland is disabled until an XWM adapter and selection bridge have been tested",

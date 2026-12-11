@@ -1,0 +1,158 @@
+#!/usr/bin/python3
+"""An ordinary GTK client. Profile edits are proposals; no direct display/device access."""
+import platform
+import gi
+import tomlkit
+
+gi.require_version('Gtk', '3.0')
+from gi.repository import Gio, GLib, Gtk
+import providers
+
+NAME = 'org.aurora.Settings1'
+PATH = '/org/aurora/Settings1'
+
+
+class Settings:
+    def __init__(self):
+        self.window = Gtk.Window(title='Aurora Settings')
+        self.window.set_default_size(640, 490)
+        self.window.connect('destroy', Gtk.main_quit)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
+        self.window.add(root)
+        tabs = Gtk.Notebook(scrollable=True)
+        root.pack_start(tabs, True, True, 0)
+        self.pages = {}
+        for name in ('Appearance', 'Keyboard', 'Mouse', 'Windows', 'Displays', 'Network', 'Bluetooth', 'Power', 'About'):
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
+            scroll = Gtk.ScrolledWindow()
+            scroll.add(page)
+            tabs.append_page(scroll, Gtk.Label(label=name))
+            self.pages[name] = page
+        self.inputs = []
+        def field(page, title, table, key, default, low=None, high=None):
+            row = Gtk.Box(spacing=8)
+            row.pack_start(Gtk.Label(label=title, xalign=0), True, True, 0)
+            if low is not None:
+                widget = Gtk.SpinButton.new_with_range(low, high, 1)
+                get, put = widget.get_value_as_int, widget.set_value
+            else:
+                widget = Gtk.Entry(max_length=128)
+                get, put = widget.get_text, widget.set_text
+            self.inputs.append((table.split('.'), key, default, get, put))
+            row.add(widget)
+            self.pages[page].add(row)
+        field('Appearance', 'Panel height', 'shell', 'panel_height', 36, 24, 64)
+        field('Keyboard', 'XKB layout', 'native.input', 'xkb_layout', '')
+        field('Keyboard', 'XKB variant', 'native.input', 'xkb_variant', '')
+        field('Keyboard', 'XKB options', 'native.input', 'xkb_options', '')
+        field('Keyboard', 'Repeat rate', 'native.input', 'repeat_rate', 25, 0, 100)
+        field('Keyboard', 'Repeat delay (ms)', 'native.input', 'repeat_delay', 600, 100, 2000)
+        field('Mouse', 'Cursor theme', 'native.input', 'cursor_theme', 'default')
+        field('Mouse', 'Cursor size', 'native.input', 'cursor_size', 24, 8, 128)
+        field('Windows', 'Inner gap', 'window_management', 'inner_gap', 8, 0, 128)
+        field('Windows', 'Outer gap', 'window_management', 'outer_gap', 12, 0, 128)
+        display = self.window.get_display()
+        def monitors(*_):
+            page = self.pages['Displays']
+            for child in page.get_children():
+                child.destroy()
+            for i in range(display.get_n_monitors()):
+                monitor = display.get_monitor(i)
+                g = monitor.get_geometry()
+                page.add(Gtk.Label(xalign=0, label=f'{monitor.get_model() or "Output"}: {g.width}×{g.height} logical, '
+                                   f'({g.x}, {g.y}), scale {monitor.get_scale_factor()}'))
+            page.show_all()
+        monitors()
+        display.connect('monitor-added', monitors)
+        display.connect('monitor-removed', monitors)
+        self.providers = providers.attach(self.pages)
+        self.pages['About'].add(Gtk.Label(xalign=0, wrap=True, label='Aurora · 0.3 development\nKernel ' +
+            platform.release() + '\nNative DRM session: experimental. No qualified driver list.\n'
+            'Display properties are reported by the client toolkit. No live modesetting from Settings.'))
+        self.note = Gtk.Label(xalign=0, wrap=True, label='Connecting to profile service…')
+        root.add(self.note)
+        buttons = Gtk.Box(spacing=6)
+        root.add(buttons)
+        self.buttons = []
+        for title, cb in [('Reload profile', self.read), ('Save for next login', self.save), ('Reset profile', self.reset)]:
+            button = Gtk.Button(label=title)
+            button.connect('clicked', lambda _, cb=cb: cb())
+            self.buttons.append(button)
+            buttons.add(button)
+        self.rev = None
+        self.bus = None
+        self.busy = False
+        self.window.show_all()
+        Gio.bus_get(Gio.BusType.SESSION, None, self.connected)
+
+    def connected(self, _, result):
+        try:
+            self.bus = Gio.bus_get_finish(result)
+        except GLib.Error:
+            self.note.set_text('Session bus unavailable')
+            return
+        self.bus.signal_subscribe(NAME, NAME, 'Changed', PATH, None, Gio.DBusSignalFlags.NONE,
+                                  self.changed, None)
+        self.read()
+
+    def changed(self, bus, sender, path, iface, method, params, _):
+        if self.rev != params.unpack()[0]:
+            self.note.set_text('Profile changed. Reload before making another edit.')
+
+    def call(self, method, params, success):
+        if not self.bus or self.busy:
+            return
+        self.busy = True
+        def reply(bus, result):
+            self.busy = False
+            try:
+                success(bus.call_finish(result).unpack())
+            except GLib.Error as e:
+                self.note.set_text('Request failed: ' + (Gio.DBusError.get_remote_error(e) or 'Service unavailable'))
+        self.bus.call(NAME, PATH, NAME, method, params, None, Gio.DBusCallFlags.NONE, 5000, None, reply)
+
+    def read(self):
+        def loaded(values):
+            self.rev, text, ok = values
+            self.doc = tomlkit.parse(text)
+            self.original = []
+            for table, key, default, get, put in self.inputs:
+                section = self.doc
+                for path in table:
+                    section = section.get(path, {})
+                put(section.get(key, default))
+                self.original.append(get())
+            self.buttons[1].set_sensitive(ok)
+            self.note.set_text('Per-user profile · takes effect at next startup (unless --config overrides it).'
+                               if ok else 'Invalid profile. Reset to back it up and restore defaults.')
+        self.call('Read', None, loaded)
+
+    def save(self):
+        if self.rev is None:
+            return
+        doc = tomlkit.parse(tomlkit.dumps(self.doc))
+        for old, (table, key, _, get, _) in zip(self.original, self.inputs):
+            if old != get():
+                section = doc
+                for path in table:
+                    if path not in section:
+                        section[path] = tomlkit.table()
+                    section = section[path]
+                section[key] = get()
+        self.call('Apply', GLib.Variant('(ss)', (self.rev, tomlkit.dumps(doc))), lambda _: self.read())
+
+    def reset(self):
+        if self.rev is None:
+            return
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                   text='Back up the current profile and reset to defaults?')
+        dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, '_Reset', Gtk.ResponseType.OK)
+        answer = dialog.run()
+        dialog.destroy()
+        if answer == Gtk.ResponseType.OK:
+            self.call('Reset', GLib.Variant('(s)', (self.rev,)), lambda _: self.read())
+
+
+if __name__ == '__main__':
+    app = Settings()
+    Gtk.main()

@@ -33,6 +33,13 @@ Requires:       python3-gobject gtk3 gtk-layer-shell glib2
 %description notifications
 User-session notification service with bounded, memory-only history.
 
+%package settings
+Summary:        Per-user Aurora settings and system device controls
+Requires:       python3-gobject gtk3 python3-tomlkit
+
+%description settings
+Unprivileged graphical settings, a serialized profile service and shared Rust validator.
+
 %prep
 %autosetup -n aurora-%{upstream} -a 1
 mkdir -p .cargo
@@ -51,6 +58,14 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
+install -Dm755 services/settings/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
+install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
+install -Dm644 services/settings/providers.py %{buildroot}%{_libexecdir}/aurora/providers.py
+mkdir -p %{buildroot}%{_bindir}
+ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
+install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
+install -Dm644 services/settings/*.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
 install -Dm755 services/notifications/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
 install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
 install -Dm755 services/portal/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
@@ -99,3 +114,12 @@ target/release/aurora-compositor --backend winit --diagnose
 %license LICENSE
 %{_libexecdir}/aurora-notifications
 %{_datadir}/applications/aurora-notifications.desktop
+
+%files settings
+%license LICENSE
+%{_libexecdir}/aurora-config-check
+%{_libexecdir}/aurora-configd
+%{_libexecdir}/aurora/
+%{_bindir}/aurora-settings
+%{_datadir}/applications/aurora-settings.desktop
+%{_datadir}/dbus-1/services/org.aurora.Settings1.service
