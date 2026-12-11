@@ -134,6 +134,19 @@ def scenario(stack, restart):
     if status != 0:
         raise RuntimeError(f'pattern exit {status}: {log.read_text()[-1000:]}')
     until('destroyed window erased', lambda: not pixels(45, 45, pink), aurora)
+    if not restart:
+        env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
+        probe = Path(__file__).with_name('gtk_selection.py')
+        owner, owner_log = start(stack, 'gtk3-copy', [sys.executable, probe, 'owner'], env)
+        until('GTK3 owner has keyboard focus', lambda: 'owner focused' in owner_log.read_text(), owner)
+        sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
+        until('GTK3 published both selections', lambda: 'published' in owner_log.read_text(), owner)
+        reader, reader_log = start(stack, 'gtk4-paste', [sys.executable, probe, 'reader'], env)
+        until('GTK4 reader has keyboard focus', lambda: 'reader focused' in reader_log.read_text(), reader)
+        sp.run(['xdotool', 'key', 'a'], check=True, timeout=5)
+        assert reader.wait(timeout=12) == 0 and 'both verified' in reader_log.read_text()
+        owner.terminate()
+        owner.wait(timeout=5)
     if restart:
         ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
         until('ephemeral client frame', lambda: b'frame\n' in transient_log.read_bytes(), ephemeral)

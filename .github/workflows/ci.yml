@@ -25,7 +25,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri python3-pil
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri python3-pil python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:

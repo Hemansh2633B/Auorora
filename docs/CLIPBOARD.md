@@ -1,0 +1,7 @@
+# Wayland data transfer
+
+Both backends create `wl_data_device_manager` and `zwp_primary_selection_device_manager_v1` on the compositor display. A keyboard focus change updates the destination client for both selections, including `None` when the seat loses focus. The two selections have independent owners. Smithay 0.7.0 routes offers and receive fds: the source writes to the destination's fd, not to compositor memory. Nothing archives or logs the payload. Source exit is not clipboard persistence.
+
+The upstream set-selection delegates check **client keyboard focus**, not freshness of the supplied serial. Pointer drag initiation uses Smithay's implicit grab serial check; action negotiation and delivery use its client DnD grab. This does not implement a drag icon renderer. No data-control global is published: it would allow watching selections outside normal focus. Shell IPC has no clipboard command. History, sensitive-content detection, persistence, X11 selection bridging, and DnD validation are outstanding.
+
+`scripts/test-nested-compositor.sh` includes a GTK 3 source and a separate GTK 4 destination forced to Wayland. A real key event publishes a multi-megabyte UTF-8 clipboard and different primary text. After keyboard focus moves, the destination requests both asynchronously and compares them without logging either text. On Ubuntu the test needs `python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0` in addition to the nested suite prerequisites.

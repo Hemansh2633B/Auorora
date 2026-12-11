@@ -3,6 +3,7 @@ mod layers;
 mod management;
 mod outputs;
 mod popup;
+mod selection;
 use aurora_core::output::{OutputId, Topology};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 pub type Scene = (
@@ -52,6 +53,10 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{with_states, CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
+        selection::{
+            data_device::{set_data_device_focus, DataDeviceState},
+            primary_selection::{set_primary_focus, PrimarySelectionState},
+        },
         shell::xdg::{
             Configure, PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface,
             XdgShellHandler, XdgShellState,
@@ -96,6 +101,8 @@ pub struct AppState {
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
+    data_device: DataDeviceState,
+    primary_selection: PrimarySelectionState,
     pub seat_state: SeatState<Self>,
     pub seat: Seat<Self>,
     popups: PopupManager,
@@ -178,6 +185,8 @@ impl AppState {
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            data_device: DataDeviceState::new::<Self>(&display_handle),
+            primary_selection: PrimarySelectionState::new::<Self>(&display_handle),
             display_handle,
             compositor_state,
             xdg_shell_state,
@@ -945,7 +954,12 @@ impl SeatHandler for AppState {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
+    fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&WlSurface>) {
+        let dh = &self.display_handle;
+        let client = focused.and_then(|surface| dh.get_client(surface.id()).ok());
+        set_data_device_focus(dh, seat, client.clone());
+        set_primary_focus(dh, seat, client);
+    }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
         self.cursor = image;
