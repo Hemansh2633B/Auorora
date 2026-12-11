@@ -58,6 +58,16 @@ def run(stack, work, binary, runtime, start, until):
     until('INCR destination focused',lambda:'reader focused' in r3.read_text(),reader3)
     key('a');assert reader3.wait(timeout=15)==0, r3.read_text()
     assert 'completed 64 chunks' in chunks.read_text()
+    # The private Xwayland's maximum request size is below 20 MiB. Check the
+    # INCR atom on the wire instead of inferring it from the payload size.
+    large, published=start(stack,'large-wayland-owner',[sys.executable,probe,'owner'],dict(way,AURORA_REVERSE_INCR='1'))
+    until('large source focused',lambda:'owner focused' in published.read_text(),large)
+    key('a');until('large source published',lambda:'published' in published.read_text(),large)
+    focus, got=start(stack,'x11-destination-focus',[sys.executable,probe,'reader'],env)
+    until('XWM owns destination focus',lambda:'reader focused' in got.read_text(),focus)
+    for how in ('disconnect','complete'):
+        rx, transfer=start(stack,'x11-incr-'+how,[sys.executable,Path(__file__).with_name('x11_receive.py'),how],env)
+        assert rx.wait(timeout=15)==0,transfer.read_text()
     # Signal exactly the X server for the display allocated to this test session.
     xpid, = sp.check_output(['pgrep','-f','^Xwayland ' + env['DISPLAY'] + ' '], text=True).splitlines()
     os.kill(int(xpid), signal.SIGKILL)

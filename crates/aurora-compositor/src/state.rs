@@ -114,6 +114,8 @@ pub struct AppState {
     popup_grab: Option<(PopupGrab<Self>, Instant)>,
     input_token: Option<(Serial, WlSurface, Instant)>,
     dragging: Option<WindowId>,
+    offer_counts: HashMap<smithay::reexports::wayland_server::backend::ObjectId, u16>,
+    drag_source: Option<smithay::reexports::wayland_server::protocol::wl_data_source::WlDataSource>,
     selection_serials: std::collections::VecDeque<(WlSurface, Serial, Instant)>,
     client_drag: bool,
     drag_icon: Option<WlSurface>,
@@ -212,6 +214,8 @@ impl AppState {
             input_token: None,
             dragging: None,
             selection_serials: Default::default(),
+            offer_counts: Default::default(),
+            drag_source: None,
             client_drag: false,
             drag_icon: None,
             keyboard,
@@ -682,6 +686,9 @@ impl AppState {
 
     /// Remove protocol objects that were destroyed by clients.
     pub fn cleanup_surfaces(&mut self) {
+        if self.drag_source.as_ref().is_some_and(|s| !s.is_alive()) {
+            self.cancel_client_drag(SERIAL_COUNTER.next_serial());
+        }
         for m in self.monitors.values() {
             m.output.cleanup();
         }

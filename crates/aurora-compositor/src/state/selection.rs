@@ -24,12 +24,14 @@ impl PrimarySelectionHandler for AppState {
 }
 
 impl ClientDndGrabHandler for AppState {
-    fn started(&mut self, _: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
+    fn started(&mut self, source: Option<WlDataSource>, icon: Option<WlSurface>, _: Seat<Self>) {
+        self.drag_source = source;
         self.drag_icon = icon;
         self.client_drag = true;
         self.dirty = true;
     }
     fn dropped(&mut self, _: Option<WlSurface>, _: bool, _: Seat<Self>) {
+        self.drag_source = None;
         self.drag_icon = None;
         self.client_drag = false;
         self.dirty = true;
@@ -63,6 +65,7 @@ impl AppState {
             pointer.unset_grab(self, serial, time);
             pointer.frame(self);
             self.client_drag = false;
+            self.drag_source = None;
             self.drag_icon = None;
             self.dirty = true;
         }
@@ -120,7 +123,7 @@ impl AppState {
 }
 delegate_global_dispatch!(AppState:[WlDataDeviceManager:()]=>DataDeviceState);
 delegate_dispatch!(AppState:[WlDataDeviceManager:()]=>DataDeviceState);
-delegate_dispatch!(AppState:[WlDataSource:DataSourceUserData]=>DataDeviceState);
+
 impl Dispatch<WlDataDevice, DataDeviceUserData> for AppState {
     fn request(
         state: &mut Self,
@@ -158,7 +161,7 @@ impl Dispatch<WlDataDevice, DataDeviceUserData> for AppState {
 }
 delegate_global_dispatch!(AppState:[PrimaryManager:PrimaryDeviceManagerGlobalData]=>PrimarySelectionState);
 delegate_dispatch!(AppState:[PrimaryManager:()]=>PrimarySelectionState);
-delegate_dispatch!(AppState:[PrimarySource:PrimarySourceUserData]=>PrimarySelectionState);
+
 impl Dispatch<Primary, PrimaryDeviceUserData> for AppState {
     fn request(
         state: &mut Self,
@@ -176,5 +179,81 @@ impl Dispatch<Primary, PrimaryDeviceUserData> for AppState {
         <PrimarySelectionState as Dispatch<Primary, PrimaryDeviceUserData, Self>>::request(
             state, client, device, req, data, dh, init,
         );
+    }
+}
+
+// Limit retained MIME metadata, not the bytes streamed from sender to receiver.
+// Fail the offending source instead of hiding a trailing sensitive-format hint.
+fn valid_format(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 256 && !name.chars().any(char::is_control)
+}
+use smithay::reexports::{
+    wayland_protocols::wp::primary_selection::zv1::server::zwp_primary_selection_source_v1::Request as PrimarySourceRequest,
+    wayland_server::{backend::ClientId, protocol::wl_data_source::Request as SourceRequest},
+};
+macro_rules! bounded_source {
+    ($object:ty,$userdata:ty,$handler:ty,$req:ident) => {
+        impl Dispatch<$object, $userdata> for AppState {
+            fn request(
+                s: &mut Self,
+                client: &Client,
+                obj: &$object,
+                req: $req,
+                data: &$userdata,
+                dh: &DisplayHandle,
+                init: &mut DataInit<'_, Self>,
+            ) {
+                if let $req::Offer { mime_type } = &req {
+                    if !valid_format(mime_type)
+                        || (s.offer_counts.len() >= 1024 && !s.offer_counts.contains_key(&obj.id()))
+                    {
+                        obj.post_error(0u32, "selection metadata limit");
+                        return;
+                    }
+                    let count = s.offer_counts.entry(obj.id()).or_default();
+                    if *count >= 128 {
+                        obj.post_error(0u32, "selection format limit");
+                        return;
+                    }
+                    *count += 1;
+                }
+                <$handler as Dispatch<$object, $userdata, Self>>::request(
+                    s, client, obj, req, data, dh, init,
+                );
+            }
+            fn destroyed(s: &mut Self, client: ClientId, obj: &$object, data: &$userdata) {
+                s.offer_counts.remove(&obj.id());
+                <$handler as Dispatch<$object, $userdata, Self>>::destroyed(s, client, obj, data);
+            }
+        }
+    };
+}
+bounded_source!(
+    WlDataSource,
+    DataSourceUserData,
+    DataDeviceState,
+    SourceRequest
+);
+bounded_source!(
+    PrimarySource,
+    PrimarySourceUserData,
+    PrimarySelectionState,
+    PrimarySourceRequest
+);
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+    #[test]
+    fn accepts_toolkit_and_x_atoms_without_control_text() {
+        for ok in [
+            "UTF8_STRING",
+            "text/plain;charset=utf-8",
+            "application/x-keepassxc",
+        ] {
+            assert!(valid_format(ok));
+        }
+        for bad in ["", "   ", "text/plain\n", &"a".repeat(257)] {
+            assert!(!valid_format(bad));
+        }
     }
 }

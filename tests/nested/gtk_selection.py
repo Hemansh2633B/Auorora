@@ -15,6 +15,8 @@ text = 'Aurora λ\n' * 131072
 primary = '別の選択'
 if os.environ.get('AURORA_X11_FIXTURE'):
     text, primary = 'X11 clipboard fixture', 'X11 primary fixture'
+if os.environ.get('AURORA_REVERSE_INCR'):
+    text='Z' * (20*1024*1024)
 window = Gtk.Window()
 window.set_default_size(180, 80)
 loop = GLib.MainLoop()
