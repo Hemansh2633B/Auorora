@@ -2,3 +2,6 @@
 .DS_Store
 *.swp
 *.tmp
+
+# Python integration fixtures and optional desktop services
+__pycache__/

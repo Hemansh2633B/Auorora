@@ -5,6 +5,7 @@ import gi
 
 owner = sys.argv[1] == 'owner'
 gi.require_version('Gtk', '3.0' if owner else '4.0')
+gi.require_version('Gdk', '3.0' if owner else '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
 # Bigger than a pipe buffer, including multi-byte UTF-8. Never print the data.
