@@ -1,4 +1,5 @@
 """Two processes on the nested Wayland display, not the host clipboard."""
+import os
 import sys
 
 import gi
@@ -11,6 +12,8 @@ from gi.repository import Gdk, GLib, Gtk
 # Bigger than a pipe buffer, including multi-byte UTF-8. Never print the data.
 text = 'Aurora λ\n' * 131072
 primary = '別の選択'
+if os.environ.get('AURORA_X11_FIXTURE'):
+    text, primary = 'X11 clipboard fixture', 'X11 primary fixture'
 window = Gtk.Window()
 window.set_default_size(180, 80)
 loop = GLib.MainLoop()
@@ -29,7 +32,7 @@ else:
     def receive(clipboard, result, name):
         value = clipboard.read_text_finish(result)
         if value != (text if name == 'clipboard' else primary):
-            print('selection mismatch:', name, flush=True)
+            print('selection mismatch:', name, 'length', len(value) if value is not None else None, flush=True)
             loop.quit()
             return
         verified.add(name)

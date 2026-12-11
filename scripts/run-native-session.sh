@@ -18,11 +18,11 @@ if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent=
 cleanup(){
   trap - EXIT TERM INT HUP
-  for p in "$sampler" "$notify" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
-  for p in "$sampler" "$notify" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  for p in "$sampler" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
+  for p in "$sampler" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} ]]; then mkdir -p -- "$AURORA_NATIVE_LOG_DIR"; cp -- "$logs/"*.log "$AURORA_NATIVE_LOG_DIR/"; fi
   rm -rf -- "$logs"
 }
@@ -44,6 +44,11 @@ done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
 # Optional UI service; do not replace an existing bus owner or start on the host preview bus.
+# Reuse a distribution-provided *unprivileged* polkit authentication agent.
+# An existing session agent retains ownership; never replace it or collect secrets here.
+if [[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]]; then
+  GDK_BACKEND=wayland /usr/libexec/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 & agent=$!
+fi
 if [[ -x /usr/libexec/aurora-notifications ]]; then
   GDK_BACKEND=wayland /usr/libexec/aurora-notifications >"$logs/notifications.log" 2>&1 & notify=$!
 fi

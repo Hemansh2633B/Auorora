@@ -1,5 +1,6 @@
 """Nonblocking system bus views. All operations target the owner that supplied the row."""
 from gi.repository import Gio, GLib, Gtk
+from pairing import Pairing
 
 PROPS = 'org.freedesktop.DBus.Properties'
 OM = 'org.freedesktop.DBus.ObjectManager'
@@ -30,6 +31,9 @@ class Provider:
             c.destroy()
 
     def vanish(self, *_):
+        if getattr(self, "agent", None):
+            self.agent.destroy()
+            self.agent = None
         self.owner = None
         for sub in self.subs:
             self.bus.signal_unsubscribe(sub)
@@ -41,6 +45,8 @@ class Provider:
     def appear(self, bus, _, owner):
         self.vanish()
         self.bus, self.owner = bus, owner
+        if self.name == BLUE:
+            self.agent = Pairing(self)
         self.note.set_text('Loading…')
         for interface in (PROPS, OM):
             self.subs.append(bus.signal_subscribe(owner, interface, None, None, None, Gio.DBusSignalFlags.NONE,
@@ -154,7 +160,7 @@ def bluetooth(p, value):
                 continue
             p.label(d.get('Alias', 'Device')[:96] + (' · Trusted' if d.get('Trusted') else ''))
             if not d.get('Paired'):
-                p.action('Pair', dev, 'org.bluez.Device1', 'Pair', confirm=True)
+                p.agent.button(dev, d.get('Alias', 'Device')[:96])
             else:
                 p.action('Disconnect' if d.get('Connected') else 'Connect', dev, 'org.bluez.Device1',
                          'Disconnect' if d.get('Connected') else 'Connect')

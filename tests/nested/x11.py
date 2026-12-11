@@ -13,7 +13,7 @@ def run(stack, work, binary, runtime, start, until):
     marker = until('authenticated X server and XWM', lambda: next(runtime.glob('aurora-x11-*/display'), None), comp)
     ws = marker.parent.name.removeprefix('aurora-x11-')
     env = dict(os.environ, DISPLAY=':' + marker.read_text(), XAUTHORITY=str(marker.parent/'authority'),
-               WAYLAND_DISPLAY=ws, GDK_BACKEND='x11')
+               WAYLAND_DISPLAY=ws, GDK_BACKEND='x11', AURORA_X11_FIXTURE='1')
     assert env['DISPLAY'] != os.environ['DISPLAY']
     assert sp.run(['xdpyinfo'], env=dict(env, XAUTHORITY='/dev/null'), stdout=sp.DEVNULL,
                   stderr=sp.DEVNULL, timeout=3).returncode != 0
