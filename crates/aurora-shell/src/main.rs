@@ -368,13 +368,15 @@ impl Shell {
                     c.fill(PANEL);
                     let y = (h - 18) / 2;
                     if pane.hover == Some(0) {
-                        c.rect(0, 2, BRAND - 4, h - 4, HOVER)
+                        c.tile(3, 3, BRAND - 7, h - 6, HOVER)
                     }
-                    c.text(12, y, 18., "Aurora", accent);
+                    c.tile(9, y + 2, 14, 14, accent);
+                    c.rect(13, y + 6, 6, 6, PANEL);
+                    c.text(29, y, 18., "Aurora", FG);
                     for i in 1..=9 {
                         let x = BRAND + (i - 1) * STEP;
                         if pane.hover == Some(i) {
-                            c.rect(
+                            c.tile(
                                 x,
                                 3,
                                 STEP - 2,
@@ -390,7 +392,9 @@ impl Shell {
                             y,
                             17.,
                             &i.to_string(),
-                            if i == self.workspace as i32 {
+                            if pane.pressed && pane.hover == Some(i) {
+                                PANEL
+                            } else if i == self.workspace as i32 {
                                 accent
                             } else {
                                 MUTED
@@ -411,7 +415,7 @@ impl Shell {
                     c.fill(PANEL);
                     c.rect(0, 0, w, 3, accent);
                     c.text(18, 15, 20., "Applications", FG);
-                    c.rect(16, 47, w - 32, 34, HOVER);
+                    c.tile(16, 47, w - 32, 34, HOVER);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
                     if results.is_empty() {
                         c.text(24, 105, 16., "No matching applications", MUTED);
@@ -420,7 +424,7 @@ impl Shell {
                     for (row, &idx) in results.iter().skip(start).take(5).enumerate() {
                         let y = 92 + row as i32 * 40;
                         if start + row == self.selected {
-                            c.rect(16, y, w - 32, 38, HOVER);
+                            c.tile(16, y, w - 32, 38, HOVER);
                             c.rect(16, y, 3, 38, accent);
                         }
                         c.text(26, y + 1, 17., &self.apps[idx].name, FG);

@@ -3,6 +3,9 @@ max_windows = 32
 # A pair of independent wl_outputs inside ONE Winit host window (not DRM).
 virtual_pair = true
 scale = 1
+orientation = "normal"
+primary_name = "aurora-0"
+secondary_name = "aurora-1"
 [window_management]
 default_workspace_count = 9
 default_layout = "master_stack"
@@ -12,6 +15,7 @@ inner_gap = 8
 outer_gap = 12
 [shell]
 panel_height = 36
+panel_edge = "top"
 background = 0x182b37
 accent = 0x85e0bd
 [keybindings]

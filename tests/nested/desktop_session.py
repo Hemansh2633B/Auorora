@@ -176,6 +176,10 @@ def run(stack, work, binary, runtime, start, until, quiet):
     mouse("mousemove", 760, 150, "click", 1)
     key("d")
     wait("shortcut overlay", lambda: px(720, 273) == panel or px(720, 274) == panel)
+    dest = os.getenv("AURORA_EVIDENCE_DIR")
+    if dest:
+        Path(dest).mkdir(parents=True, exist_ok=True)
+        ImageGrab.grab().save(Path(dest) / "launcher.png")
     mouse("type", "no-results")
     mouse("key", "Return")
     assert not marker.exists()
@@ -197,6 +201,28 @@ def run(stack, work, binary, runtime, start, until, quiet):
         )
         shell = shell_start()
         wait("shell restart reserves space again", panels)
+    key("m")
+    wait(
+        "maximize uses right work area",
+        lambda: px(640, 36) == blue and px(640, 35) == panel,
+    )
+    key("f")
+    wait(
+        "fullscreen configure includes reserved area",
+        lambda: "configure 640 800" in bl.read_text(),
+    )
+    key("o")
+    wait(
+        "transferred fullscreen clips to left output",
+        lambda: px(0, 40) == blue and px(660, 60) == bg,
+    )
+    key("f")
+    key("m")
+    wait(
+        "return to tile on new owner", lambda: px(615, 770) == blue and px(3, 40) == bg
+    )
+    key("o")
+    wait("restored on right", lambda: px(660, 60) == blue)
     for width in (1100, 1280, 1000, 1280):
         mouse("windowsize", wid, width, 800)
         wait(
@@ -244,11 +270,30 @@ def run(stack, work, binary, runtime, start, until, quiet):
     )
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=5) == 0
-    comp, _ = start(
-        stack, "restarted-desktop", [binary, "--config", config], os.environ.copy()
+    scaled = work / "scaled.toml"
+    scaled.write_text(config.read_text().replace("scale = 1", "scale = 2"))
+    comp, restarted_log = start(
+        stack, "restarted-desktop", [binary, "--config", scaled], os.environ.copy()
+    )
+    wait(
+        "new compositor accepted reconnecting shell",
+        lambda: "Wayland client connected" in restarted_log.read_text(),
     )
     wait("shell reconnects to restarted compositor", panels)
     shell.send_signal(signal.SIGINT)
     assert shell.wait(timeout=5) == 0
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=5) == 0
+    # Public entry point: host X11 is still the isolated Xvfb from the harness.
+    sentinel = runtime / "untouched"
+    sentinel.write_text("keep")
+    session, _ = start(
+        stack,
+        "session",
+        ["scripts/run-nested-session.sh", "--config", config],
+        os.environ.copy(),
+    )
+    until("session script desktop", panels, session)
+    session.terminate()
+    assert session.wait(timeout=8) == 143
+    assert sentinel.read_text() == "keep" and not list(runtime.glob("aurora-preview.*"))

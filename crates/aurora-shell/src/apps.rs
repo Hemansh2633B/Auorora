@@ -102,6 +102,15 @@ fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
             }
         }
     }
+    let program = Path::new(&argv[0]).file_name()?.to_str()?;
+    // This launcher deliberately supports direct programs, not command-string
+    // interpreters or env's split-string mode. Entries are not a sandbox.
+    if matches!(
+        program,
+        "sh" | "bash" | "dash" | "zsh" | "ksh" | "fish" | "env"
+    ) {
+        return None;
+    }
     Some(argv)
 }
 fn executable(s: &str) -> bool {
@@ -142,14 +151,32 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     {
         return None;
     }
-    let name = unescape(get("Name"))?;
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .iter()
+        .find_map(|k| env::var(k).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_default();
+    let locale = locale.split('.').next().unwrap_or("");
+    let lang = locale.split(['_', '@']).next().unwrap_or("");
+    let localized = |key: &str| {
+        fields
+            .get(format!("{key}[{locale}]").as_str())
+            .or_else(|| fields.get(format!("{key}[{lang}]").as_str()))
+            .copied()
+            .unwrap_or_else(|| get(key))
+    };
+    let name = unescape(localized("Name"))?;
     if name.is_empty() {
         return None;
     }
     let argv = args(get("Exec"), &name, get("Icon"), path)?;
-    let desc = unescape(get("Comment"))?;
+    let desc = unescape(localized("Comment"))?;
     Some(App {
-        search: format!("{name} {} {} {desc}", get("GenericName"), get("Keywords")).to_lowercase(),
+        search: format!(
+            "{name} {} {} {desc}",
+            localized("GenericName"),
+            localized("Keywords")
+        )
+        .to_lowercase(),
         name,
         description: desc,
         argv,
@@ -176,6 +203,9 @@ pub fn discover() -> Vec<App> {
         while let Some((dir, depth)) = todo.pop() {
             let Ok(rd) = dir.read_dir() else { continue };
             for e in rd.flatten() {
+                if apps.len() >= 2048 {
+                    break;
+                }
                 if budget == 0 {
                     break;
                 }

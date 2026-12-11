@@ -55,6 +55,8 @@ jobs:
         env:
           PYTHON: /usr/bin/python3
           AURORA_SMOKE_ROUNDS: 2
+          AURORA_IDLE_SECONDS: 125
+          AURORA_EVIDENCE_DIR: ${{ runner.temp }}/aurora-evidence
         run: |
           if ! scripts/test-nested-compositor.sh > "$RUNNER_TEMP/nested.log" 2>&1; then
             cat "$RUNNER_TEMP/nested.log"
@@ -66,3 +68,10 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/nested.log"
+      - name: Preserve nested host framebuffer evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: nested-framebuffer
+          path: ${{ runner.temp }}/aurora-evidence/*.png
+          if-no-files-found: error
+          retention-days: 7

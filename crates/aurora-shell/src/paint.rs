@@ -51,6 +51,14 @@ impl Canvas<'_> {
             }
         }
     }
+    pub fn tile(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
+        let radius = 5.min(w / 2).min(h / 2);
+        for i in 0..h {
+            let edge = (radius - i).max(i + radius + 1 - h).max(0);
+            let pad = radius - ((radius * radius - edge * edge) as f32).sqrt() as i32;
+            self.rect(x + pad, y + i, w - 2 * pad, 1, color);
+        }
+    }
     fn dot(&mut self, x: i32, y: i32, col: u32, a: f32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
             return;
