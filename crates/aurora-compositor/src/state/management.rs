@@ -41,7 +41,7 @@ impl AppState {
                 }
             }
             Action::ToggleOutput => {
-                if self.config.outputs.virtual_pair {
+                if !self.native && self.config.outputs.virtual_pair {
                     self.pair = !self.pair;
                     self.resize_output(self.canvas);
                 }

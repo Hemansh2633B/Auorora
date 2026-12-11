@@ -234,6 +234,21 @@ impl Topology {
         self.active = Some(id);
         Ok(())
     }
+    /// Clamp physical pointer motion to the closest enabled logical output, including gaps.
+    pub fn nearest(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        self.iter()
+            .map(|(_, m)| {
+                let r = m.bounds;
+                (
+                    x.clamp(r.x as f64, r.x as f64 + r.width as f64 - 0.001),
+                    y.clamp(r.y as f64, r.y as f64 + r.height as f64 - 0.001),
+                )
+            })
+            .min_by(|a, b| ((x - a.0).hypot(y - a.1)).total_cmp(&(x - b.0).hypot(y - b.1)))
+    }
     pub fn point(&mut self, x: f64, y: f64) {
         let id = self
             .iter()

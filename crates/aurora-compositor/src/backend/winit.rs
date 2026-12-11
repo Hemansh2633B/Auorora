@@ -6,7 +6,7 @@ use std::{
 };
 
 use aurora_core::config::Config;
-use calloop::{generic::Generic, EventLoop, Interest, Mode, PostAction};
+
 use smithay::{
     backend::{
         renderer::{
@@ -22,81 +22,26 @@ use smithay::{
         winit::{self, WinitEvent},
     },
     desktop::utils::send_frames_surface_tree,
-    reexports::wayland_server::Display,
     utils::{Rectangle, Transform},
-    wayland::socket::ListeningSocketSource,
 };
-use tracing::{error, info, warn};
+use tracing::info;
 
-use crate::{
-    backend::running_flag,
-    state::{AppState, ClientState},
-};
-
+use crate::state::AppState;
 /// Run the nested compositor. Socket and event-loop sources are RAII-owned and removed on exit.
-#[allow(unsafe_code)] // The Smithay/calloop display source requires exclusive access for dispatch.
 pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
     let (mut backend, winit) = winit::init::<GlesRenderer>()?;
     let output_size = backend.window_size();
 
-    let display: Display<AppState> = Display::new()?;
-    let display_handle = display.handle();
-    let running = running_flag();
-    let signal_flag = running.clone();
-    let mut event_loop = EventLoop::<AppState>::try_new()?;
-    let signal = event_loop.get_signal();
-    ctrlc::set_handler(move || {
-        signal_flag.store(false, Ordering::Relaxed);
-        signal.wakeup();
-    })?;
-
-    let mut state = AppState::new(
-        display_handle.clone(),
-        config,
-        (output_size.w, output_size.h),
-        running,
-    );
+    let super::server::Server {
+        mut state,
+        mut event_loop,
+        control,
+        socket_name,
+        clients,
+    } = super::server::new(config, (output_size.w, output_size.h), None)?;
     state
         .shm_state
         .update_formats(backend.renderer().shm_formats());
-
-    let listener = ListeningSocketSource::new_auto()?;
-    let socket_name = listener.socket_name().to_string_lossy().into_owned();
-    let clients = std::rc::Rc::new(std::cell::RefCell::new(
-        Vec::<std::sync::Weak<ClientState>>::new(),
-    ));
-    let tracked = clients.clone();
-    event_loop
-        .handle()
-        .insert_source(listener, move |stream, _, state| {
-            let mut clients = tracked.borrow_mut();
-            clients.retain(|w| w.strong_count() > 0);
-            if clients.len() >= 64 {
-                warn!("client limit reached");
-                return;
-            }
-            let data = std::sync::Arc::new(ClientState::default());
-            clients.push(std::sync::Arc::downgrade(&data));
-            if let Err(error) = state.display_handle.insert_client(stream, data) {
-                warn!(%error, "Failed to register a Wayland client");
-            }
-        })?;
-
-    event_loop.handle().insert_source(
-        Generic::new(display, Interest::READ, Mode::Level),
-        |_, source, state| {
-            // SAFETY: the display is owned by this calloop source and is never moved or dropped
-            // while this callback is executing.
-            let display = unsafe { source.get_mut() };
-            if let Err(error) = display.dispatch_clients(state) {
-                error!(%error, "Wayland client dispatch failed; stopping compositor");
-                state.running.store(false, Ordering::Relaxed);
-            }
-            Ok::<PostAction, std::io::Error>(PostAction::Continue)
-        },
-    )?;
-
-    let control = crate::control::Control::install(event_loop.handle(), &socket_name)?;
     info!(
         wayland_display = %socket_name,
         width = output_size.w,

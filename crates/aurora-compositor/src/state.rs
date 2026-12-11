@@ -26,8 +26,8 @@ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
 use smithay::{
     backend::{
         input::{
-            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputEvent, KeyState,
-            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
+            KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
         },
         renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state},
     },
@@ -108,6 +108,8 @@ pub struct AppState {
     pub(super) topology: Topology,
     canvas: (i32, i32),
     pair: bool,
+    native: bool,
+    pub cursor: CursorImageStatus,
     layer_state: WlrLayerShellState,
     layers: Vec<layers::LayerRole>,
     layer_focus: Option<WlSurface>,
@@ -141,7 +143,8 @@ impl AppState {
         config: Config,
         output_size: (i32, i32),
         running: Arc<AtomicBool>,
-    ) -> Self {
+        seat_name: Option<&str>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let compositor_state = CompositorState::new::<Self>(&display_handle);
         let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
             &display_handle,
@@ -155,10 +158,23 @@ impl AppState {
 
         let layer_state = WlrLayerShellState::new::<Self>(&display_handle);
         let mut seat_state = SeatState::new();
-        let mut seat = seat_state.new_wl_seat(&display_handle, "aurora-seat0");
-        let keyboard = seat
-            .add_keyboard(Default::default(), 200, 25)
-            .expect("Smithay failed to initialize the virtual keyboard");
+        let mut seat = seat_state.new_wl_seat(&display_handle, seat_name.unwrap_or("aurora-seat0"));
+        let i = &config.native.input;
+        let (kb, delay, rate) = if seat_name.is_some() {
+            (
+                smithay::input::keyboard::XkbConfig {
+                    layout: &i.xkb_layout,
+                    variant: &i.xkb_variant,
+                    options: (!i.xkb_options.is_empty()).then(|| i.xkb_options.clone()),
+                    ..Default::default()
+                },
+                i.repeat_delay,
+                i.repeat_rate,
+            )
+        } else {
+            (Default::default(), 200, 25)
+        };
+        let keyboard = seat.add_keyboard(kb, delay, rate)?;
         let pointer = seat.add_pointer();
 
         let mut state = Self {
@@ -178,6 +194,8 @@ impl AppState {
             monitors: Default::default(),
             topology: Default::default(),
             canvas: output_size,
+            native: seat_name.is_some(),
+            cursor: CursorImageStatus::default_named(),
             pair: config.outputs.virtual_pair,
             layer_state,
             layers: vec![],
@@ -198,16 +216,14 @@ impl AppState {
             running,
             dirty: true,
         };
-        state.resize_output(output_size);
-        state
+        if !state.native {
+            state.resize_output(output_size);
+        }
+        Ok(state)
     }
 
     /// Dispatch an input event from Smithay's nested Winit backend.
-    pub fn handle_input(
-        &mut self,
-        event: InputEvent<smithay::backend::winit::WinitInput>,
-        size: (i32, i32),
-    ) {
+    pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>, size: (i32, i32)) {
         if !self.host_focused {
             return;
         }
@@ -270,11 +286,14 @@ impl AppState {
                         .map(|s| (serial, s, Instant::now()));
                 }
             }
+            InputEvent::PointerMotion { event } => {
+                self.move_pointer(
+                    self.pointer.current_location() + event.delta(),
+                    event.time_msec(),
+                );
+            }
             InputEvent::PointerMotionAbsolute { event } => {
-                let location = event.position_transformed(size.into());
-                self.topology.point(location.x, location.y);
-                self.pointer_time = Some(event.time_msec());
-                self.motion(location, SERIAL_COUNTER.next_serial(), event.time_msec());
+                self.move_pointer(event.position_transformed(size.into()), event.time_msec());
             }
             InputEvent::PointerButton { event } => {
                 if event.state() == ButtonState::Pressed && self.outside_popup_chain() {
@@ -409,6 +428,20 @@ impl AppState {
                 under_from_surface_tree(&surface, location, origin, WindowSurfaceType::ALL)
                     .map(|(surface, origin)| (id, (surface, origin.to_f64())))
             })
+    }
+    fn move_pointer(&mut self, loc: Point<f64, Logical>, time: u32) {
+        let loc = if self.native {
+            let Some((x, y)) = self.topology.nearest(loc.x, loc.y) else {
+                return;
+            };
+            self.dirty = true;
+            (x, y).into()
+        } else {
+            loc
+        };
+        self.topology.point(loc.x, loc.y);
+        self.pointer_time = Some(time);
+        self.motion(loc, SERIAL_COUNTER.next_serial(), time);
     }
     fn motion(&mut self, location: Point<f64, Logical>, serial: Serial, time: u32) {
         let focus = self.hit_test(location).map(|(_, target)| target);
@@ -618,6 +651,8 @@ impl CompositorHandler for AppState {
     }
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
+        self.dirty |=
+            self.native && matches!(&self.cursor,CursorImageStatus::Surface(s) if s==surface);
         if self.layer_commit(surface) {
             return;
         }
@@ -897,7 +932,10 @@ impl SeatHandler for AppState {
 
     fn focus_changed(&mut self, _seat: &Seat<Self>, _focused: Option<&WlSurface>) {}
 
-    fn cursor_image(&mut self, _seat: &Seat<Self>, _image: CursorImageStatus) {}
+    fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {
+        self.cursor = image;
+        self.dirty |= self.native;
+    }
 }
 
 impl OutputHandler for AppState {}

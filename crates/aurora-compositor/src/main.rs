@@ -1,6 +1,7 @@
 mod backend;
 mod cli;
 mod control;
+mod diagnose;
 mod state;
 
 use std::error::Error;
@@ -18,6 +19,9 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args = cli::Args::parse();
+    if args.diagnose {
+        return diagnose::run(args.backend);
+    }
     if smithay::reexports::rustix::process::geteuid().is_root() {
         return Err("Run Aurora as an unprivileged graphical-session user".into());
     }
@@ -36,7 +40,15 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
 
     info!(version = env!("CARGO_PKG_VERSION"), backend = ?args.backend, "Starting Aurora");
-    backend::run_winit(config)?;
+    match args.backend {
+        cli::Backend::Winit => backend::run_winit(config)?,
+        cli::Backend::Drm => {
+            #[cfg(feature = "native")]
+            backend::drm::run(config)?;
+            #[cfg(not(feature = "native"))]
+            return Err("this binary was built without the native feature".into());
+        }
+    }
     info!("Aurora compositor stopped cleanly");
     Ok(())
 }

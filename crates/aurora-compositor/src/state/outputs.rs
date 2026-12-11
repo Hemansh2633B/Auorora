@@ -117,7 +117,7 @@ impl AppState {
         }
         self.dirty = true;
     }
-    fn withdraw(&mut self, id: OutputId) {
+    pub(crate) fn withdraw(&mut self, id: OutputId) {
         self.cancel_popup_grab();
         let fallback = self.topology.remove(id).unwrap();
         if self.launcher == Some(id) {
@@ -228,4 +228,77 @@ impl AppState {
 
 pub(super) fn leave_tree(o: &Output, s: &WlSurface) {
     smithay::desktop::utils::with_surfaces_surface_tree(s, |surface, _| o.leave(surface));
+}
+
+#[cfg(feature = "native")]
+impl AppState {
+    /// Publish the chosen physical mode unchanged (do not derive it from a rounded logical size).
+    pub(crate) fn physical_output(
+        &mut self,
+        p: &aurora_core::native::Connector,
+        mode: Mode,
+        props: PhysicalProperties,
+        all: &[Mode],
+    ) -> Result<OutputId, Box<dyn std::error::Error>> {
+        use aurora_core::output::Orientation;
+        let old = self
+            .topology
+            .iter()
+            .find(|(_, m)| m.name == p.name)
+            .map(|(i, m)| (i, m.bounds));
+        let trans = match p.transform {
+            Orientation::Normal => Transform::Normal,
+            Orientation::Left => Transform::_270,
+            Orientation::Right => Transform::_90,
+            Orientation::Inverted => Transform::_180,
+        };
+        let size = trans.transform_size(mode.size);
+        let scale = i32::from(p.scale);
+        let bounds = Rect {
+            x: p.x.or(old.map(|v| v.1.x)).unwrap_or_else(|| {
+                self.topology
+                    .iter()
+                    .map(|(_, m)| m.bounds.x + m.bounds.width as i32)
+                    .max()
+                    .unwrap_or(0)
+            }),
+            y: p.y.unwrap_or(0),
+            width: ((size.w + scale - 1) / scale) as u32,
+            height: ((size.h + scale - 1) / scale) as u32,
+        };
+        let id = if let Some((id, _)) = old {
+            self.topology.update(id, bounds, p.scale)?;
+            id
+        } else {
+            let id = self.topology.register(p.name.clone(), bounds, p.scale)?;
+            let output = Output::new(p.name.clone(), props);
+            let global = output.create_global::<Self>(&self.display_handle);
+            self.monitors.insert(id, Published { output, global });
+            id
+        };
+        self.topology.orient(id, p.transform)?;
+        let output = &self.monitors[&id].output;
+        for m in all {
+            output.add_mode(*m);
+        }
+        output.change_current_state(
+            Some(mode),
+            Some(trans),
+            Some(Scale::Integer(scale)),
+            Some((bounds.x, bounds.y).into()),
+        );
+        output.set_preferred(mode);
+        self.canvas = self.topology.iter().fold((1, 1), |(w, h), (_, m)| {
+            (
+                w.max(m.bounds.x + m.bounds.width as i32),
+                h.max(m.bounds.y + m.bounds.height as i32),
+            )
+        });
+        for w in self.windows.members_on(None) {
+            self.move_to(w, Some(id));
+        }
+        self.arrange_layers();
+        self.area_changed(id);
+        Ok(id)
+    }
 }
