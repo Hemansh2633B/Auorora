@@ -120,10 +120,15 @@ impl AppState {
             || state == WindowState::Configured
             || role.initial_serial.is_some()
         {
+            let target_size = if mode.floating() && slot.is_some() {
+                management::layout_size(top, target)
+            } else {
+                (target.width as i32, target.height as i32)
+            };
             top.with_pending_state(|s| {
                 set_mode_flags(s, mode);
                 set_tile_flags(s, mode.floating() && slot.is_some());
-                s.size = Some((target.width as i32, target.height as i32).into());
+                s.size = Some(target_size.into());
             });
             top.send_configure();
         }
@@ -366,7 +371,7 @@ impl PointerGrab<AppState> for WindowGrab {
         if let Some(anchor) = &mut role.resize {
             role.top.with_pending_state(|s| {
                 s.states.unset(xdg_toplevel::State::Resizing);
-                s.size = Some((target.width as i32, target.height as i32).into());
+                s.size = Some(target_size.into());
             });
             anchor.final_serial = Some(role.top.send_configure());
         } else if !self.released {

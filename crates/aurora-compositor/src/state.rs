@@ -460,7 +460,13 @@ impl AppState {
                 state.states.unset(xdg_toplevel::State::Activated);
             }
         });
-        top.send_pending_configure();
+        // A pending active layout goal will carry activation in the same configure.
+        if self.roles[&id].layout_goal.is_none()
+            || self.windows.owner(id).unwrap() != self.windows.active()
+            || !self.windows.placement(id).unwrap().requested.floating()
+        {
+            top.send_pending_configure();
+        }
     }
     pub fn host_focus(&mut self, focused: bool) {
         if self.host_focused == focused {
@@ -611,7 +617,18 @@ impl CompositorHandler for AppState {
                     interaction::committed_serial(&role.top).is_some_and(|v| v.is_no_older_than(&s))
                 }) {
                     role.layout_serial = None;
+                }
+                if role.layout_serial.is_none() && role.layout_goal.is_none() {
                     self.windows.finish_restore(id).unwrap();
+                    let placement = self.windows.placement(id).unwrap();
+                    if placement.committed.floating() && placement.requested.floating() {
+                        if let Some(slot) = self.windows.slot(id).unwrap() {
+                            let desired = management::layout_size(&role.top, slot);
+                            if role.top.current_state().size != Some(desired.into()) {
+                                role.layout_goal = Some(slot);
+                            }
+                        }
+                    }
                 }
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {

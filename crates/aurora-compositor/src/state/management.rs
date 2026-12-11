@@ -82,7 +82,9 @@ impl AppState {
     pub fn flush_layout(&mut self) {
         self.prepare_layout();
         for (&id, role) in &mut self.roles {
-            if self.windows.owner(id).unwrap() != self.windows.active() {
+            if role.layout_goal.is_none()
+                || self.windows.owner(id).unwrap() != self.windows.active()
+            {
                 continue;
             }
             let Some(r) = role.layout_goal.take() else {
@@ -92,19 +94,7 @@ impl AppState {
             let placement = self.windows.placement_mut(id).unwrap();
             if placement.requested.floating() {
                 let top = &role.top;
-                let size = with_states(top.wl_surface(), |s| {
-                    let mut cached = s.cached_state.get::<SurfaceCachedState>();
-                    let s = cached.current();
-                    let dimension = |cell: u32, min: i32, max: i32| {
-                        let lo = min.max(1);
-                        let hi = if max > 0 { max.max(lo) } else { i32::MAX };
-                        (cell as i32).clamp(lo, hi)
-                    };
-                    (
-                        dimension(r.width, s.min_size.w, s.max_size.w),
-                        dimension(r.height, s.min_size.h, s.max_size.h),
-                    )
-                });
+                let size = layout_size(top, r);
                 top.with_pending_state(|s| {
                     interaction::set_tile_flags(s, tiled);
                     s.size = Some(size.into())
@@ -128,4 +118,21 @@ impl AppState {
         }
         self.windows.slot(id).ok()?
     }
+}
+
+/// Request the client bounds, but never expand the visible cell.
+pub(super) fn layout_size(top: &ToplevelSurface, r: Rect) -> (i32, i32) {
+    with_states(top.wl_surface(), |s| {
+        let mut cached = s.cached_state.get::<SurfaceCachedState>();
+        let s = cached.current();
+        let dimension = |cell: u32, min: i32, max: i32| {
+            let lo = min.max(1);
+            let hi = if max > 0 { max.max(lo) } else { i32::MAX };
+            (cell as i32).clamp(lo, hi)
+        };
+        (
+            dimension(r.width, s.min_size.w, s.max_size.w),
+            dimension(r.height, s.min_size.h, s.max_size.h),
+        )
+    })
 }
