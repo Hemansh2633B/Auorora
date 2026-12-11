@@ -8,10 +8,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Resolve reviewed feature graph
-        run: |
-          cargo metadata --format-version 1 >/dev/null
-          git diff Cargo.lock | gzip -c | base64 -w0 | fold -w 3500 | awk '{print "::notice::lock" NR "=" $0}'
       - name: Native libraries
         run: |
           sudo apt-get update
