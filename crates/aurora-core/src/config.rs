@@ -9,6 +9,8 @@ use thiserror::Error;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub outputs: OutputConfig,
+    pub shell: ShellConfig,
     pub keybindings: crate::bindings::Keybindings,
     pub window_management: crate::layout::Settings,
     /// Suggested initial client toplevel width in logical pixels.
@@ -22,6 +24,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            outputs: Default::default(),
+            shell: Default::default(),
             keybindings: Default::default(),
             window_management: Default::default(),
             window_width: 960,
@@ -31,6 +35,36 @@ impl Default for Config {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    pub virtual_pair: bool,
+    pub scale: u8,
+}
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            virtual_pair: false,
+            scale: 1,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ShellConfig {
+    pub panel_height: u16,
+    pub background: u32,
+    pub accent: u32,
+}
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            panel_height: 36,
+            background: 0x182b37,
+            accent: 0x85e0bd,
+        }
+    }
+}
 impl Config {
     /// Parse and validate TOML configuration text.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
@@ -50,6 +84,15 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if !(1..=4).contains(&self.outputs.scale)
+            || !(24..=64).contains(&self.shell.panel_height)
+            || self.shell.background > 0xffffff
+            || self.shell.accent > 0xffffff
+        {
+            return Err(ConfigError::InvalidValue(
+                "scale 1..4, panel_height 24..64, colors 0..0xffffff",
+            ));
+        }
         self.keybindings.compile().map_err(ConfigError::Binding)?;
         if !self.window_management.valid() {
             return Err(ConfigError::InvalidValue(

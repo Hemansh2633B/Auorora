@@ -1,6 +1,7 @@
 //! Window lifecycle, workspace membership, geometry and focus, independent of Wayland.
 
 use crate::floating::Placement;
+use crate::output::OutputId;
 use crate::{
     layout::{self, Layout, Settings},
     workspace::{Workspace, WorkspaceId},
@@ -93,6 +94,7 @@ pub enum WindowError {
 
 #[derive(Clone, Debug)]
 struct Window {
+    output: Option<OutputId>,
     id: WindowId,
     state: WindowState,
     geometry: Rect,
@@ -146,6 +148,7 @@ impl WindowManager {
         let id = WindowId(self.next_id);
         self.spaces.get_mut(&self.active).unwrap().order.push(id);
         self.windows.push(Window {
+            output: Some(OutputId(1)),
             workspace: self.active,
             exception: false,
             hidden: false,
@@ -237,7 +240,12 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .filter(|w| w.state == WindowState::Mapped && w.workspace == self.active && !w.hidden)
+            .filter(|w| {
+                w.state == WindowState::Mapped
+                    && w.workspace == self.active
+                    && w.output.is_some()
+                    && !w.hidden
+            })
             .map(|w| (w.id, w.geometry))
     }
 
@@ -453,6 +461,41 @@ impl WindowManager {
     /// Compute desired cells only on policy changes. Geometry dimensions always
     /// remain the committed dimensions. Return changed placement goals.
     pub fn reflow(&mut self, size: (i32, i32)) -> Vec<(WindowId, Rect)> {
+        self.reflow_output(
+            OutputId(1),
+            Rect {
+                x: 0,
+                y: 0,
+                width: size.0.max(1) as u32,
+                height: size.1.max(1) as u32,
+            },
+        )
+    }
+    pub fn output(&self, id: WindowId) -> Result<Option<OutputId>, WindowError> {
+        Ok(self.windows[self.index(id)?].output)
+    }
+    pub fn assign(
+        &mut self,
+        id: WindowId,
+        to: Option<OutputId>,
+        work: Rect,
+    ) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        let w = &mut self.windows[i];
+        w.output = to;
+        if let Some(r) = w.floating.as_mut() {
+            *r = work.fit(*r)
+        }
+        if let Some(r) = w.placement.saved() {
+            w.placement.set_restore(work.fit(r));
+        }
+        if w.placement.committed.floating() {
+            w.geometry = work.fit(w.geometry);
+        }
+        Ok(())
+    }
+    pub fn reflow_output(&mut self, output: OutputId, area: Rect) -> Vec<(WindowId, Rect)> {
+        let size = (area.width as i32, area.height as i32);
         let ws = &self.spaces[&self.active];
         let layout = ws.layout;
         let settings = ws.settings;
@@ -462,7 +505,7 @@ impl WindowManager {
             .copied()
             .filter(|id| {
                 let w = &self.windows[self.index(*id).unwrap()];
-                !w.exception && w.state == WindowState::Mapped
+                w.output == Some(output) && !w.exception && w.state == WindowState::Mapped
             })
             .collect();
         let mono = layout == Layout::Monocle
@@ -473,14 +516,17 @@ impl WindowManager {
             .windows
             .iter()
             .rev()
-            .find(|w| w.workspace == self.active && !w.exception && w.state == WindowState::Mapped)
+            .find(|w| {
+                w.workspace == self.active
+                    && w.output == Some(output)
+                    && !w.exception
+                    && w.state == WindowState::Mapped
+            })
             .map(|w| w.id);
         let mut changes = Vec::new();
-        for w in self
-            .windows
-            .iter_mut()
-            .filter(|w| w.workspace == self.active && w.state == WindowState::Mapped)
-        {
+        for w in self.windows.iter_mut().filter(|w| {
+            w.workspace == self.active && w.output == Some(output) && w.state == WindowState::Mapped
+        }) {
             let slot = if layout == Layout::Floating || w.exception {
                 None
             } else if mono {
@@ -493,6 +539,11 @@ impl WindowManager {
                     ids.iter().position(|v| *v == w.id).unwrap(),
                 )
             };
+            let slot = slot.map(|r| Rect {
+                x: r.x + area.x,
+                y: r.y + area.y,
+                ..r
+            });
             w.hidden = mono && !w.exception && Some(w.id) != front;
             if slot != w.slot {
                 if w.floating.is_none() {
