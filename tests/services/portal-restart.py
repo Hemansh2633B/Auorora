@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import subprocess as sp
 import time
+import sys
 from gi.repository import Gio, GLib
 
 bus=Gio.bus_get_sync(Gio.BusType.SESSION,None)
@@ -34,8 +35,8 @@ def stop(p):
         except sp.TimeoutExpired:p.kill();p.wait()
 
 with ExitStack() as stack:
-    def start(name,exe):
-        p=sp.Popen([exe],stdin=sp.DEVNULL);stack.callback(stop,p)
+    def start(name,exe,*args):
+        p=sp.Popen([exe,*args],stdin=sp.DEVNULL);stack.callback(stop,p)
         wait(lambda:pid(name)==p.pid,'test child did not acquire name');return p
     assert pid(front) is None and pid(back) is None
     b=start(back,'services/portal/aurora-portal');f=start(front,'/usr/libexec/xdg-desktop-portal')
@@ -47,4 +48,18 @@ with ExitStack() as stack:
     b=start(back,'services/portal/aurora-portal');handle=request();wait(visible,'backend recovery')
     bus.call_sync(front,handle,'org.freedesktop.portal.Request','Close',None,None,Gio.DBusCallFlags.NO_AUTO_START,5000,None)
     wait(lambda:not visible(),'Close after restart')
+    stop(b)
+    # Change only the clock interval in the separately started backend; no
+    # request option or environment flag can override the production deadline.
+    b=start(back,sys.executable,'-c',"import runpy; raise SystemExit(runpy.run_path('services/portal/aurora-portal')['main'](2))")
+    seen={}
+    bus.signal_subscribe(front,'org.freedesktop.portal.Request','Response',None,None,Gio.DBusSignalFlags.NONE,
+        lambda bus,sender,path,iface,member,args,_:seen.update({path:args.unpack()}),None)
+    handle=request();wait(visible,'expiring chooser visible')
+    wait(lambda:not visible(),'deadline retires chooser')
+    def cancelled():
+        ctx=GLib.MainContext.default()
+        while ctx.pending(): ctx.iteration(False)
+        return seen.get(handle)==(1,{})
+    wait(cancelled,'terminal cancellation without URI after deadline')
 print('Private FileChooser frontend and backend process loss/restart passed')

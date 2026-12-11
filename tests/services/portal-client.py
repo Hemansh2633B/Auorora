@@ -68,6 +68,28 @@ path.parent.mkdir()
 path.write_text('public portal integration fixture')
 scheme,=outward(front,root,'org.freedesktop.portal.Settings','Read',GLib.Variant('(ss)',('org.freedesktop.appearance','color-scheme'))).unpack()
 assert scheme==1
+# A repeated token is not authority over another live request. The real
+# desktop frontend can disambiguate the path or reject the duplicate.
+opts={'handle_token':GLib.Variant('s','same')}
+first=begin(**opts); wait('first repeated-token chooser',window)
+try:
+    second=begin(**opts)
+except GLib.Error as err:
+    assert 'InvalidArgument' in str(err) or 'Exists' in str(err)
+else:
+    assert second!=first
+    wait('independent duplicate-token chooser',lambda:len(window())==2)
+    outward(front,second,'org.freedesktop.portal.Request','Close',None)
+wait('first request still open',lambda:len(window())==1)
+outward(front,first,'org.freedesktop.portal.Request','Close',None)
+wait('duplicate-token cleanup',lambda:not window())
+# Separate unique bus owner, not a simulated NameOwnerChanged signal.
+peer=Gio.DBusConnection.new_for_address_sync(os.environ['DBUS_SESSION_BUS_ADDRESS'],
+    Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+peer.call_sync(front,root,'org.freedesktop.portal.FileChooser','OpenFile',
+    GLib.Variant('(ssa{sv})',('','Ephemeral requester',{})),None,Gio.DBusCallFlags.NONE,5000,None)
+wait('ephemeral requester dialog',window)
+peer.close_sync(None);wait('requester loss removes dialog',lambda:not window())
 # Four outstanding backend Request objects; rejecting a fifth must not close a sibling.
 handles = [begin() for _ in range(4)]
 wait('four distinct dialogs', lambda: len(window()) == 4)

@@ -10,3 +10,5 @@
 | `scripts/soak-desktop-integration.sh` | bounded Notify burst then idle with settings, history and chooser backend alive | real request round trips, process PSS/CPU and liveness after idle. |
 
 The native build job tests acquisition refusal. It does not inject GPU resets or prove a physical modeset, suspend or lid switch. No intentional fault is applied to a personal system service or real monitor in CI.
+
+The public FileChooser fixture also opens two requests with the same handle token, closes an independent client connection mid-dialog and shortens only the separately started backend's timer to check expiration (response code 1, no URI). The production entry point always uses 300 seconds. `profile-faults.py` exits a child immediately before final rename, verifies old profile/backup and exercises recovery with a second writer.

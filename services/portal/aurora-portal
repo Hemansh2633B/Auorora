@@ -45,7 +45,8 @@ def label(value, limit):
 
 
 class Backend:
-    def __init__(self, bus):
+    def __init__(self, bus, request_seconds):
+        self.request_seconds = request_seconds
         self.bus = bus
         self.front = None
         self.pending = {}
@@ -177,7 +178,7 @@ class Backend:
             def expire():
                 self.finish(handle, 1)
                 return False
-            timer = GLib.timeout_add_seconds(300, expire)
+            timer = GLib.timeout_add_seconds(self.request_seconds, expire)
             self.pending[handle] = (call, dialog, reg, timer)
             dialog.connect('destroy', lambda *_: self.finish(handle, 1))
 
@@ -204,12 +205,12 @@ class Backend:
                 result(call, 2)
 
 
-def main():
+def main(request_seconds=300):
     if not Gtk.init_check()[0]:
         return 1
     loop = GLib.MainLoop()
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    backend = Backend(bus)
+    backend = Backend(bus, request_seconds)
     owner = Gio.bus_own_name_on_connection(bus, NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE,
                                            None, lambda *_: loop.quit())
     try:
