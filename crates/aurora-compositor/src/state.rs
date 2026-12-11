@@ -1,6 +1,6 @@
 mod interaction;
 mod popup;
-use aurora_core::floating::{Direction, Drag, Modes, Placement};
+use aurora_core::floating::{Direction, Drag, DragSession, Modes, Placement};
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::AtomicBool, Arc};
 use std::time::Instant;
@@ -68,7 +68,6 @@ impl ClientData for ClientState {
 struct Role {
     top: ToplevelSurface,
     initial_serial: Option<Serial>,
-    placement: Placement,
     resize: Option<interaction::ResizeAnchor>,
 }
 
@@ -435,8 +434,8 @@ impl AppState {
         top.with_pending_state(|state| {
             // Activation alone is not a request to resize back to the initial suggestion.
             if !state.states.contains(xdg_toplevel::State::Resizing)
-                && self.roles[&id].placement.requested.floating()
-                && self.roles[&id].placement.committed.floating()
+                && self.windows.placement(id).unwrap().requested.floating()
+                && self.windows.placement(id).unwrap().committed.floating()
                 && self.roles[&id].resize.is_none()
             {
                 state.size = None;
@@ -513,7 +512,7 @@ impl AppState {
         self.windows
             .constrain_origins((size.0 as u32, size.1 as u32));
         for (id, role) in &self.roles {
-            if !role.placement.requested.floating()
+            if !self.windows.placement(*id).unwrap().requested.floating()
                 && self
                     .windows
                     .get(*id)
@@ -569,7 +568,11 @@ impl CompositorHandler for AppState {
                 let size = surface_geometry(surface).size;
                 rect.width = size.w as u32;
                 rect.height = size.h as u32;
-                rect = interaction::committed_geometry(role, rect);
+                rect = interaction::committed_geometry(
+                    role,
+                    self.windows.placement_mut(id).unwrap(),
+                    rect,
+                );
                 self.windows.set_geometry(id, rect).unwrap();
                 if state != WindowState::Mapped {
                     self.windows.map(id).unwrap();
@@ -578,7 +581,6 @@ impl CompositorHandler for AppState {
             }
             (None, WindowState::Mapped) => {
                 role.resize = None;
-                role.placement = Placement::default();
                 self.windows.unmap(id).unwrap();
                 role.initial_serial = None;
                 self.output.leave(surface);
@@ -589,9 +591,10 @@ impl CompositorHandler for AppState {
                 if role.initial_serial.is_none() =>
             {
                 // Initial configure follows the empty commit, not get_toplevel. Repeat after unmap.
-                let target = role.placement.target(rect, output);
+                let placement = self.windows.placement(id).unwrap();
+                let target = placement.target(rect, output);
                 role.top.with_pending_state(|s| {
-                    interaction::set_mode_flags(s, role.placement.requested);
+                    interaction::set_mode_flags(s, placement.requested);
                     s.size = Some((target.width as i32, target.height as i32).into());
                     s.states.unset(xdg_toplevel::State::Activated);
                 });
@@ -642,7 +645,6 @@ impl XdgShellHandler for AppState {
                     Role {
                         top: surface,
                         initial_serial: None,
-                        placement: Placement::default(),
                         resize: None,
                     },
                 );

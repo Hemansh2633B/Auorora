@@ -104,6 +104,41 @@ impl Drag {
     }
 }
 
+/// A drag proposes absolute geometry from its press snapshot. A resize proposal
+/// becomes visible only when the compositor receives the client's content commit.
+#[derive(Clone, Copy, Debug)]
+pub struct DragSession {
+    pub kind: Drag,
+    start: Rect,
+    proposal: Rect,
+}
+impl DragSession {
+    pub fn begin(kind: Drag, start: Rect) -> Self {
+        Self {
+            kind,
+            start,
+            proposal: start,
+        }
+    }
+    pub fn update(
+        &mut self,
+        delta: (i32, i32),
+        output: (i32, i32),
+        min: (i32, i32),
+        max: (i32, i32),
+    ) -> Rect {
+        self.proposal = self.kind.apply(self.start, delta, output, min, max);
+        self.proposal
+    }
+    pub fn finish(self, released: bool) -> Rect {
+        if released {
+            self.proposal
+        } else {
+            self.start
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Modes {
     pub fullscreen: bool,
@@ -215,6 +250,20 @@ mod tests {
             (0, 0),
         );
         assert_eq!((r.width, r.y, r.height), (750, 0, 180));
+    }
+    #[test]
+    fn cancelled_interaction_restores_snapshot_not_last_proposal() {
+        for kind in [
+            Drag::Move,
+            Drag::Resize(Direction::Before, Direction::After),
+        ] {
+            let mut drag = DragSession::begin(kind, R);
+            drag.update((1, 1), (800, 600), (0, 0), (0, 0));
+            let proposed = drag.update((14, 20), (800, 600), (0, 0), (0, 0));
+            assert_ne!(proposed, R);
+            assert_eq!(drag.finish(true), proposed);
+            assert_eq!(drag.finish(false), R);
+        }
     }
     #[test]
     fn restore_survives_layered_modes() {

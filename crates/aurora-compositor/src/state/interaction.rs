@@ -13,13 +13,13 @@ pub(super) struct ResizeAnchor {
     final_serial: Option<Serial>,
 }
 
-pub(super) fn committed_geometry(role: &mut Role, rect: Rect) -> Rect {
+pub(super) fn committed_geometry(role: &mut Role, placement: &mut Placement, rect: Rect) -> Rect {
     let state = role.top.current_state();
     let modes = Modes {
         fullscreen: state.states.contains(xdg_toplevel::State::Fullscreen),
         maximized: state.states.contains(xdg_toplevel::State::Maximized),
     };
-    let mut rect = role.placement.commit(modes, rect);
+    let mut rect = placement.commit(modes, rect);
     if let Some(anchor) = &role.resize {
         if modes.floating() {
             if matches!(anchor.edges, Drag::Resize(Direction::Before, _)) {
@@ -88,15 +88,16 @@ impl AppState {
         let (state, rect) = self.windows.get(id).unwrap();
         let output = self.output_size();
         let role = self.roles.get_mut(&id).unwrap();
-        let mut mode = role.placement.requested;
+        let placement = self.windows.placement_mut(id).unwrap();
+        let mut mode = placement.requested;
         if let Some(v) = full {
             mode.fullscreen = v;
         }
         if let Some(v) = max {
             mode.maximized = v;
         }
-        role.placement.request(mode, rect);
-        let target = role.placement.target(rect, output);
+        placement.request(mode, rect);
+        let target = placement.target(rect, output);
         if state == WindowState::Mapped
             || state == WindowState::Configured
             || role.initial_serial.is_some()
@@ -172,8 +173,8 @@ impl AppState {
         };
         let role = self.roles.get_mut(&id).unwrap();
         if role.resize.is_some()
-            || !role.placement.committed.floating()
-            || !role.placement.requested.floating()
+            || !self.windows.placement(id).unwrap().committed.floating()
+            || !self.windows.placement(id).unwrap().requested.floating()
         {
             return;
         }
@@ -196,8 +197,7 @@ impl AppState {
             WindowGrab {
                 start,
                 id,
-                rect,
-                action,
+                session: DragSession::begin(action, rect),
                 released: false,
             },
             serial,
@@ -281,8 +281,7 @@ impl AppState {
 struct WindowGrab {
     start: GrabStartData<AppState>,
     id: WindowId,
-    rect: Rect,
-    action: Drag,
+    session: DragSession,
     released: bool,
 }
 type Inner<'a> = PointerInnerHandle<'a, AppState>;
@@ -305,14 +304,13 @@ impl PointerGrab<AppState> for WindowGrab {
             let s = cached.current();
             (s.min_size, s.max_size)
         });
-        let next = self.action.apply(
-            self.rect,
+        let next = self.session.update(
             (delta.x, delta.y),
             data.output_size(),
             (min.w, min.h),
             (max.w, max.h),
         );
-        if self.action == Drag::Move {
+        if self.session.kind == Drag::Move {
             data.windows.set_geometry(self.id, next).unwrap();
             data.reactive_popups(role.top.wl_surface());
         } else {
@@ -341,16 +339,15 @@ impl PointerGrab<AppState> for WindowGrab {
         if !role.top.alive() || !matches!(data.windows.get(self.id), Ok((WindowState::Mapped, _))) {
             return;
         }
+        let target = self.session.finish(self.released);
         if let Some(anchor) = &mut role.resize {
             role.top.with_pending_state(|s| {
                 s.states.unset(xdg_toplevel::State::Resizing);
-                if !self.released {
-                    s.size = Some((self.rect.width as i32, self.rect.height as i32).into());
-                }
+                s.size = Some((target.width as i32, target.height as i32).into());
             });
             anchor.final_serial = Some(role.top.send_configure());
         } else if !self.released {
-            data.windows.set_geometry(self.id, self.rect).unwrap();
+            data.windows.set_geometry(self.id, target).unwrap();
         }
     }
     fn axis(&mut self, _: &mut AppState, _: &mut Inner<'_>, _: AxisFrame) {}

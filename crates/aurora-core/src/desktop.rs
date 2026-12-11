@@ -1,5 +1,6 @@
 //! Pure floating placement and lifecycle policy, independent of Wayland objects.
 
+use crate::floating::Placement;
 use thiserror::Error;
 
 /// Integer logical-pixel rectangle.
@@ -77,6 +78,7 @@ struct Window {
     id: WindowId,
     state: WindowState,
     geometry: Rect,
+    placement: Placement,
 }
 
 /// Basic focus and map/unmap policy used for unit-testable window transitions.
@@ -112,6 +114,7 @@ impl WindowManager {
         self.windows.push(Window {
             id,
             state: WindowState::Created,
+            placement: Placement::default(),
             geometry,
         });
         Ok(id)
@@ -162,6 +165,7 @@ impl WindowManager {
             return Err(WindowError::InvalidTransition);
         }
         self.windows[index].state = WindowState::Unmapped;
+        self.windows[index].placement = Placement::default();
         self.restore_focus(id);
         Ok(())
     }
@@ -220,6 +224,15 @@ impl WindowManager {
     pub fn get(&self, id: WindowId) -> Result<(WindowState, Rect), WindowError> {
         let window = &self.windows[self.index(id)?];
         Ok((window.state, window.geometry))
+    }
+
+    /// Requested and committed display modes for this mapping cycle.
+    pub fn placement(&self, id: WindowId) -> Result<&Placement, WindowError> {
+        Ok(&self.windows[self.index(id)?].placement)
+    }
+    pub fn placement_mut(&mut self, id: WindowId) -> Result<&mut Placement, WindowError> {
+        let i = self.index(id)?;
+        Ok(&mut self.windows[i].placement)
     }
 
     fn index(&self, id: WindowId) -> Result<usize, WindowError> {
