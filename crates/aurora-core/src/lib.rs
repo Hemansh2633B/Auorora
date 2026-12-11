@@ -3,3 +3,6 @@
 pub mod config;
 pub mod desktop;
 pub mod floating;
+
+pub mod layout;
+pub mod workspace;

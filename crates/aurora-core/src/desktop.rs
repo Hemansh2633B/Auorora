@@ -1,6 +1,11 @@
 //! Pure floating placement and lifecycle policy, independent of Wayland objects.
 
 use crate::floating::Placement;
+use crate::{
+    layout::{self, Layout, Settings},
+    workspace::{Workspace, WorkspaceId},
+};
+use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// Integer logical-pixel rectangle.
@@ -69,6 +74,10 @@ pub enum WindowState {
 /// Invalid transition or a reference to an unknown window.
 #[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
 pub enum WindowError {
+    #[error("unknown workspace")]
+    UnknownWorkspace,
+    #[error("workspace is active or contains windows")]
+    WorkspaceInUse,
     /// Registration would exceed the window or identity limit.
     #[error("window limit reached")]
     LimitReached,
@@ -86,6 +95,11 @@ struct Window {
     state: WindowState,
     geometry: Rect,
     placement: Placement,
+    workspace: WorkspaceId,
+    exception: bool,
+    slot: Option<Rect>,
+    floating: Option<Rect>,
+    hidden: bool,
 }
 
 /// Basic focus and map/unmap policy used for unit-testable window transitions.
@@ -94,17 +108,27 @@ pub struct WindowManager {
     limit: usize,
     next_id: u64,
     windows: Vec<Window>,
-    focused: Option<WindowId>,
+    spaces: BTreeMap<WorkspaceId, Workspace>,
+    active: WorkspaceId,
+    previous: Option<WorkspaceId>,
 }
 
 impl WindowManager {
     /// Create an empty stack with a hard limit on registered roles (including unmapped ones).
     pub fn new(limit: usize) -> Self {
+        Self::with_settings(limit, Settings::default())
+    }
+    pub fn with_settings(limit: usize, s: Settings) -> Self {
+        assert!(s.valid());
         Self {
             limit,
             next_id: 0,
             windows: Vec::new(),
-            focused: None,
+            spaces: (1..=s.default_workspace_count)
+                .map(|i| (WorkspaceId(i), Workspace::new(WorkspaceId(i), s)))
+                .collect(),
+            active: WorkspaceId(1),
+            previous: None,
         }
     }
 
@@ -118,7 +142,13 @@ impl WindowManager {
             .checked_add(1)
             .ok_or(WindowError::LimitReached)?;
         let id = WindowId(self.next_id);
+        self.spaces.get_mut(&self.active).unwrap().order.push(id);
         self.windows.push(Window {
+            workspace: self.active,
+            exception: false,
+            hidden: false,
+            slot: None,
+            floating: None,
             id,
             state: WindowState::Created,
             placement: Placement::default(),
@@ -146,7 +176,7 @@ impl WindowManager {
         match self.windows[index].state {
             WindowState::Configured => {
                 self.windows[index].state = WindowState::Mapped;
-                self.focus(id)
+                self.raise(id)
             }
             WindowState::Mapped => Ok(()),
             _ => Err(WindowError::InvalidTransition),
@@ -159,9 +189,16 @@ impl WindowManager {
         if self.windows[index].state != WindowState::Mapped {
             return Err(WindowError::InvalidTransition);
         }
+        if self.windows[index].workspace != self.active {
+            return Err(WindowError::InvalidTransition);
+        }
+        self.raise(id)
+    }
+    fn raise(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let index = self.index(id)?;
         let window = self.windows.remove(index);
         self.windows.push(window);
-        self.focused = Some(id);
+
         Ok(())
     }
 
@@ -173,23 +210,24 @@ impl WindowManager {
         }
         self.windows[index].state = WindowState::Unmapped;
         self.windows[index].placement = Placement::default();
-        self.restore_focus(id);
+        self.windows[index].slot = None;
+        self.windows[index].hidden = false;
+        if let Some(r) = self.windows[index].floating.take() {
+            self.windows[index].geometry = r;
+        }
         Ok(())
     }
 
     /// Destruction is terminal: remove the entry rather than retaining tombstones.
     pub fn close(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
-        self.windows.remove(index);
-        self.restore_focus(id);
+        let w = self.windows.remove(index);
+        self.spaces
+            .get_mut(&w.workspace)
+            .unwrap()
+            .order
+            .retain(|v| *v != id);
         Ok(())
-    }
-
-    fn restore_focus(&mut self, removed: WindowId) {
-        if self.focused == Some(removed) {
-            let next = self.visible().next().map(|(id, _)| id);
-            self.focused = next;
-        }
     }
 
     /// Mapped windows from front to back, for rendering and input.
@@ -197,7 +235,7 @@ impl WindowManager {
         self.windows
             .iter()
             .rev()
-            .filter(|w| w.state == WindowState::Mapped)
+            .filter(|w| w.state == WindowState::Mapped && w.workspace == self.active && !w.hidden)
             .map(|w| (w.id, w.geometry))
     }
 
@@ -212,6 +250,9 @@ impl WindowManager {
     /// client-owned buffer shrank or changing the stack.
     pub fn constrain_origins(&mut self, output: (u32, u32)) {
         for window in &mut self.windows {
+            if let Some(r) = window.floating.as_mut() {
+                r.constrain_origin(output)
+            }
             window.geometry.constrain_origin(output);
             window.placement.constrain_restore(output);
         }
@@ -219,8 +260,12 @@ impl WindowManager {
 
     /// Return the currently focused window, if any.
     #[must_use]
-    pub const fn focused(&self) -> Option<WindowId> {
-        self.focused
+    pub fn focused(&self) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .rev()
+            .find(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+            .map(|w| w.id)
     }
 
     /// Return the state and geometry for an ID.
@@ -238,6 +283,192 @@ impl WindowManager {
         Ok(&mut self.windows[i].placement)
     }
 
+    pub fn active(&self) -> WorkspaceId {
+        self.active
+    }
+    pub fn workspace(&self, id: WorkspaceId) -> Result<&Workspace, WindowError> {
+        self.spaces.get(&id).ok_or(WindowError::UnknownWorkspace)
+    }
+    pub fn owner(&self, id: WindowId) -> Result<WorkspaceId, WindowError> {
+        Ok(self.windows[self.index(id)?].workspace)
+    }
+    pub fn create_workspace(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        if !(1..=9).contains(&id.0) {
+            return Err(WindowError::UnknownWorkspace);
+        }
+        let s = self.spaces[&self.active].settings;
+        self.spaces
+            .entry(id)
+            .or_insert_with(|| Workspace::new(id, s));
+        Ok(())
+    }
+    pub fn rename(&mut self, id: WorkspaceId, name: String) -> Result<(), WindowError> {
+        self.spaces
+            .get_mut(&id)
+            .ok_or(WindowError::UnknownWorkspace)?
+            .name = name;
+        Ok(())
+    }
+    pub fn remove_workspace(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        if !self.workspace(id)?.order.is_empty() || id == self.active {
+            return Err(WindowError::WorkspaceInUse);
+        }
+        self.spaces.remove(&id);
+        if self.previous == Some(id) {
+            self.previous = None
+        }
+        Ok(())
+    }
+    pub fn switch(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
+        self.workspace(id)?;
+        if id != self.active {
+            self.previous = Some(self.active);
+            self.active = id;
+        }
+        Ok(())
+    }
+    pub fn back(&mut self) {
+        if let Some(id) = self.previous {
+            let _ = self.switch(id);
+        }
+    }
+    pub fn next_populated(&mut self) {
+        let next = self
+            .spaces
+            .keys()
+            .copied()
+            .cycle()
+            .skip_while(|i| *i != self.active)
+            .skip(1)
+            .take(self.spaces.len())
+            .find(|i| {
+                self.windows
+                    .iter()
+                    .any(|w| w.workspace == *i && w.state == WindowState::Mapped)
+            });
+        if let Some(i) = next {
+            let _ = self.switch(i);
+        }
+    }
+    pub fn transfer(
+        &mut self,
+        id: WindowId,
+        dest: WorkspaceId,
+        follow: bool,
+    ) -> Result<(), WindowError> {
+        self.workspace(dest)?;
+        let i = self.index(id)?;
+        let from = self.windows[i].workspace;
+        if from != dest {
+            self.spaces
+                .get_mut(&from)
+                .unwrap()
+                .order
+                .retain(|v| *v != id);
+            self.spaces.get_mut(&dest).unwrap().order.push(id);
+            self.windows[i].workspace = dest;
+            self.raise(id)?;
+        }
+        if follow {
+            self.switch(dest)?;
+            if self.get(id)?.0 == WindowState::Mapped {
+                self.focus(id)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn cycle_layout(&mut self) {
+        let ws = self.spaces.get_mut(&self.active).unwrap();
+        ws.layout = ws.layout.next();
+    }
+    pub fn toggle_float(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        self.windows[i].exception = !self.windows[i].exception;
+        Ok(())
+    }
+    pub fn navigate(&mut self, forward: bool, reorder: bool) {
+        let Some(id) = self.focused() else { return };
+        let ws = &self.spaces[&self.active];
+        let ordered: Vec<_> = ws
+            .order
+            .iter()
+            .copied()
+            .filter(|i| self.get(*i).unwrap().0 == WindowState::Mapped)
+            .collect();
+        let i = ordered.iter().position(|v| *v == id).unwrap();
+        let n = ordered.len();
+        let other = ordered[(i + if forward { 1 } else { n - 1 }) % n];
+        if reorder {
+            let ws = self.spaces.get_mut(&self.active).unwrap();
+            let a = ws.order.iter().position(|v| *v == id).unwrap();
+            let b = ws.order.iter().position(|v| *v == other).unwrap();
+            ws.order.swap(a, b);
+        } else {
+            let _ = self.focus(other);
+        }
+    }
+    pub fn slot(&self, id: WindowId) -> Result<Option<Rect>, WindowError> {
+        Ok(self.windows[self.index(id)?].slot)
+    }
+    /// Compute desired cells only on policy changes. Geometry dimensions always
+    /// remain the committed dimensions. Return changed placement goals.
+    pub fn reflow(&mut self, size: (i32, i32)) -> Vec<(WindowId, Rect)> {
+        let ws = &self.spaces[&self.active];
+        let layout = ws.layout;
+        let settings = ws.settings;
+        let ids: Vec<_> = ws
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                let w = &self.windows[self.index(*id).unwrap()];
+                !w.exception && w.state == WindowState::Mapped
+            })
+            .collect();
+        let mono = layout == Layout::Monocle
+            || layout == Layout::MasterStack
+                && !ids.is_empty()
+                && layout::cell(settings, size, ids.len(), 0).is_none();
+        let front = self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.workspace == self.active && !w.exception && w.state == WindowState::Mapped)
+            .map(|w| w.id);
+        let mut changes = Vec::new();
+        for w in self
+            .windows
+            .iter_mut()
+            .filter(|w| w.workspace == self.active && w.state == WindowState::Mapped)
+        {
+            let slot = if layout == Layout::Floating || w.exception {
+                None
+            } else if mono {
+                layout::cell(settings, size, 1, 0)
+            } else {
+                layout::cell(
+                    settings,
+                    size,
+                    ids.len(),
+                    ids.iter().position(|v| *v == w.id).unwrap(),
+                )
+            };
+            w.hidden = mono && !w.exception && Some(w.id) != front;
+            if slot != w.slot {
+                if w.slot.is_none() {
+                    w.floating = Some(w.placement.saved().unwrap_or(w.geometry));
+                }
+                let r = slot.unwrap_or_else(|| w.floating.take().unwrap_or(w.geometry));
+                w.slot = slot;
+                if w.placement.committed.floating() {
+                    w.geometry.x = r.x;
+                    w.geometry.y = r.y;
+                }
+                changes.push((w.id, r));
+            }
+        }
+        changes
+    }
     fn index(&self, id: WindowId) -> Result<usize, WindowError> {
         self.windows
             .iter()
