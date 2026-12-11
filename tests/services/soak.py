@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import os
 import json
 import platform
+import re
 import tempfile
 from pathlib import Path
 import signal
@@ -79,26 +80,40 @@ with ExitStack() as stack:
     print(f'::notice::128 Notify calls median={median(durations):.2f} ms p95={sorted(durations)[121]:.2f} ms')
     # Active phase is separate from the idle CPU denominator. All input goes to
     # Xvfb; the clipboard below belongs to this test compositor, never the host.
-    def key():
-        sp.run(['xdotool','key','a'],check=True,timeout=4)
+    def key(keys="a"):
+        sp.run(['xdotool','key',keys],check=True,timeout=4)
     def wait_marker(log, marker, proc):
         deadline=time.monotonic()+12
         while marker not in log.read_text():
             if proc.poll() is not None or time.monotonic()>deadline:
-                raise AssertionError('soak fixture did not report '+marker)
+                # Only report protocol event names/counts from synthetic fixtures;
+                # never emit trace lines, keycodes, file names or clipboard data.
+                summary={}
+                for trace in log.parent.glob('*.wire'):
+                    wire=trace.read_text(errors='replace')
+                    summary[trace.stem]={name:len(re.findall(pattern,wire)) for name,pattern in {
+                        'keyboard_enter':r'wl_keyboard[@#]\d+\.enter\(', 'keyboard_leave':r'wl_keyboard[@#]\d+\.leave\(',
+                        'publish':r'\.set_selection\(', 'offer':r'(?:wl_data_device|primary_selection_device_v1)[@#]\d+\.data_offer\(',
+                        'withdraw':r'\.selection\(nil', 'cancelled':r'\.cancelled\('}.items()}
+                raise AssertionError(f'cycle {cycle}: missing {marker}; {summary}')
             time.sleep(.02)
     probe=Path('tests/nested/gtk_selection.py')
     def fixture(group,role,log):
         output=group.enter_context(log.open('w'))
-        proc=sp.Popen([sys.executable,probe,role],stdout=output,stdin=sp.DEVNULL,env=dict(os.environ,AURORA_WAIT_SELECTION='1'))
+        wire=group.enter_context(log.with_suffix('.wire').open('w'))
+        proc=sp.Popen([sys.executable,probe,role],stdout=output,stderr=wire,stdin=sp.DEVNULL,env=dict(os.environ,AURORA_WAIT_SELECTION='1',WAYLAND_DEBUG='client'))
         def stop():
             if proc.poll() is None: proc.kill()
             proc.wait()
         group.callback(stop)
         return proc
     sp.run(['xdotool','search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'],check=True,timeout=5)
+    # Keep the real Settings/history windows alive for resource sampling but
+    # do not race their initial activation for focus. The user switches to a
+    # fresh workspace for this synthetic copy workload; input policy is unchanged.
+    key('Super_L+2')
     batches=[]
-    for _ in range(3):
+    for cycle in range(1,4):
         shell.kill();shell.wait(timeout=4)
         shell=start('shell',bindir/'aurora-shell')
         with ExitStack() as clients:
