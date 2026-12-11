@@ -85,7 +85,13 @@ pub(super) struct Head {
     pub id: OutputId,
     pub name: String,
     pub mode: KMode,
-    pub queue: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, Vec<WlSurface>>,
+    pub queue: GbmBufferedSurface<
+        GbmAllocator<DrmDeviceFd>,
+        (
+            Vec<WlSurface>,
+            smithay::backend::renderer::element::RenderElementStates,
+        ),
+    >,
     pub damage: OutputDamageTracker,
     pub gate: FrameGate,
     pub last_flip: Option<Instant>,
@@ -184,20 +190,26 @@ impl Head {
             [0.055, 0.067, 0.085, 1.],
         )?;
         if let Some(damage) = result.damage {
-            roots.retain(|w| result.states.element_was_presented(Id::from(w)));
-            self.queue
-                .queue_buffer(Some(result.sync), Some(damage.clone()), roots)?;
+            self.queue.queue_buffer(
+                Some(result.sync),
+                Some(damage.clone()),
+                (roots, result.states),
+            )?;
             self.gate.queued();
             tracing::debug!(output=%self.name,submit_us=start.elapsed().as_micros(),"queued KMS frame");
         }
         Ok(())
     }
     pub fn finish(&mut self, s: &AppState, elapsed: std::time::Duration) -> NativeResult<()> {
-        if let Some(roots) = self.queue.frame_submitted()? {
+        if let Some((roots, states)) = self.queue.frame_submitted()? {
             self.gate.complete();
             let out = &s.monitors[&self.id].output;
             for w in roots {
-                send_frames_surface_tree(&w, out, elapsed, None, |_, _| Some(out.clone()));
+                send_frames_surface_tree(&w, out, elapsed, None, |w, _| {
+                    states
+                        .element_was_presented(Id::from(w))
+                        .then(|| out.clone())
+                });
             }
             let now = Instant::now();
             if let Some(last) = self.last_flip.replace(now) {

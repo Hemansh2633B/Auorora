@@ -64,7 +64,7 @@ pub fn run(config: Config) -> NativeResult<()> {
         mut event_loop,
         control,
         socket_name,
-        ..
+        clients,
     } = super::server::new(config, (1, 1), Some(&seat))?;
     let started = Instant::now();
     let handle = event_loop.handle();
@@ -162,10 +162,19 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut card: Option<gpu::Gpu> = None;
     let mut token = None;
     let mut ready = false;
+    let mut retried = false;
+    let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
+    let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
         if let Some(msg) = e.fault.take() {
-            return Err(msg.into());
+            if msg.starts_with("DRM event") && !retried {
+                tracing::warn!(%msg,"rebuilding DRM card after event error");
+                e.reopen = true;
+                retried = true;
+            } else {
+                return Err(msg.into());
+            }
         }
         if e.reopen {
             if let Some(t) = token.take() {
@@ -210,10 +219,10 @@ pub fn run(config: Config) -> NativeResult<()> {
                                     }
                                 }
                             })?);
-                            let mut p = phase.get();
-                            p.activation();
-                            p.ready();
-                            phase.set(p);
+                            let mut acquired = phase.get();
+                            acquired.activation();
+                            acquired.ready();
+                            phase.set(acquired);
                             card = Some(gpu);
                             e.selected = Some(d);
                             tracing::info!(path=%p.display(),"acquired selected GPU");
@@ -239,13 +248,14 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
         if phase.get().can_present() && session.is_active() {
             if let Some(g) = card.as_mut() {
-                if e.rescan {
-                    g.scan(&mut state)?;
-                }
                 for c in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
                         h.finish(&state, started.elapsed())?;
+                        retried = false;
                     }
+                }
+                if e.rescan {
+                    g.scan(&mut state)?;
                 }
                 if state.dirty {
                     state.flush_layout();
@@ -257,19 +267,52 @@ pub fn run(config: Config) -> NativeResult<()> {
                     state.dirty = false;
                 }
                 for h in g.heads.values_mut() {
-                    h.render(&mut g.renderer, &state, &cursor)?;
+                    if let Err(err) = h.render(&mut g.renderer, &state, &cursor) {
+                        if retried {
+                            return Err(format!(
+                                "{}: presentation still failing after renderer recreation: {err}",
+                                h.name
+                            )
+                            .into());
+                        }
+                        tracing::warn!(output=%h.name,%err,"rebuilding DRM/EGL resources");
+                        retried = true;
+                        e.reopen = true;
+                        break;
+                    }
                 }
-                if !ready && !g.heads.is_empty() {
+                if !ready && !e.reopen && !g.heads.is_empty() {
                     println!("AURORA_READY={socket_name}");
                     ready = true;
                 }
             }
         }
         e.rescan = false;
+        let retry = e.reopen;
         drop(e);
+        if measure {
+            let counts = clients
+                .borrow()
+                .iter()
+                .filter_map(|w| w.upgrade())
+                .fold((0, 0), |(n, s), c| {
+                    (n + 1, s + c.surfaces.load(Ordering::Relaxed))
+                });
+            if last_counts != Some(counts) {
+                tracing::debug!(clients = counts.0, surfaces = counts.1, "resource counts");
+                last_counts = Some(counts);
+            }
+        }
         control.update(&state);
         state.display_handle.flush_clients()?;
-        event_loop.dispatch(state.popup_timeout(), &mut state)?;
+        event_loop.dispatch(
+            if retry {
+                Some(std::time::Duration::ZERO)
+            } else {
+                state.popup_timeout()
+            },
+            &mut state,
+        )?;
         state.cleanup_surfaces();
     }
     if let Some(t) = token {

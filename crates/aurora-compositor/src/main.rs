@@ -35,8 +35,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         .with_target(false)
         .init();
 
-    if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
-        return Err("XDG_RUNTIME_DIR is not set; start Aurora from a user session".into());
+    if !diagnose::runtime_valid() {
+        return Err(
+            "XDG_RUNTIME_DIR must be an owned private 0700 directory in the login session".into(),
+        );
     }
 
     info!(version = env!("CARGO_PKG_VERSION"), backend = ?args.backend, "Starting Aurora");

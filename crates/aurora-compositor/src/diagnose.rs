@@ -9,9 +9,7 @@ pub fn run(backend: crate::cli::Backend) -> Result<(), Box<dyn std::error::Error
         uid.as_raw(),
         !uid.is_root()
     );
-    let valid = std::env::var_os("XDG_RUNTIME_DIR")
-        .and_then(|p| fs::metadata(p).ok())
-        .is_some_and(|m| m.is_dir() && m.uid() == uid.as_raw() && m.mode() & 0o777 == 0o700);
+    let valid = runtime_valid();
     println!("runtime_owned_0700={valid} seat_hint={} logind_runtime={} seatd_socket={} (presence is not authorization)",std::env::var("XDG_SEAT").unwrap_or_else(|_|"seat0 (default)".into()),Path::new("/run/systemd/seats").exists(),Path::new("/run/seatd.sock").exists());
     for (dir, prefix) in [("/sys/class/drm", "card"), ("/sys/class/input", "event")] {
         let entries = fs::read_dir(dir);
@@ -37,4 +35,11 @@ pub fn run(backend: crate::cli::Backend) -> Result<(), Box<dyn std::error::Error
     }
     println!("native linked development families: {}. Runtime EGL/GBM format support and seat authorization require an active seat test.",if cfg!(feature="native"){"drm gbm EGL udev libinput libseat xkbcommon"}else{"native backend disabled"});
     Ok(())
+}
+
+pub fn runtime_valid() -> bool {
+    let uid = smithay::reexports::rustix::process::geteuid();
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .and_then(|p| fs::metadata(p).ok())
+        .is_some_and(|m| m.is_dir() && m.uid() == uid.as_raw() && m.mode() & 0o777 == 0o700)
 }

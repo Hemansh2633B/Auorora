@@ -23,3 +23,21 @@ jobs:
           fi
       - run: cargo build --locked --workspace && cargo test --locked --workspace
       - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
+      - name: Diagnostics and startup rejection without taking a seat
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          trap 'rm -rf -- "$XDG_RUNTIME_DIR"' EXIT
+          target/debug/aurora-compositor --backend drm --diagnose | tee /tmp/diagnose
+          grep -q 'native_build=true' /tmp/diagnose
+          # Reject invalid runtime before any device/session open.
+          chmod 0755 "$XDG_RUNTIME_DIR"
+          if target/debug/aurora-compositor --backend drm 2>/tmp/rejected; then exit 1; fi
+          grep -q 'owned private' /tmp/rejected
+          chmod 0700 "$XDG_RUNTIME_DIR"
+          if ! compgen -G '/dev/dri/card[0-9]*' >/dev/null; then
+            rc=0; LIBSEAT_BACKEND=logind timeout 8 target/debug/aurora-compositor --backend drm 2>/tmp/no-seat || rc=$?
+            test "$rc" -eq 1; grep -E 'libseat acquisition failed|no DRM cards' /tmp/no-seat
+            test -z "$(ls -A "$XDG_RUNTIME_DIR")"
+          fi
