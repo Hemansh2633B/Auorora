@@ -1,0 +1,12 @@
+# Fault tests and evidence scope
+
+| Run | Injected condition | Oracle |
+|---|---|---|
+| `python3 tests/services/profile-faults.py` | file fsync / final rename failure, independent writer holding a lock, expanded migration exceeding the cap, unsafe modes/nonregular files | old bytes remain, temporary file removed, stale revision rejected; no GTK required. Doesn't simulate power loss after directory fsync. |
+| `cargo test --locked -p aurora-compositor` | in-process Wayland display, bad proposals, stale inventory/confirmation, deadline forced into the past | state remains or is restored; Keep requires a presentation; no DRM device opened. |
+| `scripts/test-nested-compositor.sh` | SIGKILL the actual editor during a second scale preview | another client's wl_output returns to scale 1 before the fallback timeout. X11 fixture separately kills only the private X server. |
+| `scripts/test-portal.sh` | exceed concurrent dialogs, unsupported choices, cancel individual requests; terminate test-owned frontend then backend with open choosers | count visible GTK windows, make and close another public request. Test only on its disposable displays/buses. |
+| `tests/services/system-pages.py` (Xvfb + dbus-run-session, dbusmock system bus) | deny and deliberately withhold a reply, release/reacquire the same name on the same connection, close page with call pending | bounded GIO timeout, error shown, no callback into the new page generation. |
+| `scripts/soak-desktop-integration.sh` | bounded Notify burst then idle with settings, history and chooser backend alive | real request round trips, process PSS/CPU and liveness after idle. |
+
+The native build job tests acquisition refusal. It does not inject GPU resets or prove a physical modeset, suspend or lid switch. No intentional fault is applied to a personal system service or real monitor in CI.

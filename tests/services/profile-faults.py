@@ -1,4 +1,5 @@
 """Filesystem transaction tests without a D-Bus/GTK dependency. The schema is tested separately."""
+import fcntl
 import os
 from pathlib import Path
 import runpy
@@ -34,6 +35,17 @@ class Faults(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.transaction('Apply', (self.rev, '#' * module['LIMIT']))
         self.assertEqual(self.store.path.read_bytes(), self.old)
+
+    def test_independent_writer(self):
+        lock=self.store.directory/'.profile.lock';lock.touch(mode=0o600)
+        with lock.open('r+b') as held:
+            fcntl.flock(held,fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError,'busy'):
+                self.store.transaction('Reset',(self.rev,))
+            self.assertEqual(self.store.load(),self.old)
+        self.store.transaction('Reset',(self.rev,))
+        with self.assertRaisesRegex(ValueError,'changed'):
+            self.store.transaction('Reset',(self.rev,))
 
     def test_untrusted_file(self):
         self.store.path.chmod(0o666)

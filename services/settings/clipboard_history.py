@@ -24,6 +24,7 @@ class History(Gtk.Application):
         self.entries = []
         self.limit, self.size, self.persist = 16, 16384, False
         self.cancel = None
+        self.deadline = 0
         state = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state')
         self.path = state / 'aurora/clipboard.json' if state.is_absolute() else None
 
@@ -55,6 +56,9 @@ class History(Gtk.Application):
         self.win.present()
 
     def stop_read(self):
+        if self.deadline:
+            GLib.source_remove(self.deadline)
+            self.deadline = 0
         if self.cancel:
             self.cancel.cancel()
             self.cancel = None
@@ -143,32 +147,44 @@ class History(Gtk.Application):
             return
         cancel = self.cancel = Gio.Cancellable()
         data = bytearray()
+        def timeout():
+            self.deadline = 0
+            self.stop_read()
+            self.note.set_text('Selection timed out')
+            return False
+        self.deadline = GLib.timeout_add_seconds(5, timeout)
+        def finish(message=None):
+            if self.cancel is cancel:
+                self.stop_read()
+                if message: self.note.set_text(message)
         def opened(clip, result):
             try:
                 stream, mime = clip.read_finish(result)
             except GLib.Error:
-                self.note.set_text('Selection unavailable')
+                finish('Selection unavailable')
                 return
             def chunk(_, res):
-                if cancel.is_cancelled():
-                    return
                 try:
                     part = stream.read_bytes_finish(res).get_data()
-                    if part:
+                    if self.cancel is not cancel:
+                        pass
+                    elif part:
                         data.extend(part)
-                        if len(data) > self.size:
-                            self.note.set_text('Too large to keep')
+                        if len(data) <= self.size:
+                            stream.read_bytes_async(min(4096,self.size + 1 - len(data)),0,cancel,chunk)
                             return
-                        stream.read_bytes_async(min(4096, self.size + 1 - len(data)), 0, cancel, chunk)
-                        return
-                    value = data.decode('utf8')
-                    if value and '\0' not in value:
-                        self.entries = ([(mime,value)] + [e for e in self.entries if e[1] != value])[:self.limit]
-                        self.note.set_text('Kept in history')
-                        self.refresh()
+                        finish('Too large to keep')
+                    else:
+                        value = data.decode('utf8')
+                        if value and '\0' not in value:
+                            self.entries = ([(mime,value)] + [e for e in self.entries if e[1] != value])[:self.limit]
+                            finish('Kept in history')
+                            self.refresh()
+                        else: finish('Empty or invalid plain text')
                 except (GLib.Error, UnicodeError, OSError):
-                    self.note.set_text('Could not keep selection')
-            stream.read_bytes_async(min(self.size+1, 4096), 0, cancel, chunk)
+                    finish('Could not keep selection')
+                stream.close_async(0,None,None)
+            stream.read_bytes_async(min(self.size+1,4096),0,cancel,chunk)
         self.clip.read_async(TEXT, 0, cancel, opened)
 
 

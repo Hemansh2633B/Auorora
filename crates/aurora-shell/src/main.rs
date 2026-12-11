@@ -656,11 +656,17 @@ impl KeyboardHandler for Shell {
                 self.selected = (self.selected + 1).min(self.filtered().len().saturating_sub(1))
             }
             Keysym::Up => self.selected = self.selected.saturating_sub(1),
+            Keysym::Home => self.selected = 0,
+            Keysym::End => self.selected = self.filtered().len().saturating_sub(1),
+            Keysym::Page_Up => self.selected = self.selected.saturating_sub(5),
+            Keysym::Page_Down => {
+                self.selected = (self.selected + 5).min(self.filtered().len().saturating_sub(1))
+            }
             Keysym::BackSpace => {
                 self.query.pop();
                 self.selected = 0;
             }
-            Keysym::Return => {
+            Keysym::Return | Keysym::KP_Enter => {
                 if self.children.len() < 64 {
                     if let Some(&i) = self.filtered().get(self.selected) {
                         match self.apps[i].launch() {
