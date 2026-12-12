@@ -255,10 +255,13 @@ impl Permit {
                     }
                 }
                 s.action_pending.set(false);
+                let refresh = r.is_ok() || pairing;
                 if s.generation.get() == gen {
                     done(r.map(|_| ()))
                 }
-                s.schedule();
+                if refresh {
+                    s.schedule()
+                }
             },
         )
     }

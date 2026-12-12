@@ -26,7 +26,10 @@ class Devices(dbusmock.DBusTestCase):
                 self.assertIsNone(child.poll());n=find(text)
                 if n:return n
                 time.sleep(.05)
-            self.fail('missing visible accessible: '+text)
+            names=[]
+            for app in pyatspi.Registry.getDesktop(0):
+                names.extend(n.name for n in pyatspi.findAllDescendants(app,lambda n:n.name and n.getState().contains(pyatspi.STATE_SHOWING)))
+            self.fail(f'missing visible accessible {text!r}; showing: {names[-50:]}')
         def press(text):
             n=expect(text)
             for _ in range(4):
@@ -37,7 +40,7 @@ class Devices(dbusmock.DBusTestCase):
                 n=n.parent
             self.fail('missing activation action: '+text)
         def bluez():
-            p,obj=self.spawn_server_template('bluez5',{},stdout=subprocess.DEVNULL)
+            p,obj=self.spawn_server_template('bluez5',{},stdout=None)
             self.addCleanup(p.wait,4);self.addCleanup(p.terminate)
             return p, dbus.Interface(obj,'org.bluez.Mock')
         press('Bluetooth');expect('org.bluez unavailable')

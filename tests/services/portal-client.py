@@ -74,6 +74,13 @@ opts={'handle_token':GLib.Variant('s','same')}
 start=time.monotonic_ns();first=begin(**opts); wait('first repeated-token chooser',window)
 print('::notice::%s first public OpenFile to mapped chooser %.1f ms (backend already activated)' % (os.environ['AURORA_PORTAL_TEST_BACKEND'],(time.monotonic_ns()-start)/1e6))
 try:
+    outward(backend,first,'org.freedesktop.impl.portal.Request','Close',None)
+except GLib.Error as err:
+    assert Gio.DBusError.get_remote_error(err)=='org.freedesktop.DBus.Error.AccessDenied'
+else:
+    raise AssertionError('backend accepted a direct application Close')
+assert window(), 'denied Close retired a valid frontend request'
+try:
     second=begin(**opts)
 except GLib.Error as err:
     assert 'InvalidArgument' in str(err) or 'Exists' in str(err)

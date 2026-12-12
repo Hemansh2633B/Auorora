@@ -39,6 +39,11 @@ try:
     signals = []
     bus.signal_subscribe(name, name, 'NotificationClosed', path, None, Gio.DBusSignalFlags.NONE,
                          lambda *args: signals.append(args[5].unpack()), None)
+    assert set(invoke('GetCapabilities')[0])=={'body','actions'}
+    try:
+        invoke('Notify',GLib.Variant('(susssasa{sv}i)',('Fixture',0,'','','x'*70000,[],{},50)))
+    except GLib.Error as err: assert Gio.DBusError.get_remote_error(err)=='org.freedesktop.DBus.Error.LimitsExceeded'
+    else: raise AssertionError('oversized notification accepted')
     ident = notify(0, 0)
     # A second unique name cannot take over or close another client's entry.
     peer=Gio.DBusConnection.new_for_address_sync(os.environ['DBUS_SESSION_BUS_ADDRESS'],
@@ -55,7 +60,8 @@ try:
     else:
         raise AssertionError('odd action list accepted')
     other('CloseNotification',GLib.Variant('(u)',(foreign,)))
-    peer.close_sync(None)
+    unexpected=[]
+    peer.signal_subscribe(name,name,'ActionInvoked',path,None,Gio.DBusSignalFlags.NONE,lambda *a:unexpected.append(a[5].unpack()),None)
     assert notify(ident, 150) == ident
     ctx = GLib.MainContext.default()
     end = time.monotonic() + 4
@@ -84,12 +90,16 @@ try:
             while ctx.iteration(False):pass
             time.sleep(.03)
         assert (actionable,'default') in listened, 'action not delivered to originating connection'
+    assert not unexpected, 'action broadcast to a different unique peer'
+    peer.close_sync(None)
     invoke('Show', iface='org.aurora.NotificationCenter1')
     invoke('CloseNotification', GLib.Variant('(u)', (notify(0, 0),)))
     assert proc.poll() is None
 except BaseException:
     wire.seek(0);lines=wire.read().decode(errors='replace').splitlines()
     # Only protocol errors and operation names from the isolated synthetic client.
+    for line in [s for s in lines if re.search(r'zwlr_layer_(?:shell|surface)_v1[@#]|wl_surface[@#]\d+\.(?:commit|destroy)\(',s)][-32:]:
+        print(line[-225:],file=sys.stderr)
     print('Notification fixture:',sys.argv[1], 'pid exit:',proc.poll(),
           [s[-350:] for s in lines if re.search(r'wl_display[@#]1\.error|protocol error|Broken pipe|panicked',s)][-6:],file=sys.stderr)
     raise

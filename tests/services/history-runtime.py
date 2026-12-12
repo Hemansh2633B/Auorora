@@ -71,6 +71,10 @@ try:
     mime,text=json.loads(path.read_text())[0];offer(b'different owner text');click(text+' · '+mime)
     observed=[]
     def copied(c,res):observed.append(c.read_text_finish(res))
+    # AT-SPI activation is dispatched asynchronously. Wait for the X11
+    # ownership change before issuing the single external read; otherwise
+    # GDK can legitimately return this test process's previous offer.
+    wait(lambda:not clip.is_local(),'history claimed external selection')
     clip.read_text_async(None,copied);wait(lambda:observed and observed[0]==text,'restored selection ownership')
     click('Clear history');wait(lambda:not path.exists(),'erased persisted history')
 finally:
