@@ -80,10 +80,11 @@ jobs:
       - name: Public frontend with Rust portal backend
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
-          if ! scripts/test-portal.sh >/tmp/portal-rust 2>&1; then
+          if ! (scripts/test-portal.sh --reference && scripts/test-portal.sh) >/tmp/portal-rust 2>&1; then
             tail -c 3800 /tmp/portal-rust | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+          grep '^::notice::' /tmp/portal-rust
       - name: History protocol parity with separate GTK clients
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |

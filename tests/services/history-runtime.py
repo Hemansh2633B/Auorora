@@ -66,6 +66,12 @@ try:
     for value in ('second','fixture','third'):
         offer(value.encode());click('Keep current text');wait(lambda:values()[:1]==[value],'saved manual selection')
     assert values()==['third','fixture'] and path.stat().st_mode & 0o777 == 0o600
+    proc.terminate();proc.wait(timeout=4)
+    proc=sp.Popen([sys.argv[1]],stdin=sp.DEVNULL);wait(focus,'reopened window')
+    mime,text=json.loads(path.read_text())[0];offer(b'different owner text');click(text+' · '+mime)
+    observed=[]
+    def copied(c,res):observed.append(c.read_text_finish(res))
+    clip.read_text_async(None,copied);wait(lambda:observed and observed[0]==text,'restored selection ownership')
     click('Clear history');wait(lambda:not path.exists(),'erased persisted history')
 finally:
     proc.terminate();proc.wait(timeout=4)

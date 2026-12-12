@@ -34,10 +34,12 @@ def click(title):
 
 original = '# keep this comment\nschema_version = 1\nmax_windows = 11\n[shell]\npanel_height = 34\n'
 call('Apply',GLib.Variant('(ss)', (call('Read')[0],original)))
+start=time.monotonic_ns()
 child = subprocess.Popen([sys.argv[1]],stdin=subprocess.DEVNULL)
 try:
     def height(): return node('Panel height',pyatspi.ROLE_SPIN_BUTTON)
     wait(lambda:height() and height().queryValue().currentValue==34,'initial revision')
+    print('::notice::%s Settings spawn to accessible loaded field %.1f ms' % (sys.argv[1],(time.monotonic_ns()-start)/1e6))
     height().queryValue().currentValue=46
     click('Save for next login')
     wait(lambda:call('Read')[1]==original.replace('34','46'),'only edited value changed')

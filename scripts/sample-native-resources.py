@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Optional hardware-test sampler: only measure this supervisor's two named children."""
 import os
 import sys

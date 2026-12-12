@@ -71,7 +71,8 @@ assert scheme==1
 # A repeated token is not authority over another live request. The real
 # desktop frontend can disambiguate the path or reject the duplicate.
 opts={'handle_token':GLib.Variant('s','same')}
-first=begin(**opts); wait('first repeated-token chooser',window)
+start=time.monotonic_ns();first=begin(**opts); wait('first repeated-token chooser',window)
+print('::notice::%s first public OpenFile to mapped chooser %.1f ms (backend already activated)' % (os.environ['AURORA_PORTAL_TEST_BACKEND'],(time.monotonic_ns()-start)/1e6))
 try:
     second=begin(**opts)
 except GLib.Error as err:
