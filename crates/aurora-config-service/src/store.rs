@@ -127,7 +127,15 @@ impl Store {
         }
         let _cleanup = Cleanup(&tmp);
         f.write_all(bytes)?;
+        #[cfg(test)]
+        if name == PROFILE && std::env::var_os("AURORA_TEST_SYNC_FAILURE").is_some() {
+            return Err(Error::Unavailable);
+        }
         f.sync_all()?;
+        #[cfg(test)]
+        if name == PROFILE && std::env::var_os("AURORA_TEST_DIE_BEFORE_RENAME").is_some() {
+            std::process::exit(73)
+        }
         fs::rename(&tmp, self.0.join(name))?;
         File::open(&self.0)?.sync_all()?;
         Ok(())
@@ -219,6 +227,43 @@ mod tests {
         s.edit("absent", Edit::Reset).unwrap();
         assert!(!s.0.join(".aurora-profile.pending").exists());
         assert!(s.edit("absent", Edit::Reset).is_err());
+    }
+    // These hooks exist only in the unit-test executable, never configd.
+    #[test]
+    fn crash_writer_child() {
+        let Some(directory) = std::env::var_os("AURORA_TEST_PROFILE_DIR") else {
+            return;
+        };
+        let s = Store(directory.into());
+        let rev = s.read().unwrap().0;
+        assert!(s.edit(&rev, Edit::Reset).is_err());
+    }
+    #[test]
+    fn interrupted_real_process_preserves_revision_and_releases_flock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Store(tmp.path().to_owned());
+        let old = b"# preserved bytes\nmax_windows=12\n";
+        fs::write(s.0.join(PROFILE), old).unwrap();
+        let revision = s.read().unwrap().0;
+        for (var, code) in [
+            ("AURORA_TEST_SYNC_FAILURE", 0),
+            ("AURORA_TEST_DIE_BEFORE_RENAME", 73),
+        ] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "store::tests::crash_writer_child"])
+                .env("AURORA_TEST_PROFILE_DIR", &s.0)
+                .env(var, "1")
+                .status()
+                .unwrap();
+            assert_eq!(child.code(), Some(code));
+            assert_eq!(s.read().unwrap().0, revision);
+            assert_eq!(fs::read(s.0.join(BACKUP)).unwrap(), old);
+        }
+        assert!(s.0.join(".aurora-profile.pending").is_file());
+        let reset = s.edit(&revision, Edit::Reset).unwrap();
+        assert!(!s.0.join(".aurora-profile.pending").exists());
+        s.edit(&reset, Edit::Restore).unwrap();
+        assert_eq!(fs::read(s.0.join(PROFILE)).unwrap(), old);
     }
     #[test]
     fn deny_large_migration_and_symlink() {

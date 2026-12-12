@@ -28,6 +28,7 @@ struct History {
     watch: RefCell<Option<aurora_ui::ProfileWatch>>,
     path: Option<PathBuf>,
     busy: Cell<bool>,
+    loading: Cell<Option<u64>>,
     queue: RefCell<VecDeque<Disk>>,
 }
 impl History {
@@ -60,7 +61,7 @@ impl History {
     }
     fn changed(self: &Rc<Self>) {
         self.ui();
-        if self.policy.borrow().clipboard_persist {
+        if self.policy.borrow().clipboard_persist && self.loading.get().is_none() {
             self.disk(Disk::Save(self.rows.borrow().clone()))
         }
     }
@@ -87,12 +88,19 @@ impl History {
                     q.pop_front()
                 } {
                     let Some(path) = ui.path.clone() else { break };
+                    let load = match &op {
+                        Disk::Load(_, epoch) => Some(*epoch),
+                        _ => None,
+                    };
                     let result = gio::spawn_blocking(move || match op {
                         Disk::Load(p, e) => storage::load(&path, &p).map(|r| Some((e, r))),
                         Disk::Save(rows) => storage::save(&path, rows).map(|_| None),
                         Disk::Erase => storage::erase(&path).map(|_| None),
                     })
                     .await;
+                    if load.is_some() && ui.loading.get() == load {
+                        ui.loading.set(None)
+                    }
                     match result {
                         Ok(Ok(Some((epoch, mut loaded))))
                             if ui.epoch.get() == epoch && ui.policy.borrow().clipboard_persist =>
@@ -114,15 +122,17 @@ impl History {
         let old = self.policy.borrow().clipboard_persist;
         let known = profile.is_some();
         let p = profile.map(|c| c.privacy).unwrap_or_default();
-        let persist = p.clipboard_persist;
+        let persist = p.clipboard_persist && self.path.is_some();
         *self.policy.borrow_mut() = p.clone();
         let epoch = self.epoch.get().wrapping_add(1);
         if !persist || !old {
             self.epoch.set(epoch);
+            self.loading.set(None);
         }
         storage::trim(&mut self.rows.borrow_mut(), &p);
         self.ui();
         if persist && !old {
+            self.loading.set(Some(epoch));
             self.disk(Disk::Load(p, epoch))
         } else if persist {
             self.changed()
@@ -137,6 +147,7 @@ impl History {
     fn clear(self: &Rc<Self>) {
         self.stop_read();
         self.epoch.set(self.epoch.get().wrapping_add(1));
+        self.loading.set(None);
         self.rows.borrow_mut().clear();
         self.ui();
         self.disk(Disk::Erase)
@@ -247,6 +258,7 @@ impl History {
             read: RefCell::default(),
             watch: RefCell::default(),
             busy: Cell::default(),
+            loading: Cell::default(),
             queue: RefCell::default(),
         });
         let weak = Rc::downgrade(&ui);

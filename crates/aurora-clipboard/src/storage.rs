@@ -40,7 +40,23 @@ pub fn trim(entries: &mut Entries, p: &Privacy) {
     });
     entries.truncate(p.clipboard_entries.into())
 }
+fn private_parent(path: &Path) -> io::Result<Option<&Path>> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| io::Error::other("No state directory"))?;
+    match dir.symlink_metadata() {
+        Ok(m) if m.is_dir() && m.uid() == getuid().as_raw() && m.mode() & 0o022 == 0 => {
+            Ok(Some(dir))
+        }
+        Ok(_) => Err(io::Error::other("Unsafe state directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 pub fn load(path: &Path, p: &Privacy) -> io::Result<Entries> {
+    if private_parent(path)?.is_none() {
+        return Ok(vec![]);
+    }
     let f = match OpenOptions::new()
         .read(true)
         .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
@@ -68,6 +84,9 @@ pub fn load(path: &Path, p: &Privacy) -> io::Result<Entries> {
     Ok(rows)
 }
 pub fn erase(path: &Path) -> io::Result<()> {
+    if private_parent(path)?.is_none() {
+        return Ok(());
+    }
     match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         r => r,
@@ -81,10 +100,7 @@ pub fn save(path: &Path, rows: Entries) -> io::Result<()> {
         .parent()
         .ok_or_else(|| io::Error::other("No state directory"))?;
     DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    let m = dir.symlink_metadata()?;
-    if !m.is_dir() || m.uid() != getuid().as_raw() || m.mode() & 0o022 != 0 {
-        return Err(io::Error::other("Unsafe state directory"));
-    }
+    private_parent(path)?.ok_or_else(|| io::Error::other("Missing state directory"))?;
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(b"[")?;
     let mut count = 2;
@@ -107,6 +123,18 @@ pub fn save(path: &Path, rows: Entries) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn symlink_parent_cannot_redirect_clear() {
+        let d = tempfile::tempdir().unwrap();
+        let other = d.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let sentinel = other.join("clipboard.json");
+        fs::write(&sentinel, b"untouched").unwrap();
+        let alias = d.path().join("aurora");
+        std::os::unix::fs::symlink(other, &alias).unwrap();
+        assert!(erase(&alias.join("clipboard.json")).is_err());
+        assert_eq!(fs::read(sentinel).unwrap(), b"untouched");
+    }
     #[test]
     fn filtering_and_private_format() {
         let d = tempfile::tempdir().unwrap();
