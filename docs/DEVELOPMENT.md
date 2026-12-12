@@ -1,5 +1,8 @@
 # Aurora Development Guide
 
+For the 0.3.2 service workspace install GTK4 development headers as well as the compositor headers. Run the [paired service fixtures](MIGRATION_TEST_RESULTS.md) on disposable buses. Keep reference Python clients out of production packages.
+
+
 ## Native development and CI
 
 Run `cargo fmt --all -- --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo build --locked --workspace`, `cargo test --locked --workspace` and `RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps`. Repeat with `--no-default-features` for nested-only. `PYTHON=/usr/bin/python3 AURORA_IDLE_SECONDS=125 scripts/test-nested-compositor.sh` keeps the original real-client gates. The [native CI job](../.github/workflows/native.yml) links native libraries and tests safe startup rejection, not a modeset. [Fedora RPM job](../.github/workflows/fedora.yml) builds offline from a locked vendor source. Never substitute a mocked framebuffer or qualifying hardware on the basis of these jobs.

@@ -1,0 +1,36 @@
+# 0.3.2 migration evidence (draft)
+
+## What ran
+
+- Merged reference `99de138`: Rust CI, native, desktop services and Fedora passed (Actions runs 48846736064, 48846735978, 48846735974, 48846735114). For earlier nested performance evidence and its hardware limits see [performance](PERFORMANCE.md).
+- Five local reference filesystem fault tests passed via `python3 tests/services/profile-faults.py`. These use the reference implementation; they are not Rust parity results.
+- Rust CI at `dd776ad` passed the Settings1 comparison and nested smoke steps (run 48951137205). Native compile/test and the separate reference service job passed. This predates the native history and portal candidates.
+- `a6c90e8`: Rust unit tests passed, but the docs step failed; no external Rust history parity evidence from that run. `fe15ceb`: portal's GTK title parameter failed native compilation; fixed before `e1ccf83`. Native checks at `e1ccf83` passed (48951800152). The green **Desktop services** job exercises the reference portal, not the Rust chooser.
+
+## How to reproduce the gates
+
+| Scope | Command | Required environment |
+|---|---|---|
+| Rust validation, profile locks/staging, history format, editor parsing | `cargo test --locked --workspace` | GTK4, Wayland and compositor dev libraries |
+| Config activation, stale proposals and recovery, GTK profile editor | `scripts/test-settings.sh` | Private session buses, Xvfb, Python GTK/AT-SPI clients |
+| Manual-only clipboard, sensitive hints, size bound, persistence | `scripts/test-history-compat.sh` | Same external GTK owner and AT-SPI actions for both histories |
+| Portal selection, cancel, limits, frontend restart and deadline | `scripts/test-portal.sh --reference` then `scripts/test-portal.sh` | Real public xdg-desktop-portal frontend; synthetic local files |
+| Integrated clients, X authentication, compositor display rollback | `scripts/test-nested-compositor.sh` with CI environment | Weston/Xvfb/llvmpipe, pinned XWM, GTK/Qt/X11 fixtures |
+| Package upgrade | Fedora workflow, actual `99de138` source/locked build | Fedora 44, complete vendored old and new dependency sets |
+
+## Measurements and release blockers
+
+The Settings1 comparison reports first activation plus Read, 100 warm round trips (median/p95), daemon PSS before/after transactions, and 5-second idle process CPU on the same runner. This is a development-build subsystem comparison, not a whole-desktop benchmark. Shared caches and a short idle window affect the result. The historical 0.3.1 300-second nested sample was 251100 KiB summed PSS; **no like-for-like whole-desktop 0.3.2 delta is established**. Re-run both installed builds on the same host/display, renderer, profile, provider fixtures and workloads; collect process and total PSS, idle CPU, first pixels and dialogs, churn and provider restart, and notification and bus round trips. Do not infer an improvement from language choice.
+
+Unqualified: complete native Settings/providers/status, notification migration, GTK4 chooser behavioral parity/document grants, Python-free integrated preview, native seat/hardware, accessibility on a real screen reader. Keep working predecessors installed where parity is missing. PR remains a draft.
+
+### Same-runner Settings1 sample
+
+On run 48951800168 (`e1ccf83`, Ubuntu 24.04 hosted runner), identical isolated profile transactions yielded:
+
+| Backend | Activation + first Read | Warm Read median / p95 (100) | Daemon PSS first / after | 5 s idle CPU |
+|---|---:|---:|---:|---:|
+| 0.3.1 Python reference | 50.56 ms | 1.77 / 1.85 ms | 12724 / 13139 KiB | 0.00% |
+| Rust development build | 5.17 ms | 0.60 / 0.64 ms | 7254 / 7274 KiB | 0.00% |
+
+This measures the config daemon only (not transient validator subprocess peaks). The Rust portal in the same run handled cancellation, frontend Close and concurrency limits but did **not** complete the authorized OpenFile selection in the GTK4 chooser. A green compile does not qualify the portal for RPM cutover. Profile editor native checks passed at `9623fae` (48951947569).

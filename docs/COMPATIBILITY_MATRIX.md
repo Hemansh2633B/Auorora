@@ -1,5 +1,8 @@
 # 0.3.1 development compatibility matrix
 
+For Rust vs predecessor results (not just toolkit compatibility), see [migration test results](MIGRATION_TEST_RESULTS.md).
+
+
 PASS means the named fixture passed, **not** that all applications using the protocol work. PARTIAL means narrower evidence than the feature name. NOT TESTED means no qualifying run. No physical combination is release-qualified.
 
 Environment **N**: [e08d788 nested suite](https://github.com/Hemansh2633B/Auorora/actions/runs/48824463672/job/150121794946), Ubuntu 24.04 x86_64, Xvfb hosting Winit/llvmpipe, Smithay 0.7.0, optional satellite `6f6b617`. Exact distribution revisions in `nested-framebuffer/packages.txt` (short-lived CI artifact). **S**: [private services](https://github.com/Hemansh2633B/Auorora/actions/runs/48825196361), Ubuntu 24.04, Xvfb, disposable session/system buses and virtual audio. **D**: [native backend](https://github.com/Hemansh2633B/Auorora/actions/runs/48825196371), no GPU/input seat. The tests in these rows are automated unless marked manual.

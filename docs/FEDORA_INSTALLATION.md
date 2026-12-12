@@ -1,5 +1,8 @@
 # Fedora build and experimental installation
 
+In the 0.3.2 draft, shared Python UI modules move from `-config` to `-ui-common`. Install matching-version subpackages in one transaction. See [runtime policy and installed-package checks](PYTHON_RUNTIME_POLICY.md).
+
+
 The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
 
 ## Build
