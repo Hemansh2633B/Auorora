@@ -314,10 +314,10 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         stack.add_titled(&scroll, Some(title), title);
         let item = gtk::ToggleButton::with_label(title);
         item.set_group(group.as_ref());
-        let pages = stack.clone();
+        let target = stack.clone();
         item.connect_toggled(move |button| {
             if button.is_active() {
-                pages.set_visible_child_name(title)
+                target.set_visible_child_name(title)
             }
         });
         if group.is_none() {
