@@ -1,4 +1,4 @@
-//! 0.3.1 plaintext format: a bounded JSON array of [mime,text]. No implicit capture.
+//! 0.3.1 plaintext format: a bounded JSON array of `[mime,text]`. No implicit capture.
 use aurora_core::config::Privacy;
 use rustix::{fs::OFlags, process::getuid};
 use std::{

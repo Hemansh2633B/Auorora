@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/aurora-portal",
     "crates/aurora-ui",
     "crates/aurora-clipboard",
     "crates/aurora-display-editor",

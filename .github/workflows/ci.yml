@@ -68,6 +68,12 @@ jobs:
             exit 1
           fi
           cat /tmp/settings
+      - name: Public frontend with Rust portal backend
+        run: |
+          if ! scripts/test-portal.sh >/tmp/portal-rust 2>&1; then
+            tail -c 3800 /tmp/portal-rust | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
       - name: History protocol parity with separate GTK clients
         run: |
           if ! scripts/test-history-compat.sh >/tmp/parity 2>&1; then
