@@ -331,6 +331,18 @@ impl Settings {
     ) -> zbus::Result<()>;
 }
 pub fn run(deadline: Duration) -> Result<(), Box<dyn std::error::Error>> {
+    // The backend creates its own local chooser. On a private login bus GTK
+    // must not synchronously ask the public frontend for desktop settings
+    // while the frontend is itself waiting for this backend to acquire its name.
+    let flags = std::env::var("GDK_DEBUG").unwrap_or_default();
+    std::env::set_var(
+        "GDK_DEBUG",
+        if flags.is_empty() {
+            "no-portals".into()
+        } else {
+            format!("{flags},no-portals")
+        },
+    );
     gtk::init()?;
     glib::set_application_name("Aurora File Chooser");
     let ctx = glib::MainContext::default();

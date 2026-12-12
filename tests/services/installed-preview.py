@@ -19,7 +19,13 @@ def until(predicate, description, seconds=15):
         result=predicate()
         if result:return result
         time.sleep(.06)
-    raise AssertionError(description)
+    # The supervisor removes the private logs during teardown. Preserve just
+    # the component startup errors from this synthetic profile before then.
+    evidence=[]
+    for log in sorted(run.glob('*/runtime/*/*.log')):
+        with log.open('rb') as f:
+            f.seek(max(0,log.stat().st_size-640));evidence.append(log.name+': '+f.read(640).decode(errors='replace'))
+    raise AssertionError(description+'; '+' | '.join(evidence))
 
 def stop(proc):
     if proc.poll() is None:
