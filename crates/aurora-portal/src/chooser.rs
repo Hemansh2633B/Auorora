@@ -1,0 +1,248 @@
+//! Typed option validation happens before creating a dialog or exporting a request object.
+use super::{Options, Reply};
+use gtk::{gio, prelude::*};
+use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
+use zbus::zvariant::{OwnedValue, Value};
+type Filter = (String, Vec<(u32, String)>);
+type Dialog = (gtk::FileChooserDialog, Vec<(gtk::FileFilter, Filter)>);
+fn take<T: TryFrom<OwnedValue>>(map: &mut Options, k: &str) -> Option<Option<T>> {
+    map.remove(k).map(T::try_from).transpose().ok()
+}
+fn path(value: Option<Vec<u8>>) -> Option<Option<PathBuf>> {
+    let Some(mut bytes) = value else {
+        return Some(None);
+    };
+    if bytes.last() == Some(&0) {
+        bytes.pop();
+    }
+    if bytes.is_empty() {
+        return Some(None);
+    }
+    if bytes.contains(&0) {
+        return None;
+    }
+    let p = PathBuf::from(OsString::from_vec(bytes));
+    p.is_absolute().then_some(Some(p))
+}
+fn label(s: &str, n: usize) -> String {
+    s.chars().take(n).filter(|c| !c.is_control()).collect()
+}
+pub(crate) struct Spec {
+    app: String,
+    title: String,
+    parent: String,
+    save: bool,
+    modal: bool,
+    multiple: bool,
+    directory: bool,
+    folder: Option<PathBuf>,
+    file: Option<PathBuf>,
+    name: Option<String>,
+    accept: Option<String>,
+    filters: Vec<Filter>,
+    current: Option<Filter>,
+}
+impl Spec {
+    pub fn parse(
+        app: &str,
+        title: &str,
+        parent: &str,
+        save: bool,
+        mut opts: Options,
+    ) -> Option<Self> {
+        let modal = take(&mut opts, "modal")?.unwrap_or(true);
+        let multiple = !save && take(&mut opts, "multiple")?.unwrap_or(false);
+        let directory = !save && take(&mut opts, "directory")?.unwrap_or(false);
+        let folder = path(take(&mut opts, "current_folder")?)?;
+        let file = if save {
+            path(take(&mut opts, "current_file")?)?
+        } else {
+            None
+        };
+        let name: Option<String> = if save {
+            take(&mut opts, "current_name")?
+        } else {
+            None
+        };
+        if name
+            .as_ref()
+            .is_some_and(|s| s.contains('/') || matches!(s.as_str(), "." | ".."))
+        {
+            return None;
+        }
+        let filters: Vec<Filter> = take(&mut opts, "filters")?.unwrap_or_default();
+        let current: Option<Filter> = take(&mut opts, "current_filter")?;
+        let accept = take(&mut opts, "accept_label")?;
+        type Choice = (String, String, Vec<(String, String)>, String);
+        let choices: Vec<Choice> = take(&mut opts, "choices")?.unwrap_or_default();
+        if !opts.is_empty()
+            || !choices.is_empty()
+            || filters.len() > 128
+            || filters
+                .iter()
+                .chain(current.iter())
+                .any(|(n, r)| n.is_empty() || r.len() > 128 || r.iter().any(|(k, _)| *k > 1))
+        {
+            return None;
+        }
+        if !parent.is_empty() && parent.strip_prefix("wayland:").unwrap_or("").is_empty() {
+            return None;
+        }
+        Some(Self {
+            app: label(app, 180),
+            title: label(title, 180),
+            parent: parent.into(),
+            save,
+            modal,
+            multiple,
+            directory,
+            folder,
+            file,
+            name,
+            accept,
+            filters,
+            current,
+        })
+    }
+    fn dialog(self) -> Option<Dialog> {
+        let (action, verb) = if self.save {
+            (gtk::FileChooserAction::Save, "Save file")
+        } else if self.directory {
+            (gtk::FileChooserAction::SelectFolder, "Select folder")
+        } else {
+            (gtk::FileChooserAction::Open, "Open file")
+        };
+        let dialog = gtk::FileChooserDialog::new(
+            Some(format!("Aurora — {verb}")),
+            None::<&gtk::Window>,
+            action,
+            &[
+                ("_Cancel", gtk::ResponseType::Cancel),
+                (verb, gtk::ResponseType::Accept),
+            ],
+        );
+        dialog.add_css_class("aurora-chrome");
+        dialog.set_default_response(gtk::ResponseType::Accept);
+        dialog.set_modal(self.modal);
+        dialog.set_select_multiple(self.multiple);
+        let app = if self.app.is_empty() {
+            "Local application"
+        } else {
+            &self.app
+        };
+        let banner = gtk::Label::new(Some(&format!(
+            "{verb} · {app}\n{}\n{}",
+            self.title,
+            label(self.accept.as_deref().unwrap_or(""), 80)
+        )));
+        banner.set_wrap(true);
+        dialog.content_area().prepend(&banner);
+        if let Some(p) = self.folder {
+            dialog
+                .set_current_folder(Some(&gio::File::for_path(p)))
+                .ok()?;
+        }
+        if let Some(p) = self.file {
+            dialog.set_file(&gio::File::for_path(p)).ok()?
+        } else if let Some(n) = self.name {
+            dialog.set_current_name(&n)
+        }
+        // current_filter selects a supplied filter; it does not grant an
+        // additional rule when the caller did not list it.
+        let filters = self
+            .filters
+            .into_iter()
+            .map(|spec| {
+                let f = gtk::FileFilter::new();
+                f.set_name(Some(&label(&spec.0, 100)));
+                for (k, p) in &spec.1 {
+                    if *k == 0 {
+                        f.add_pattern(p)
+                    } else {
+                        f.add_mime_type(p)
+                    }
+                }
+                dialog.add_filter(&f);
+                if self.current.as_ref() == Some(&spec) {
+                    dialog.set_filter(&f)
+                }
+                (f, spec)
+            })
+            .collect();
+        if !self.parent.is_empty() {
+            gtk::prelude::WidgetExt::realize(&dialog);
+            let top = dialog
+                .surface()?
+                .downcast::<gdk4_wayland::WaylandToplevel>()
+                .ok()?;
+            if !top.set_transient_for_exported(self.parent.strip_prefix("wayland:")?) {
+                return None;
+            }
+        }
+        Some((dialog, filters))
+    }
+    pub async fn show(
+        self,
+        cancel: async_channel::Receiver<()>,
+        timeout: std::time::Duration,
+    ) -> Reply {
+        let Some((dialog, filters)) = self.dialog() else {
+            return super::reject();
+        };
+        let outcome = gtk::glib::future_with_timeout(
+            timeout,
+            futures_lite::future::or(
+                async {
+                    let _ = cancel.recv().await;
+                    gtk::ResponseType::Cancel
+                },
+                dialog.run_future(),
+            ),
+        )
+        .await;
+        let mut result = (1, Options::new());
+        if outcome == Ok(gtk::ResponseType::Accept) {
+            let files = dialog.files();
+            let selected = (|| {
+                let n = files.n_items();
+                if !(1..=256).contains(&n) {
+                    return None;
+                }
+                let mut uris = vec![];
+                for i in 0..n {
+                    let f = files.item(i)?.downcast::<gio::File>().ok()?;
+                    if !f.is_native() {
+                        return None;
+                    }
+                    uris.push(f.uri().to_string())
+                }
+                let mut opts = Options::new();
+                opts.insert("uris".into(), Value::from(uris).try_to_owned().ok()?);
+                if let Some(f) = dialog.filter() {
+                    if let Some((_, spec)) = filters.into_iter().find(|(v, _)| *v == f) {
+                        opts.insert(
+                            "current_filter".into(),
+                            Value::from(spec).try_to_owned().ok()?,
+                        );
+                    }
+                }
+                Some(opts)
+            })();
+            result = selected.map(|v| (0, v)).unwrap_or_else(super::reject)
+        }
+        dialog.destroy();
+        result
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unsupported_options_and_parents_fail_closed() {
+        let mut o = Options::new();
+        o.insert("whatever".into(), true.into());
+        assert!(Spec::parse("", "", "", false, o).is_none());
+        assert!(Spec::parse("", "", "x11:42", true, Options::new()).is_none());
+        assert!(Spec::parse("", "", "", false, Options::new()).is_some());
+    }
+}

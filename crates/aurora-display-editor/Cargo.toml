@@ -1,0 +1,15 @@
+[package]
+name = "aurora-display-editor"
+description = "Unprivileged GTK4 display preview capability client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[[bin]]
+name = "display-editor"
+path = "src/main.rs"
+[dependencies]
+aurora-ui = { path="../aurora-ui" }
+gtk = {package="gtk4",version="0.9"}
+[lints]
+workspace = true

@@ -6,12 +6,11 @@ pub(super) struct Adapter(Child);
 impl Adapter {
     pub fn start(socket: &str) -> Option<Self> {
         let helper = if cfg!(debug_assertions) {
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../services/x11/aurora-xwayland"
-            )
+            std::env::current_exe()
+                .ok()?
+                .with_file_name("aurora-xwayland")
         } else {
-            "/usr/libexec/aurora-xwayland"
+            "/usr/libexec/aurora-xwayland".into()
         };
         match Command::new(helper)
             .env("WAYLAND_DISPLAY", socket)

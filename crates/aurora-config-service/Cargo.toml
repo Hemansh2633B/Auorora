@@ -1,0 +1,26 @@
+[package]
+name = "aurora-config-service"
+description = "Revisioned Aurora profile transactions on the session bus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aurora-configd"
+path = "src/main.rs"
+
+[dependencies]
+aurora-core = { path = "../aurora-core" }
+sha2 = "0.10"
+rustix = { version = "1", features = ["fs", "process"] }
+toml.workspace = true
+zbus = "4.4"
+blocking = "1.6"
+async-lock = "3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

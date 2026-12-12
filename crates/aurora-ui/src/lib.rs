@@ -1,0 +1,229 @@
+//! Shared GTK-main-context subscriptions. Never observe or mutate a login's profile directly.
+use aurora_core::config::Config;
+use gtk::{gio, prelude::*};
+use std::{cell::RefCell, rc::Rc};
+const IFACE: &str = "org.aurora.Settings1";
+const PATH: &str = "/org/aurora/Settings1";
+struct State {
+    signal: Option<(gio::DBusConnection, gio::SignalSubscriptionId)>,
+    read: Option<gio::Cancellable>,
+}
+impl State {
+    fn invalidate(&mut self) {
+        if let Some(c) = self.read.take() {
+            c.cancel()
+        }
+        if let Some((bus, sub)) = self.signal.take() {
+            bus.signal_unsubscribe(sub)
+        }
+    }
+}
+#[derive(Clone)]
+pub struct Snapshot {
+    pub bus: gio::DBusConnection,
+    pub owner: String,
+    pub revision: String,
+    pub text: String,
+    pub valid: bool,
+}
+type Update = Rc<dyn Fn(Option<Snapshot>)>;
+fn read(bus: &gio::DBusConnection, owner: &str, state: &Rc<RefCell<State>>, update: &Update) {
+    let cancel = gio::Cancellable::new();
+    if let Some(old) = state.borrow_mut().read.replace(cancel.clone()) {
+        old.cancel()
+    }
+    let guard = cancel.clone();
+    let callback = update.clone();
+    let source = bus.clone();
+    let sender = owner.to_string();
+    bus.call(
+        Some(owner),
+        PATH,
+        IFACE,
+        "Read",
+        None,
+        None,
+        gio::DBusCallFlags::NO_AUTO_START,
+        4000,
+        Some(&cancel),
+        move |reply| {
+            if !guard.is_cancelled() {
+                callback(
+                    reply
+                        .ok()
+                        .and_then(|v| v.get::<(String, String, bool)>())
+                        .filter(|(_, s, _)| s.len() <= 65536)
+                        .map(|(revision, text, valid)| Snapshot {
+                            bus: source,
+                            owner: sender,
+                            revision,
+                            text,
+                            valid,
+                        }),
+                )
+            }
+        },
+    )
+}
+pub struct ProfileWatch {
+    stop: Option<Box<dyn FnOnce()>>,
+}
+impl Drop for ProfileWatch {
+    fn drop(&mut self) {
+        if let Some(f) = self.stop.take() {
+            f()
+        }
+    }
+}
+pub fn watch_profile(update: impl Fn(Option<Config>) + 'static) -> ProfileWatch {
+    watch_snapshot(move |s| {
+        update(
+            s.filter(|v| v.valid)
+                .and_then(|v| Config::parse(&v.text).ok()),
+        )
+    })
+}
+pub fn watch_snapshot(update: impl Fn(Option<Snapshot>) + 'static) -> ProfileWatch {
+    let update: Update = Rc::new(update);
+    let state = Rc::new(RefCell::new(State {
+        signal: None,
+        read: None,
+    }));
+    let s = state.clone();
+    let cb = update.clone();
+    let lost = state.clone();
+    let id = gio::bus_watch_name(
+        gio::BusType::Session,
+        IFACE,
+        gio::BusNameWatcherFlags::AUTO_START,
+        move |bus, _, owner| {
+            s.borrow_mut().invalidate();
+            let subscription = s.clone();
+            let changed = cb.clone();
+            let sub = bus.signal_subscribe(
+                Some(owner),
+                Some(IFACE),
+                Some("Changed"),
+                Some(PATH),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |conn, sender, _, _, _, _| read(conn, sender, &subscription, &changed),
+            );
+            s.borrow_mut().signal = Some((bus.clone(), sub));
+            read(&bus, owner, &s, &cb)
+        },
+        move |_, _| {
+            lost.borrow_mut().invalidate();
+            update(None)
+        },
+    );
+    ProfileWatch {
+        stop: Some(Box::new(move || {
+            gio::bus_unwatch_name(id);
+            state.borrow_mut().invalidate()
+        })),
+    }
+}
+/// A visible label also names the field in the GTK accessibility tree.
+pub fn label_for(text: &str, widget: &gtk::Widget) -> gtk::Label {
+    let l = gtk::Label::new(Some(text));
+    l.set_xalign(0.);
+    l.set_mnemonic_widget(Some(widget));
+    widget.update_relation(&[gtk::accessible::Relation::LabelledBy(&[l.upcast_ref()])]);
+    l
+}
+
+/// One display-scoped GTK stylesheet per client process. GTK's own focus,
+/// semantic colours, font size and accessibility theme take precedence.
+pub struct Chrome {
+    css: gtk::CssProvider,
+    display: gtk::gdk::Display,
+    settings: gtk::Settings,
+    handler: RefCell<Option<gtk::glib::SignalHandlerId>>,
+    shell: RefCell<aurora_core::config::ShellConfig>,
+    refreshing: std::cell::Cell<bool>,
+}
+impl Chrome {
+    pub fn install() -> Option<Rc<Self>> {
+        let chrome = Rc::new(Self {
+            css: gtk::CssProvider::new(),
+            display: gtk::gdk::Display::default()?,
+            settings: gtk::Settings::default()?,
+            handler: RefCell::default(),
+            shell: RefCell::default(),
+            refreshing: Default::default(),
+        });
+        gtk::style_context_add_provider_for_display(
+            &chrome.display,
+            &chrome.css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        // The callback holds only the data it needs via a weak owner.
+        let weak = Rc::downgrade(&chrome);
+        let id = chrome.settings.connect_gtk_theme_name_notify(move |_| {
+            if let Some(c) = weak.upgrade() {
+                c.refresh()
+            }
+        });
+        chrome.refresh();
+        chrome.handler.replace(Some(id));
+        Some(chrome)
+    }
+    pub fn configure(&self, shell: &aurora_core::config::ShellConfig) {
+        if *self.shell.borrow() != *shell {
+            self.shell.replace(shell.clone());
+            self.refresh()
+        }
+    }
+    fn refresh(&self) {
+        use aurora_core::config::Theme;
+        if self.refreshing.replace(true) {
+            return;
+        }
+        let p = self.shell.borrow().clone();
+        let contrast = self
+            .settings
+            .gtk_theme_name()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("highcontrast"));
+        if contrast || p.theme == Theme::System {
+            self.settings
+                .reset_property("gtk-application-prefer-dark-theme")
+        } else {
+            self.settings
+                .set_gtk_application_prefer_dark_theme(p.theme == Theme::Dark)
+        }
+        let mut css = String::new();
+        if !contrast {
+            if p.theme != Theme::System {
+                let [bg, fg, ..] = p.chrome_palette();
+                css.push_str(&format!(
+                    ".aurora-chrome {{ background-color: #{bg:06x}; color: #{fg:06x}; }}"
+                ));
+            }
+            if !p.font_family.is_empty()
+                && p.font_family
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " -_".contains(c))
+            {
+                css.push_str(&format!(
+                    ".aurora-chrome {{ font-family: \"{}\"; }}",
+                    p.font_family
+                ));
+            }
+            css.push_str(&format!(
+                ".aurora-chrome .accent-mark {{ border-left: 3px solid #{:06x}; }}",
+                p.accent
+            ));
+        }
+        self.css.load_from_data(&css);
+        self.refreshing.set(false);
+    }
+}
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        if let Some(id) = self.handler.take() {
+            self.settings.disconnect(id)
+        }
+        gtk::style_context_remove_provider_for_display(&self.display, &self.css);
+    }
+}

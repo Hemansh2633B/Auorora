@@ -1,0 +1,17 @@
+[package]
+name = "aurora-portal"
+description = "Frontend-authorized Aurora GTK4 file chooser backend"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+aurora-core = {path="../aurora-core"}
+aurora-ui = {path="../aurora-ui"}
+gtk = {package="gtk4",version="0.9"}
+gdk4-wayland = "0.9"
+zbus = "4.4"
+async-channel = "2"
+futures-lite = "2"
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name="aurora-settings"
+description="GTK4 revision-aware Aurora profile editor"
+version.workspace=true
+edition.workspace=true
+license.workspace=true
+rust-version.workspace=true
+[dependencies]
+aurora-system-services={path="../aurora-system-services"}
+aurora-core={path="../aurora-core"}
+aurora-ui={path="../aurora-ui"}
+gtk={package="gtk4",version="0.9"}
+toml_edit="0.22"
+[lints]
+workspace=true

@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
 permissions:
   contents: read
 
@@ -16,17 +20,21 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install compositor build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential pkg-config \
+            build-essential libgtk-4-dev pkg-config \
             libwayland-dev libxkbcommon-dev \
             libegl-dev libgl-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pyatspi python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+      - name: Install GTK4 layer-shell development library
+        run: .github/scripts/gtk4-layer-shell.sh
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -35,6 +43,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Formatting
         run: cargo fmt --all -- --check
+      - name: Keep compositor independent of service executors and UI libraries
+        run: |
+          cargo tree --locked -e normal -p aurora-compositor -p aurora-shell --prefix none >/tmp/base-tree
+          if grep -E '^(gtk4|zbus|tokio|pyo3) v' /tmp/base-tree; then exit 1; fi
       - name: Clippy
         run: |
           if ! cargo clippy --no-default-features --color never --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then
@@ -47,6 +59,7 @@ jobs:
       - name: Workspace check
         run: cargo check --no-default-features --workspace --all-targets
       - name: Unit tests
+        id: unit
         run: cargo test --no-default-features --workspace
       - name: Explain nested startup without a host display
         run: |
@@ -68,21 +81,66 @@ jobs:
             exit 1
           fi
           cat /tmp/settings
+      - name: Public frontend with Rust portal backend
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          if ! (scripts/test-portal.sh --reference && scripts/test-portal.sh) >/tmp/portal-rust 2>&1; then
+            tail -c 3800 /tmp/portal-rust | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+          grep '^::notice::' /tmp/portal-rust
+      - name: History protocol parity with separate GTK clients
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          if ! scripts/test-history-compat.sh >/tmp/parity 2>&1; then
+            tail -c 3800 /tmp/parity | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+          cat /tmp/parity
+      - name: Notification protocol and accessible actions on Aurora layer shell
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          if ! scripts/test-notifications.sh >/tmp/notify 2>&1; then
+            tail -c 3800 /tmp/notify | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+      - name: GTK4 device controls and session authorization
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          cargo build --locked -p aurora-system-services --bin aurora-status --example audio-fixture
+          if ! scripts/test-device-pages.sh >/tmp/devices 2>&1; then
+            tail -c 3800 /tmp/devices | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+      - name: Paired status stream and virtual PipeWire mixer
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          for helper in services/settings/aurora-status target/debug/aurora-status; do
+            if ! TEST_STATUS_BIN="$PWD/$helper" /usr/bin/python3 tests/services/status-runtime.py >/tmp/status 2>&1; then
+              tail -c 3800 /tmp/status | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+              exit 1
+            fi
+          done
+          AURORA_AUDIO_FIXTURE_BIN="$PWD/target/debug/examples/audio-fixture" dbus-run-session -- scripts/test-audio.sh
       - uses: actions/cache@v4
         id: satellite
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         with:
           path: ~/.cargo/bin/xwayland-satellite
           key: ubuntu-24-xwm-6f6b617-v1
       - name: Install pinned optional rootless XWM adapter for integration tests
-        if: steps.satellite.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' && steps.satellite.outputs.cache-hit != 'true' }}
         run: cargo install --locked --git https://github.com/Supreeeme/xwayland-satellite --rev 6f6b617966b81e097f60b0ab81a6aa7ada3dfff5 xwayland-satellite
       - name: Record runtime package versions for compatibility matrix
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           packages=$(dpkg-query -W -f='${binary:Package}=${Version} ' gir1.2-gtk-3.0 gir1.2-gtk-4.0 libqt5core5t64 xwayland python3-xlib libxkbcommon0)
           echo "::notice::Toolkit evidence: $packages; satellite=6f6b617"
           mkdir -p "$RUNNER_TEMP/aurora-evidence"
           printf '%s\n' "$packages" > "$RUNNER_TEMP/aurora-evidence/packages.txt"
       - name: Nested XDG client and framebuffer smoke test
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_TEST_QT: 1
           AURORA_TEST_X11: 1
@@ -109,23 +167,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Integrated launcher and supervision
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           if ! xvfb-run -a /usr/bin/python3 tests/nested/supervisor.py >/tmp/supervisor 2>&1; then
             tail -c 3800 /tmp/supervisor | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
       - name: Integrated desktop idle and notification burst
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_SOAK_SECONDS: 300
-          AURORA_SOAK_RESULT: ${{ runner.temp }}/desktop-soak.json
+          AURORA_COMPARE_DIR: ${{ runner.temp }}/paired-soak
         run: |
-          if ! scripts/soak-desktop-integration.sh >/tmp/soak 2>&1; then
+          if ! scripts/compare-services.sh >/tmp/soak 2>&1; then
             tail -c 3800 /tmp/soak | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
-          cat /tmp/soak
+          # GitHub truncates notices per step: publish paired deltas first.
+          grep '^::notice::Controlled service comparison' /tmp/soak
+          sed 's/^::notice::/  /' /tmp/soak
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         with:
           name: desktop-soak
-          path: ${{ runner.temp }}/desktop-soak.json
+          path: ${{ runner.temp }}/paired-soak/*.json
           if-no-files-found: error

@@ -1,8 +1,11 @@
 # Aurora Dependencies and Technology Choices
 
+0.3.2 builds GTK4 clients with gtk-rs 0.9, GIO/GLib 0.20 and service IPC with zbus 4.4; the optional portal also needs the GTK4 Wayland backend and the notification candidate builds against `gtk4-layer-shell-0` (1.x). These are workspace build dependencies, not new compositor link dependencies. See [remaining runtime Python](PYTHON_RUNTIME_POLICY.md).
+
+
 ## Optional 0.3 integration
 
-Smithay remains exactly 0.7.0. Optional runtime tools: Python 3.11+, GTK3/GTK4, PyGObject/GIO, gtk-layer-shell, tomlkit (settings UI), fontconfig for optional family lookup, xdg-desktop-portal, xwayland-satellite/Xwayland/xdpyinfo and pactl. None requires a compositor async runtime. GTK and libnotify probes, dbusmock, AT-SPI, WirePlumber and a virtual sink are test dependencies, not requirements to run the base compositor.
+Smithay remains exactly 0.7.0. Optional runtime tools: Python 3.11+, GTK3/GTK4, PyGObject/GIO and tomlkit (transitional Settings UI), GTK4 layer shell (notification center), fontconfig for optional family lookup, xdg-desktop-portal, xwayland-satellite/Xwayland/xdpyinfo and pactl. None requires a compositor async runtime. GTK and libnotify probes, dbusmock, AT-SPI, WirePlumber and a virtual sink are test dependencies, not requirements to run the base compositor.
 
 
 ## Native feature graph and environment audit

@@ -1,0 +1,9 @@
+# Production interpreter policy
+
+The target is **no first-party installed component that executes or embeds Python**. This includes extensionless entry points, session scripts, desktop `Exec`, D-Bus activation, indirect imports and helpers found via PATH. This is not a ban on Python in development, or on unrelated host packages that happen to use it.
+
+**The full integration stack does not meet this policy yet.** The transitional Fedora Settings package still runs `aurora-settings`, `audio.py`, `providers.py`, and `pairing.py` for device controls. `ui-common` provides the Settings client’s `style.py` and `profile_client.py`. Removing Python from these package requirements now would break activation. The base, config and Xwayland splits do not declare a first-party Python entry point. Seven formerly interpreted paths (configd, Xwayland supervisor, display editor, clipboard history, portal, notification center and panel status) now install ELF files. Source-tree predecessors remain comparison fixtures, not runtime fallbacks for those six paths.
+
+Harnesses under `tests/`, including PyQt5 windows, pyatspi, dbusmock, profile faults and the reference daemon, stay optional and uninstalled. `scripts/native-report.py` and `sample-native-resources.py` are source-tree diagnostics. Test and RPM build dependencies are not evidence of interpreter use inside the installed session.
+
+`test-installed-config.sh` checks RPM requirements for the base/config/Xwayland/portal/notifications splits, inspects the seven installed executable formats and activates the **installed** Settings1 service with an empty PATH. Absolute harness executables remain available. This test covers config only: the release gate also requires exercising the installed integrated preview, session restart and every optional activation with no interpreter available to components, including absolute shebangs. Do not certify that gate from this narrower test.
