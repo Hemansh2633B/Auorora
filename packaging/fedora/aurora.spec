@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.3.2-dev.1
+%global upstream 0.3.3-dev.1
 Name:           aurora-desktop
-Version:        0.3.2~dev.1
+Version:        0.3.3~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
@@ -39,16 +39,10 @@ Summary:        Aurora profile transaction service
 %description config
 Serialized per-user TOML service with shared Rust validation.
 
-%package ui-common
-Summary:        Shared style and profile bindings for transitional GTK clients
-Requires:       python3-gobject %{name}-config = %{version}-%{release}
-
-%description ui-common
-Private modules used by the remaining Python GTK components, not by Settings1.
-
 %package settings
 Summary:        Per-user Aurora settings and system device controls
-Requires:       python3-gobject gtk3 gtk4 python3-tomlkit %{name}-ui-common = %{version}-%{release}
+Obsoletes:      %{name}-ui-common < %{version}-%{release}
+Requires:       gtk4 pulseaudio-utils %{name}-config = %{version}-%{release}
 
 %description settings
 Unprivileged graphical settings, a serialized profile service and shared Rust validator.
@@ -83,17 +77,11 @@ install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aur
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 target/release/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
 install -Dm755 target/release/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
-install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
-install -Dm644 services/settings/pairing.py %{buildroot}%{_libexecdir}/aurora/pairing.py
-install -Dm644 services/settings/audio.py %{buildroot}%{_libexecdir}/aurora/audio.py
-install -Dm644 services/settings/providers.py %{buildroot}%{_libexecdir}/aurora/providers.py
+install -Dm755 target/release/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
 mkdir -p %{buildroot}%{_bindir}
 ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
 install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
 install -Dm755 target/release/aurora-clipboard %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
-install -Dm644 services/settings/style.py %{buildroot}%{_libexecdir}/aurora/style.py
-install -Dm644 services/settings/design.toml %{buildroot}%{_libexecdir}/aurora/design.toml
-install -Dm644 services/settings/profile_client.py %{buildroot}%{_libexecdir}/aurora/profile_client.py
 install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir}/applications/aurora-clipboard.desktop
 install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
 install -Dm755 target/release/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
@@ -155,9 +143,6 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_libexecdir}/aurora/aurora-status
 %{_libexecdir}/aurora/display-editor
 %{_libexecdir}/aurora/aurora-clipboard
-%{_libexecdir}/aurora/providers.py
-%{_libexecdir}/aurora/audio.py
-%{_libexecdir}/aurora/pairing.py
 %{_datadir}/applications/aurora-clipboard.desktop
 %{_bindir}/aurora-settings
 %{_datadir}/applications/aurora-settings.desktop
@@ -167,13 +152,6 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_libexecdir}/aurora-config-check
 %{_libexecdir}/aurora-configd
 %{_datadir}/dbus-1/services/org.aurora.Settings1.service
-
-%files ui-common
-%license LICENSE
-%dir %{_libexecdir}/aurora
-%{_libexecdir}/aurora/style.py
-%{_libexecdir}/aurora/design.toml
-%{_libexecdir}/aurora/profile_client.py
 
 %files xwayland
 %license LICENSE

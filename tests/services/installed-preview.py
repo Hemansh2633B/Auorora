@@ -35,17 +35,28 @@ def child_pids(pid):
     except FileNotFoundError:return []
     return kids+[n for k in kids for n in child_pids(k)]
 
-with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
+with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as cleanup:
     root=Path(work); bindir=root/'bin'; bindir.mkdir(); run=root/'runtime';run.mkdir(mode=0o700); home=root/'home';home.mkdir()
-    for name in ('bash','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
-                 'dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
+    for name in ('bash','env','sh','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
+                 'xkbcomp','dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
         if exe:=shutil.which(name): (bindir/name).symlink_to(exe)
     assert not shutil.which('python3',path=str(bindir))
     env=dict(os.environ,PATH=str(bindir),HOME=str(home),XDG_RUNTIME_DIR=str(run),XDG_DATA_DIRS='/usr/share',
              XDG_CONFIG_DIRS='/etc/xdg',LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='none',
              DBUS_SYSTEM_BUS_ADDRESS='unix:path='+str(root/'no-system-bus'),PULSE_SERVER='unix:'+str(root/'no-pulse'))
     for k in ('PYTHONHOME','PYTHONPATH','WAYLAND_DISPLAY','WAYLAND_SOCKET','DBUS_SESSION_BUS_ADDRESS'):env.pop(k,None)
-    preview=sp.Popen(['/usr/bin/aurora-integrated-preview'],cwd=work,env=env,start_new_session=True);cleanup.callback(stop,preview)
+    # Grant individual executable inodes, never /usr/bin as a directory.
+    allowed=[*bindir.iterdir(),Path('/lib64/ld-linux-x86-64.so.2')]
+    for pkg in ('aurora-desktop','aurora-desktop-settings','aurora-desktop-xwayland','aurora-desktop-config','aurora-desktop-portal','aurora-desktop-notifications'):
+        allowed.extend(p for f in sp.check_output(['rpm','-ql',pkg],text=True).splitlines() if (p:=Path(f)).is_file() and os.access(p,os.X_OK) and not f.startswith('/usr/share/'))
+    allowed.extend(p for f in ('xdg-desktop-portal','xdg-document-portal','xdg-permission-store') if (p:=Path('/usr/libexec',f)).is_file())
+    domain=[os.environ['AURORA_TEST_DOMAIN'],*allowed,'--']
+    assert sp.run([*domain,'/usr/bin/bash','-c','exit 0']).returncode==0
+    assert sp.run([*domain,'/usr/bin/python3','-V']).returncode==126, 'absolute interpreter admitted'
+    probe=root/'shebang';probe.write_text('#!/usr/bin/python3\nraise SystemExit(42)\n');probe.chmod(0o700)
+    assert sp.run([*domain[:-1],probe,'--',probe]).returncode==126, 'absolute Python shebang ran'
+    config=root/'session.toml';config.write_text('xwayland=true\n')
+    preview=sp.Popen([*domain,'/usr/bin/aurora-integrated-preview','--config',config],cwd=work,env=env,start_new_session=True);cleanup.callback(stop,preview)
     sock=until(lambda:next(run.glob('*/runtime/*/aurora-control-wayland-*'),None),'installed compositor',45); runtime=sock.parent
     outer=runtime.parent.parent
     client=dict(env,XDG_RUNTIME_DIR=str(runtime),WAYLAND_DISPLAY=sock.name.removeprefix('aurora-control-'),GDK_BACKEND='wayland',
@@ -68,7 +79,16 @@ with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
     assert 'uint32' in call(front,'/org/freedesktop/portal/desktop','org.freedesktop.portal.Settings.Read','org.freedesktop.appearance','color-scheme')
     clients=[]
     for exe,busname in [('/usr/bin/aurora-settings','org.aurora.Settings'),('/usr/libexec/aurora/aurora-clipboard','org.aurora.ClipboardHistory')]:
-        proc=sp.Popen([exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
+        proc=sp.Popen([*domain,exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
+    # The optional X server is separate from the Xvfb hosting the compositor.
+    marker=until(lambda:next(runtime.glob('aurora-x11-*/display'),None),'X11 credentials',25)
+    xclient=dict(client,DISPLAY=':'+marker.read_text().strip(),XAUTHORITY=str(marker.parent/'authority'))
+    sp.run([*domain,'/usr/bin/xdpyinfo'],env=xclient,stdout=sp.DEVNULL,check=True,timeout=5)
+    assert 'uint32' in call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.freedesktop.Notifications.Notify','Fixture','0','','Installed toast','','[]','{}','250')
+    call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.aurora.NotificationCenter1.Show')
+    old=require(name,'/usr/libexec/aurora-configd');os.kill(old,signal.SIGTERM)
+    until(lambda:not executable(old),'old configd stopped')
+    assert 'true' in call(name,'/org/aurora/Settings1',name+'.Read') and require(name,'/usr/libexec/aurora-configd')!=old
     def child(name):return next((p for p in child_pids(preview.pid) if executable(p)==Path(name)),None)
     until(lambda:child('/usr/libexec/aurora/aurora-status'),'installed status stream')
     shell=until(lambda:child('/usr/bin/aurora-shell'),'installed shell');os.kill(shell,signal.SIGKILL)

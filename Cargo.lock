@@ -293,7 +293,7 @@ checksum = "628d228f918ac3b82fe590352cc719d30664a0c13ca3a60266fe02c7132d480a"
 
 [[package]]
 name = "aurora-clipboard"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-core",
  "aurora-ui",
@@ -305,7 +305,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-compositor"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-core",
  "calloop 0.14.5",
@@ -319,7 +319,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-config-service"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "async-lock",
  "aurora-core",
@@ -333,7 +333,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-core"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "serde",
  "thiserror 2.0.21",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-display-editor"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-ui",
  "gtk4",
@@ -350,7 +350,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-notifications"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-core",
  "aurora-ui",
@@ -360,7 +360,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-portal"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "async-channel",
  "aurora-core",
@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-settings"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-core",
  "aurora-system-services",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-shell"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "ab_glyph",
  "aurora-core",
@@ -396,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-system-services"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "async-channel",
  "gio",
@@ -405,7 +405,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-ui"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "aurora-core",
  "gtk4",
@@ -413,7 +413,7 @@ dependencies = [
 
 [[package]]
 name = "aurora-xwayland"
-version = "0.3.2-dev.1"
+version = "0.3.3-dev.1"
 dependencies = [
  "rustix 1.1.6",
 ]
