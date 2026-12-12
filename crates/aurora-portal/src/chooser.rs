@@ -147,13 +147,10 @@ impl Spec {
         } else if let Some(n) = self.name {
             dialog.set_current_name(&n)
         }
-        let mut filters = self.filters;
-        if let Some(cur) = &self.current {
-            if !filters.contains(cur) {
-                filters.push(cur.clone())
-            }
-        }
-        let filters = filters
+        // current_filter selects a supplied filter; it does not grant an
+        // additional rule when the caller did not list it.
+        let filters = self
+            .filters
             .into_iter()
             .map(|spec| {
                 let f = gtk::FileFilter::new();

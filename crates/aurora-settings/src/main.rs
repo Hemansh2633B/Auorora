@@ -64,6 +64,7 @@ impl Page {
             document: doc,
             original,
         }));
+        self.monitors();
         self.enable()
     }
     fn changed(&self, s: Option<Snapshot>) {
@@ -216,7 +217,32 @@ impl Page {
                 ));
             }
         }
-        text.push("Use the compositor’s display editor shortcut for a reversible preview. Settings has no device access.".into());
+        let snapshot = self.loaded.borrow();
+        let keys = snapshot
+            .as_ref()
+            .and_then(|s| s.document.get("keybindings"));
+        let modifier = keys
+            .and_then(|k| k.get("modifier"))
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or("super");
+        let chord = keys
+            .and_then(|k| k.get("bindings"))
+            .and_then(|b| b.get("display_settings"))
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or("mod+shift+d");
+        if chord.is_empty() {
+            text.push("Saved display editor shortcut disabled.".into())
+        } else {
+            text.push(format!(
+                "Saved display editor shortcut: {}",
+                chord
+                    .split('+')
+                    .map(|s| if s == "mod" { modifier } else { s })
+                    .collect::<Vec<_>>()
+                    .join("+")
+            ));
+        }
+        text.push("The running session may use a different profile. Display previews are reversible; Settings has no device access.".into());
         self.monitor.set_text(&text.join("\n"));
     }
 }
@@ -331,6 +357,20 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);
     pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
+    let kernel = gtk::Label::builder().xalign(0.).build();
+    pages["About"].append(&kernel);
+    glib::spawn_future_local(async move {
+        if let Ok(Ok(release)) =
+            gio::spawn_blocking(|| std::fs::read_to_string("/proc/sys/kernel/osrelease")).await
+        {
+            kernel.set_text(&format!(
+                "Kernel {} · {}",
+                release.trim(),
+                std::env::consts::ARCH
+            ));
+        }
+    });
+    pages["Keyboard"].append(&gtk::Label::builder().xalign(0.).wrap(true).label("Use mod for the primary modifier. Empty chords disable an action. Conflicts are rejected on save.").build());
     let note = gtk::Label::builder()
         .label("Connecting to profile service…")
         .wrap(true)

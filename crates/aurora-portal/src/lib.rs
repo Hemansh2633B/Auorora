@@ -58,6 +58,21 @@ fn access<'a>(auth: &Auth, h: &'a Header<'_>) -> zbus::fdo::Result<&'a str> {
         ))
     }
 }
+// The owner-change subscription cancels live UI. Verify authority at the
+// request/result boundaries as well: a queued name-change callback on the GTK
+// context is not proof that a still-connected peer retains the frontend name.
+async fn owns_frontend(c: &Connection, peer: &str) -> bool {
+    let Ok(proxy) = zbus::fdo::DBusProxy::new(c).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(FRONT) else {
+        return false;
+    };
+    proxy
+        .get_name_owner(name)
+        .await
+        .is_ok_and(|owner| owner.as_str() == peer)
+}
 struct Request {
     owner: String,
     auth: Auth,
@@ -65,8 +80,12 @@ struct Request {
 }
 #[interface(name = "org.freedesktop.impl.portal.Request")]
 impl Request {
-    fn close(&self, #[zbus(header)] h: Header<'_>) -> zbus::fdo::Result<()> {
-        if access(&self.auth, &h)? != self.owner {
+    async fn close(
+        &self,
+        #[zbus(header)] h: Header<'_>,
+        #[zbus(connection)] c: &Connection,
+    ) -> zbus::fdo::Result<()> {
+        if access(&self.auth, &h)? != self.owner || !owns_frontend(c, &self.owner).await {
             return Err(zbus::fdo::Error::AccessDenied(
                 "Not this request's owner".into(),
             ));
@@ -100,6 +119,11 @@ impl Backend {
         save: bool,
     ) -> zbus::fdo::Result<Reply> {
         let sender = access(&self.auth, &h)?.to_owned();
+        if !owns_frontend(c, &sender).await {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "Portal frontend required".into(),
+            ));
+        }
         let path = call.handle.as_str();
         if h.primary().body_len() > 65536
             || !path.starts_with("/org/freedesktop/portal/desktop/request/")
@@ -151,6 +175,9 @@ impl Backend {
                 response = answer.recv().await.unwrap_or_else(|_| reject())
             }
             let _ = c.object_server().remove::<Request, _>(path).await;
+        }
+        if response.0 == 0 && !owns_frontend(c, &sender).await {
+            response = reject();
         }
         let mut a = self
             .auth
