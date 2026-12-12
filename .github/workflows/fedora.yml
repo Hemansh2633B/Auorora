@@ -43,6 +43,8 @@ jobs:
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
           dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-ui-common,-config}-0*.rpm
+          dnf install -y dbus-daemon python3-gobject
+          scripts/test-installed-config.sh
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop

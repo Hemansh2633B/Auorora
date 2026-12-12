@@ -13,7 +13,7 @@ for impl in tests/reference/aurora-configd-031.py "${CARGO_TARGET_DIR:-target}/d
   cp "$impl" "$work/aurora-configd"
   export XDG_CONFIG_HOME="$work/config-$(basename "$impl")"
   echo "Settings1 compatibility: $(basename "$impl")"
-  dbus-run-session -- /usr/bin/python3 tests/services/settings.py
+  AURORA_TEST_IMPL="$(basename "$impl")" dbus-run-session -- /usr/bin/python3 tests/services/settings.py
 done
 # Never read or activate real device services when driving the Settings widgets.
 PULSE_SERVER="unix:$work/no-pulse" GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS; exec /usr/bin/python3 tests/services/settings-window.py'
