@@ -330,6 +330,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         "Network",
         "Bluetooth",
         "Power",
+        "Session",
         "Notifications",
         "Privacy",
         "About",
@@ -365,6 +366,13 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.3 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
     let kernel = gtk::Label::builder().xalign(0.).build();
     pages["About"].append(&kernel);
+    pages["Power"].append(
+        &gtk::Label::builder()
+            .xalign(0.)
+            .wrap(true)
+            .label("For sleep inhibition, suspend, restart and shutdown, open Session.")
+            .build(),
+    );
     glib::spawn_future_local(async move {
         if let Ok(Ok(release)) =
             gio::spawn_blocking(|| std::fs::read_to_string("/proc/sys/kernel/osrelease")).await
@@ -404,7 +412,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ("Bluetooth", aurora_system_services::Service::Bluetooth),
         ("Power", aurora_system_services::Service::Power),
         ("Power", aurora_system_services::Service::Profiles),
-        ("Power", aurora_system_services::Service::Session),
+        ("Session", aurora_system_services::Service::Session),
     ]
     .into_iter()
     .map(|(title, service)| devices::attach(window.upcast_ref(), &pages[title], service))
@@ -454,6 +462,9 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         .monitors()
         .connect_items_changed(move |_, _, _, _| {
             if let Some(p) = weak.upgrade() {
+                for input in &p.inputs {
+                    input.refresh_outputs();
+                }
                 p.monitors()
             }
         });

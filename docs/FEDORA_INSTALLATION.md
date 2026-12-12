@@ -19,7 +19,7 @@ AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh
 AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --without native
 ```
 
-The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon, Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
+The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon (including libxkbcommon-x11 for winit under X11), Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
 
 ## Optional desktop packages (0.3 development)
 

@@ -300,6 +300,31 @@ impl Input {
             })
             .collect()
     }
+    fn fill_outputs(w: &gtk::ComboBoxText, saved: &str) {
+        w.remove_all();
+        w.append(Some(""), "Follow active output");
+        let list = gtk::prelude::WidgetExt::display(w).monitors();
+        for i in 0..list.n_items().min(32) {
+            if let Some(name) = list
+                .item(i)
+                .and_downcast::<gdk::Monitor>()
+                .and_then(|m| m.connector())
+                .filter(|s| aurora_core::output::valid_name(s))
+            {
+                w.append(Some(&name), &name);
+            }
+        }
+        if !w.set_active_id(Some(saved)) {
+            w.append(Some(saved), &format!("{saved} (not connected)"));
+            w.set_active_id(Some(saved));
+        }
+    }
+    pub fn refresh_outputs(&self) {
+        if let (Control::Choice(w), Output) = (&self.control, self.spec.3) {
+            let selected = w.active_id().unwrap_or_default();
+            Self::fill_outputs(w, &selected);
+        }
+    }
     pub fn put(&self, doc: &DocumentMut) {
         let v = self
             .spec
@@ -311,24 +336,7 @@ impl Input {
                 w.set_text(v.and_then(Item::as_str).unwrap_or(default))
             }
             (Control::Choice(w), Output) => {
-                w.remove_all();
-                w.append(Some(""), "Follow active output");
-                let list = gtk::prelude::WidgetExt::display(w).monitors();
-                for i in 0..list.n_items().min(32) {
-                    if let Some(name) = list
-                        .item(i)
-                        .and_downcast::<gdk::Monitor>()
-                        .and_then(|m| m.connector())
-                        .filter(|s| aurora_core::output::valid_name(s))
-                    {
-                        w.append(Some(&name), &name);
-                    }
-                }
-                let saved = v.and_then(Item::as_str).unwrap_or("");
-                if !w.set_active_id(Some(saved)) {
-                    w.append(Some(saved), &format!("{saved} (not connected)"));
-                    w.set_active_id(Some(saved));
-                }
+                Self::fill_outputs(w, v.and_then(Item::as_str).unwrap_or(""));
             }
             (Control::Choice(w), Choice(_, default)) => {
                 w.set_active_id(Some(v.and_then(Item::as_str).unwrap_or(default)));

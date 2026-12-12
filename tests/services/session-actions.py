@@ -52,7 +52,7 @@ with ExitStack() as stack:
     stack.callback(conn.unregister_object,conn.register_object(path,info.interfaces[0],dispatch,None,None))
     def own():return Gio.bus_own_name_on_connection(conn,name,Gio.BusNameOwnerFlags.DO_NOT_QUEUE,None,None)
     token=own();child=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),os.environ['TEST_SETTINGS_BIN']],stdin=sp.DEVNULL);stack.callback(child.wait,4);stack.callback(child.terminate)
-    click('Power');click('Suspend');click('Cancel',True);assert not attempts
+    click('Session');click('Suspend');click('Cancel',True);assert not attempts
     click('Suspend');click('Suspend',True);wait('interactive denial',lambda:attempts==[(True,)])
     click('Inhibit idle sleep while Settings is open');wait('returned fd',lambda:len(pipes)==1)
     wait('received inhibitor',lambda:node('Release idle sleep inhibitor'));assert not select.select(pipes,[],[],0)[0]
