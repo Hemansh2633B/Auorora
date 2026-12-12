@@ -67,6 +67,18 @@ const FIELDS: &[Field] = &[
         "shell.font_family",
         Text(""),
     ),
+    Field(
+        "Appearance",
+        "GTK theme name (empty uses system)",
+        "shell.gtk_theme",
+        Text(""),
+    ),
+    Field(
+        "Appearance",
+        "Icon theme name (empty uses system)",
+        "shell.icon_theme",
+        Text(""),
+    ),
     Field("Appearance", "Accent", "shell.accent", Color(0x85e0bd)),
     Field(
         "Appearance",

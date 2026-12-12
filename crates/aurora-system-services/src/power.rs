@@ -41,3 +41,61 @@ pub(super) fn snapshot(root: Props, battery: Props) -> View {
     }
     v
 }
+
+/// Offer only profiles actually advertised by this owner. The provider, not
+/// Settings, decides authorization and whether hardware can apply a request.
+pub(super) fn profiles(props: Props) -> View {
+    let mut view = View::default();
+    let active = prop::<String>(&props, "ActiveProfile");
+    view.label(format!(
+        "Power profile: {}",
+        active
+            .as_deref()
+            .map(clean)
+            .unwrap_or_else(|| "unknown".into())
+    ));
+    for row in prop::<Vec<Props>>(&props, "Profiles")
+        .unwrap_or_default()
+        .into_iter()
+        .take(16)
+    {
+        if let Some(id) = prop::<String>(&row, "Profile") {
+            if matches!(id.as_str(), "balanced" | "power-saver" | "performance")
+                && active.as_ref() != Some(&id)
+            {
+                view.action(
+                    format!("Use {id}"),
+                    PPD_PATH,
+                    PROPS,
+                    "Set",
+                    Some((PPD, "ActiveProfile", id.to_variant()).to_variant()),
+                );
+            }
+        }
+    }
+    view
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn only_offered_alternatives_become_actions() {
+        let profiles: Vec<Props> = ["balanced", "power-saver", "unexpected"]
+            .into_iter()
+            .map(|s| Props::from([("Profile".into(), s.to_variant())]))
+            .collect();
+        let v = profiles_view(profiles);
+        assert_eq!(v.commands.len(), 1);
+        assert_eq!(v.commands[0].label, "Use power-saver");
+        assert_eq!(v.commands[0].path, PPD_PATH);
+        assert_eq!(v.commands[0].method, "Set");
+    }
+    fn profiles_view(rows: Vec<Props>) -> View {
+        profiles(Props::from([
+            ("ActiveProfile".into(), "balanced".to_variant()),
+            ("Profiles".into(), rows.to_variant()),
+        ]))
+    }
+}

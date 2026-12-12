@@ -20,7 +20,7 @@ runtime = Path(os.environ['XDG_RUNTIME_DIR'])
 variant=os.environ['AURORA_SOAK_VARIANT']
 reference=Path(os.environ['AURORA_REFERENCE_ROOT']) if variant=='reference' else Path.cwd()
 def program(native, legacy):
-    return bindir/native if variant=='candidate' else reference/legacy
+    return reference/legacy if variant=='reference' and native=='aurora-settings' else bindir/native
 
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 con = Gio.DBusCallFlags.NONE
@@ -63,10 +63,18 @@ with ExitStack() as stack:
     ready_ms=(time.monotonic()-launch)*1000
     os.environ.update(WAYLAND_DISPLAY=sockets[0].name.removeprefix('aurora-control-'), GDK_BACKEND='wayland')
     shell=start('shell', bindir/'aurora-shell')
+    from PIL import ImageGrab
+    deadline=time.monotonic()+12
+    while True:
+        frame=ImageGrab.grab().convert('RGB')
+        if frame.getpixel((3,4))==(21,35,45) and frame.getpixel((3,700))==(24,43,55):break
+        assert comp.poll() is None and shell.poll() is None and time.monotonic()<deadline, 'first shell pixels'
+        time.sleep(.02)
+    first_frame_ms=1000*(time.monotonic()-launch)
     start('notification', program('aurora-notifications','services/notifications/aurora-notifications'))
     start('settings', program('aurora-settings','services/settings/aurora-settings'))
     start('portal', program('aurora-portal','services/portal/aurora-portal'))
-    start('history', reference/'services/settings/clipboard_history.py' if variant=='reference' else bindir/'aurora-clipboard')
+    start('history', bindir/'aurora-clipboard')
     status_stream,writer=socket.socketpair();stack.callback(status_stream.close)
     start('panel-status',program('aurora-status','services/settings/aurora-status'),stdout=writer);writer.close()
     def network_state(expected):
@@ -92,6 +100,28 @@ with ExitStack() as stack:
     profile_times=[]
     for _ in range(100):
         t=time.monotonic_ns();call(config,'/org/aurora/Settings1',config,'Read');profile_times.append((time.monotonic_ns()-t)/1e6)
+    def session_pss(extra=()):
+        # All Aurora process roots plus every client of this private login bus,
+        # including its daemon, and their descendants. Exclude only this probe.
+        daemon='org.freedesktop.DBus';path='/org/freedesktop/DBus'
+        roots=set(processes.values()).union(extra);names_on_bus,=call(daemon,path,daemon,'ListNames')
+        for n in names_on_bus:
+            if n==daemon or n.startswith(':'):
+                try: roots.add(call(daemon,path,daemon,'GetConnectionUnixProcessID',GLib.Variant('(s)',(n,)))[0])
+                except GLib.Error:pass # a transient already left the bus
+        roots.discard(os.getpid());parents={}
+        for proc in Path('/proc').glob('[0-9]*'):
+            try: parent=int((proc/'stat').read_text().rsplit(')',1)[1].split()[1]);parents.setdefault(parent,[]).append(int(proc.name))
+            except (FileNotFoundError,ProcessLookupError,PermissionError):pass
+        seen=set();pending=list(roots);total=0
+        while pending:
+            pid=pending.pop()
+            if pid in seen or pid==os.getpid():continue
+            seen.add(pid);pending.extend(parents.get(pid,[]))
+            try: total+=sample(pid)[0]
+            except (FileNotFoundError,ProcessLookupError,StopIteration):pass
+        return total
+    session_samples={'before_burst':session_pss()}
     first_pss={k:sample(pid)[0] for k,pid in processes.items()}
     durations=[]
     args=GLib.Variant('(susssasa{sv}i)',('Soak fixture',0,'','Synthetic toast','',[],{},250))
@@ -144,12 +174,15 @@ with ExitStack() as stack:
             wait_marker(logs/'owner','owner focused',owner);key()
             wait_marker(logs/'owner','published',owner)
             reader=fixture(clients,'reader',logs/'reader')
-            wait_marker(logs/'reader','both text offers ready',reader);key()
+            wait_marker(logs/'reader','both text offers ready',reader)
+            if cycle==1:session_samples['with_copy_clients']=session_pss((owner.pid, reader.pid))
+            key()
             assert reader.wait(timeout=15)==0
             timing=next(l for l in (logs/'reader').read_text().splitlines() if l.startswith('transfer batch us='))
             batches.append(int(timing.split('=')[1]))
     print('::notice::Three restart/launch/copy/close cycles; four paired paste rounds per batch (us):',batches)
     churn_pss={k:sample(pid)[0] for k,pid in processes.items()}
+    session_samples['after_shell_restarts']=session_pss()
     restart_ms=[]
     for _ in range(2):
         t=time.monotonic_ns()
@@ -168,7 +201,8 @@ with ExitStack() as stack:
     time.sleep(2)
     before={k:sample(pid) for k,pid in processes.items()}
     t=time.monotonic(); time.sleep(int(sys.argv[1])); elapsed=time.monotonic()-t
-    report={'schema':2, 'service_variant':variant,'initial_pss_kib':first_pss,'after_churn_pss_kib':churn_pss,'network_provider_ready_ms':restart_ms,'read_median_ms':median(profile_times),'read_p95_ms':sorted(profile_times)[94], 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
+    session_samples['idle']=session_pss()
+    report={'first_desktop_frame_ms':first_frame_ms,'session_pss_kib':session_samples,'schema':3,'source_revision':os.environ['AURORA_SAMPLE_REVISION'], 'service_variant':variant,'initial_pss_kib':first_pss,'after_churn_pss_kib':churn_pss,'network_provider_ready_ms':restart_ms,'read_median_ms':median(profile_times),'read_p95_ms':sorted(profile_times)[94], 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
             'copy_batch_us':batches, 'shell_restarts':3, 'compositor_to_control_ms':ready_ms,'idle_seconds':elapsed,'notify_count':len(durations),
             'notify_median_ms':median(durations),'notify_p95_ms':sorted(durations)[121],'processes':{}}
     for k,pid in processes.items():

@@ -171,7 +171,27 @@ impl Chrome {
     }
     pub fn configure(&self, shell: &aurora_core::config::ShellConfig) {
         if *self.shell.borrow() != *shell {
-            self.shell.replace(shell.clone());
+            let old = self.shell.replace(shell.clone());
+            if old.gtk_theme != shell.gtk_theme {
+                // Remove our previous override before checking the system theme.
+                self.settings.reset_property("gtk-theme-name");
+                let contrast = self
+                    .settings
+                    .gtk_theme_name()
+                    .is_some_and(|n| n.to_ascii_lowercase().contains("highcontrast"));
+                if !contrast && !shell.gtk_theme.is_empty() {
+                    self.settings
+                        .set_property("gtk-theme-name", &shell.gtk_theme);
+                }
+            }
+            if old.icon_theme != shell.icon_theme {
+                if shell.icon_theme.is_empty() {
+                    self.settings.reset_property("gtk-icon-theme-name");
+                } else {
+                    self.settings
+                        .set_property("gtk-icon-theme-name", &shell.icon_theme);
+                }
+            }
             self.refresh()
         }
     }

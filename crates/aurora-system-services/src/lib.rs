@@ -17,6 +17,8 @@ use network::snapshot as network;
 use power::snapshot as power;
 mod pairing;
 pub use pairing::Prompt;
+const PPD: &str = "org.freedesktop.UPower.PowerProfiles";
+const PPD_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const LOGIN: &str = "org.freedesktop.login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const LOGIN_PATH: &str = "/org/freedesktop/login1";
@@ -31,6 +33,7 @@ const POWER: &str = "/org/freedesktop/UPower";
 pub enum Service {
     Network,
     Bluetooth,
+    Profiles,
     Power,
     Session,
 }
@@ -40,6 +43,7 @@ impl Service {
             Self::Network => NM,
             Self::Bluetooth => BLUE,
             Self::Power => UP,
+            Self::Profiles => PPD,
             Self::Session => LOGIN,
         }
     }
@@ -361,6 +365,21 @@ impl State {
                 })
             }
             self.finish(Ok(v));
+        } else if matches!(self.service, Service::Profiles) {
+            ep.call(
+                PPD_PATH,
+                PROPS,
+                "GetAll",
+                Some(&(PPD,).to_variant()),
+                false,
+                move |r| {
+                    s.finish(r.and_then(|v| {
+                        v.get::<(Props,)>()
+                            .map(|(p,)| power::profiles(p))
+                            .ok_or("Invalid power profiles".into())
+                    }));
+                },
+            );
         } else if matches!(self.service, Service::Power) {
             let next = ep.clone();
             ep.call(
@@ -421,6 +440,19 @@ impl Drop for Watch {
             f()
         }
     }
+}
+/// Passive diagnostics. Never activate an optional service to paint a label.
+pub fn session_presence(name: &'static str, update: impl Fn(bool) + 'static) -> Watch {
+    let found = Rc::new(update);
+    let lost = found.clone();
+    let id = gio::bus_watch_name(
+        gio::BusType::Session,
+        name,
+        gio::BusNameWatcherFlags::NONE,
+        move |_, _, _| found(true),
+        move |_, _| lost(false),
+    );
+    Watch(Some(Box::new(move || gio::bus_unwatch_name(id))))
 }
 pub fn watch(service: Service, update: impl Fn(Result<View, String>, Permit) + 'static) -> Watch {
     watch_interactive(service, None, update)

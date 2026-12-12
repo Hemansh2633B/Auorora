@@ -86,5 +86,9 @@ def run(stack, work, binary, runtime, start, until):
     until('XWM crash recovered',lambda:log.read_text().count('Authenticated XWayland ready')>=3,comp)
     sp.run(['xdpyinfo'],env=env,stdout=sp.DEVNULL,check=True,timeout=3)
     assert owner2.poll() is None, ('after XWM restart', owner2.returncode, o2.read_text()[-320:])
+    # Liveness isn't responsiveness: force a synchronous Wayland round trip
+    # on the *same* GDK display connection used for copy before the crashes.
+    os.kill(owner2.pid,signal.SIGUSR1)
+    until('independent Wayland display round trip after XWM restart', lambda:'native sync complete' in o2.read_text(), owner2)
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=8) == 0 and not marker.parent.exists()

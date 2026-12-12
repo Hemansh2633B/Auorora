@@ -26,6 +26,11 @@ if os.environ.get('AURORA_INCR_FIXTURE'):
     text='0123456789abcdef' * 65536
 
 if owner:
+    if os.environ.get('GDK_BACKEND')=='wayland' and os.environ.get('AURORA_X11_FIXTURE'):
+        import signal
+        def sync_display():
+            window.get_display().sync();print('native sync complete',flush=True);return True
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, sync_display)
     def publish(_,event):
         if os.environ.get('AURORA_X11_FIXTURE') and event.keyval==Gdk.KEY_t:
             dialog=Gtk.Dialog(title='Aurora transient fixture', transient_for=window, modal=True)

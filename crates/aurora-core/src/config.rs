@@ -110,6 +110,8 @@ impl Default for OutputConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
     pub theme: Theme,
+    pub gtk_theme: String,
+    pub icon_theme: String,
     pub font_family: String,
     pub panel_edge: PanelEdge,
     pub panel_height: u16,
@@ -150,6 +152,8 @@ impl Default for ShellConfig {
     fn default() -> Self {
         Self {
             theme: Theme::Dark,
+            gtk_theme: String::new(),
+            icon_theme: String::new(),
             font_family: String::new(),
             panel_edge: PanelEdge::Top,
             panel_height: 36,
@@ -231,6 +235,15 @@ impl Config {
             return Err(ConfigError::InvalidValue(
                 "invalid clipboard or notification bounds",
             ));
+        }
+        for name in [&self.shell.gtk_theme, &self.shell.icon_theme] {
+            if name.len() > 80
+                || !name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " -_".contains(c))
+            {
+                return Err(ConfigError::InvalidValue("invalid GTK or icon theme name"));
+            }
         }
         if self.shell.font_family.len() > 80
             || !self
