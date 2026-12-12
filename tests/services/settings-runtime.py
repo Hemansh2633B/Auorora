@@ -41,8 +41,13 @@ try:
     height().queryValue().currentValue=46
     click('Save for next login')
     wait(lambda:call('Read')[1]==original.replace('34','46'),'only edited value changed')
-    click('Reload profile')
-    wait(lambda:height() and height().queryValue().currentValue==46,'saved profile')
+    # Readback observes the service commit before the editor has necessarily
+    # processed its acknowledgement. Start a fresh editor at the saved revision
+    # before simulating a second login's concurrent edit.
+    child.terminate(); child.wait(timeout=4)
+    child=subprocess.Popen([sys.argv[1]],stdin=subprocess.DEVNULL)
+    wait(lambda:height() and height().queryValue().currentValue==46,'saved revision on reopen')
+    height().queryValue().currentValue=45
     rev, text, valid = call('Read'); assert valid
     call('Apply',GLib.Variant('(ss)',(rev,text.replace('46','38'))))
     wait(lambda:any(node(t,pyatspi.ROLE_LABEL) for t in ('Profile changed. Reload before making another edit.',

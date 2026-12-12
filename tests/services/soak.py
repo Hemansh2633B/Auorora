@@ -67,13 +67,13 @@ with ExitStack() as stack:
     start('settings', program('aurora-settings','services/settings/aurora-settings'))
     start('portal', program('aurora-portal','services/portal/aurora-portal'))
     start('history', reference/'services/settings/clipboard_history.py' if variant=='reference' else bindir/'aurora-clipboard')
-    reader,writer=socket.socketpair();stack.callback(reader.close)
+    status_stream,writer=socket.socketpair();stack.callback(status_stream.close)
     start('panel-status',program('aurora-status','services/settings/aurora-status'),stdout=writer);writer.close()
     def network_state(expected):
         deadline=time.monotonic()+10
         while time.monotonic()<deadline:
-            reader.settimeout(max(.01, deadline-time.monotonic()))
-            frame=reader.recv(4,socket.MSG_WAITALL)
+            status_stream.settimeout(max(.01, deadline-time.monotonic()))
+            frame=status_stream.recv(4,socket.MSG_WAITALL)
             assert len(frame)==4
             if frame[0]==expected:return
         raise TimeoutError('panel provider state')

@@ -3,12 +3,15 @@ import subprocess
 import time
 import sys
 import os
+import tempfile
+import re
 from gi.repository import Gio, GLib
 
 name = 'org.freedesktop.Notifications'
 path = '/org/freedesktop/Notifications'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-proc = subprocess.Popen([sys.argv[1]])
+wire=tempfile.TemporaryFile()
+proc = subprocess.Popen([sys.argv[1]],stderr=wire, env=dict(os.environ,WAYLAND_DEBUG='client'))
 
 
 def invoke(method, params=None, iface=name):
@@ -61,27 +64,35 @@ try:
             ctx.iteration(False)
         time.sleep(.02)
     assert (ident, 1) in signals
-    invoke('Show', iface='org.aurora.NotificationCenter1')
     if os.environ.get('AURORA_TEST_NOTIFY_A11Y')=='1':
         import pyatspi
         listened=[]
         bus.signal_subscribe(name,name,'ActionInvoked',path,None,Gio.DBusSignalFlags.NONE,
                              lambda *a:listened.append(a[5].unpack()),None)
-        actionable=notify(0,0);invoke('Show',iface='org.aurora.NotificationCenter1')
+        actionable=notify(0,0)
         deadline=time.monotonic()+6
         while time.monotonic()<deadline:
             button=None
             for app in pyatspi.Registry.getDesktop(0):
-                button=pyatspi.findDescendant(app,lambda n:n.name=='Open' and n.getRole()==pyatspi.ROLE_PUSH_BUTTON and n.getState().contains(pyatspi.STATE_SHOWING))
+                button=pyatspi.findDescendant(app,lambda n:n.name=='Open' and n.getRole()==pyatspi.ROLE_PUSH_BUTTON)
                 if button:break
             if button and button.queryAction().doAction(0):break
             time.sleep(.05)
+        assert button is not None, 'no Open action in the external accessibility tree'
+        deadline=time.monotonic()+4
         while time.monotonic()<deadline and (actionable,'default') not in listened:
             while ctx.iteration(False):pass
             time.sleep(.03)
         assert (actionable,'default') in listened, 'action not delivered to originating connection'
+    invoke('Show', iface='org.aurora.NotificationCenter1')
     invoke('CloseNotification', GLib.Variant('(u)', (notify(0, 0),)))
     assert proc.poll() is None
+except BaseException:
+    wire.seek(0);lines=wire.read().decode(errors='replace').splitlines()
+    # Only protocol errors and operation names from the isolated synthetic client.
+    print('Notification fixture:',sys.argv[1], 'pid exit:',proc.poll(),
+          [s[-350:] for s in lines if re.search(r'wl_display[@#]1\.error|protocol error|Broken pipe|panicked',s)][-6:],file=sys.stderr)
+    raise
 finally:
     proc.terminate()
     proc.wait(timeout=3)

@@ -305,6 +305,7 @@ impl Settings {
 }
 pub fn run(deadline: Duration) -> Result<(), Box<dyn std::error::Error>> {
     gtk::init()?;
+    glib::set_application_name("Aurora File Chooser");
     let ctx = glib::MainContext::default();
     ctx.block_on(async move {
         let auth = Auth::default();

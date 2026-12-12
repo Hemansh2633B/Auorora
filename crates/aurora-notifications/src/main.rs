@@ -189,11 +189,13 @@ impl Center {
         };
         items.push_back(e.clone());
         drop(items);
-        if self
-            .toast
-            .borrow()
-            .as_ref()
-            .is_some_and(|(n, _, _)| *n == id)
+        let visible = !self.dnd.get() && !self.muted.borrow().contains(&e.app);
+        if !visible
+            && self
+                .toast
+                .borrow()
+                .as_ref()
+                .is_some_and(|(n, _, _)| *n == id)
         {
             self.hide_toast()
         }
@@ -218,9 +220,15 @@ impl Center {
             self.timers.borrow_mut().insert(id, timer);
         }
         self.refresh();
-        if !self.dnd.get() && !self.muted.borrow().contains(&e.app) {
-            self.hide_toast();
-            let w = Self::window(false);
+        if visible {
+            // Replacements change the content, not the Wayland role. In a burst
+            // the previous initial configure may still be in flight.
+            let w = if let Some((_, window, timer)) = self.toast.take() {
+                timer.remove();
+                window
+            } else {
+                Self::window(false)
+            };
             w.set_child(Some(&self.card(&e)));
             w.present();
             let weak = Rc::downgrade(self);
@@ -513,7 +521,11 @@ impl Center {
     }
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        std::env::set_var("GSK_RENDERER", "cairo")
+    }
     gtk::init()?;
+    glib::set_application_name("Aurora Notifications");
     if !gtk4_layer_shell::is_supported() {
         return Err("Aurora layer-shell display required".into());
     }

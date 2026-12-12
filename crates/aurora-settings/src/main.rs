@@ -259,8 +259,9 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         .hhomogeneous(false)
         .vhomogeneous(false)
         .build();
-    let sidebar = gtk::StackSidebar::new();
-    sidebar.set_stack(&stack);
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    sidebar.update_property(&[gtk::accessible::Property::Label("Settings sections")]);
+    let mut group: Option<gtk::ToggleButton> = None;
     let scroll = gtk::ScrolledWindow::builder()
         .child(&sidebar)
         .min_content_width(128)
@@ -311,6 +312,19 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
             .build();
         let scroll = gtk::ScrolledWindow::builder().child(&page).build();
         stack.add_titled(&scroll, Some(title), title);
+        let item = gtk::ToggleButton::with_label(title);
+        item.set_group(group.as_ref());
+        let pages = stack.clone();
+        item.connect_toggled(move |button| {
+            if button.is_active() {
+                pages.set_visible_child_name(title)
+            }
+        });
+        if group.is_none() {
+            item.set_active(true);
+            group = Some(item.clone());
+        }
+        sidebar.append(&item);
         pages.insert(title, page);
     }
     let inputs = fields::Input::all(|title, row| pages[title].append(row));

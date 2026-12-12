@@ -16,5 +16,5 @@ xvfb-run -a bash -euc '
   for ((i=0;i<200;i++)); do paths=("$XDG_RUNTIME_DIR"/aurora-control-wayland-*); (( ${#paths[@]} )) && break; kill -0 "$comp"; sleep .05; done
   export WAYLAND_DISPLAY=${paths[0]##*/aurora-control-} GDK_BACKEND=wayland AURORA_TEST_NOTIFY_A11Y=1
   for daemon in services/notifications/aurora-notifications "$BIN/aurora-notifications"; do
-    timeout 40 dbus-run-session -- /usr/bin/python3 tests/services/notifications.py "$daemon"
+    timeout 40 dbus-run-session -- /usr/bin/python3 tests/services/notifications.py "$daemon" || { tail -c 1800 "$XDG_RUNTIME_DIR/log"; exit 1; }
   done'

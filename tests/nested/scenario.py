@@ -174,7 +174,7 @@ def scenario(stack, restart):
         owner.wait(timeout=5)
         for daemon in ['services/notifications/aurora-notifications', str(Path(os.environ.get('CARGO_TARGET_DIR','target')).resolve()/'debug/aurora-notifications')]:
             daemon_test, daemon_log = start(stack, 'notification-client', ['dbus-run-session', '--', sys.executable, 'tests/services/notifications.py', daemon], env)
-            assert daemon_test.wait(timeout=25) == 0, daemon_log.read_text()[-2000:]
+            assert daemon_test.wait(timeout=25) == 0, (daemon_log.read_text()[-1600:],server_log.read_text()[-1600:])
     if restart:
         ephemeral, transient_log = start(stack, 'disconnect', [work/'pattern'], client)
         until('ephemeral client frame', lambda: b'frame\n' in transient_log.read_bytes(), ephemeral)
