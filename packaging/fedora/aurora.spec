@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.3.1-dev.1
+%global upstream 0.3.2-dev.1
 Name:           aurora-desktop
-Version:        0.3.1~dev.1
+Version:        0.3.2~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
@@ -21,28 +21,34 @@ The experimental session file is staged, not enabled in the login manager.
 
 %package portal
 Summary:        Interactive FileChooser backend for the Aurora session
-Requires:       python3-gobject gtk3 xdg-desktop-portal %{name}-config = %{version}-%{release}
+Requires:       python3-gobject gtk3 xdg-desktop-portal %{name}-ui-common = %{version}-%{release}
 
 %description portal
 Optional GTK file selection backend. No screenshot or screen recording access.
 
 %package notifications
 Summary:        Optional notification toasts and center for Aurora
-Requires:       python3-gobject gtk3 gtk-layer-shell glib2 %{name}-config = %{version}-%{release}
+Requires:       python3-gobject gtk3 gtk-layer-shell glib2 %{name}-ui-common = %{version}-%{release}
 
 %description notifications
 User-session notification service with bounded, memory-only history.
 
 %package config
 Summary:        Aurora profile transaction service
-Requires:       python3-gobject
 
 %description config
 Serialized per-user TOML service with shared Rust validation.
 
+%package ui-common
+Summary:        Shared style and profile bindings for transitional GTK clients
+Requires:       python3-gobject %{name}-config = %{version}-%{release}
+
+%description ui-common
+Private modules used by the remaining Python GTK components, not by Settings1.
+
 %package settings
 Summary:        Per-user Aurora settings and system device controls
-Requires:       python3-gobject gtk3 gtk4 python3-tomlkit %{name}-config = %{version}-%{release}
+Requires:       python3-gobject gtk3 gtk4 python3-tomlkit %{name}-ui-common = %{version}-%{release}
 
 %description settings
 Unprivileged graphical settings, a serialized profile service and shared Rust validator.
@@ -74,7 +80,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 %install
 install -Dm755 services/x11/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
-install -Dm755 services/settings/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
+install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 services/settings/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
 install -Dm755 services/settings/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
@@ -160,11 +166,14 @@ target/release/aurora-compositor --backend winit --diagnose
 %license LICENSE
 %{_libexecdir}/aurora-config-check
 %{_libexecdir}/aurora-configd
+%{_datadir}/dbus-1/services/org.aurora.Settings1.service
+
+%files ui-common
+%license LICENSE
 %dir %{_libexecdir}/aurora
 %{_libexecdir}/aurora/style.py
 %{_libexecdir}/aurora/design.toml
 %{_libexecdir}/aurora/profile_client.py
-%{_datadir}/dbus-1/services/org.aurora.Settings1.service
 
 %files xwayland
 %license LICENSE

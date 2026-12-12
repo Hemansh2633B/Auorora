@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/aurora-config-service",
     "crates/aurora-core",
     "crates/aurora-compositor",
     "crates/aurora-shell",
@@ -10,7 +11,7 @@ members = [
 edition = "2021"
 license = "GPL-3.0-only"
 rust-version = "1.80.1"
-version = "0.3.1-dev.1"
+version = "0.3.2-dev.1"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

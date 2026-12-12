@@ -1,5 +1,17 @@
 # Sourced by Aurora supervisors only after their own Wayland display is ready.
 # This is not an autostart directory or a command runner.
+# Encode a pathname as D-Bus address bytes. LC_ALL=C is local: never split a
+# UTF-8 sequence as a single codepoint or treat a comma as another address.
+aurora_bus_path(){
+  local LC_ALL=C value=$1 i byte encoded out=
+  for ((i=0;i<${#value};i++)); do
+    byte=${value:i:1}
+    case $byte in [a-zA-Z0-9/_.~-]) out+=$byte;;
+      *) printf -v encoded '%%%02X' "'$byte"; out+=$encoded;;
+    esac
+  done
+  printf '%s' "$out"
+}
 aurora_start_portal(){
   local backend=/usr/libexec/aurora-portal
   if [[ -x $here/../services/portal/aurora-portal ]]; then backend=$here/../services/portal/aurora-portal; fi

@@ -6,7 +6,7 @@ seconds=${AURORA_SOAK_SECONDS:-300}; [[ $seconds =~ ^[0-9]{1,4}$ ]] && ((10#$sec
 cargo build --workspace --locked --no-default-features
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{data/dbus-1/services,config,runtime,home,state}
-cp services/settings/aurora-configd "${CARGO_TARGET_DIR:-target}/debug/aurora-config-check" "$work/"
+cp "${CARGO_TARGET_DIR:-target}/debug/aurora-configd" "$work/"
 sed "s|^Exec=.*|Exec=$work/aurora-configd|" services/settings/*.service >"$work/data/dbus-1/services/org.aurora.Settings1.service"
 export HOME=$work/home XDG_RUNTIME_DIR=$work/runtime XDG_CONFIG_HOME=$work/config XDG_DATA_HOME=$work/data XDG_STATE_HOME=$work/state
 export XDG_CURRENT_DESKTOP=Aurora GSETTINGS_BACKEND=memory GTK_A11Y=none NO_AT_BRIDGE=1 LIBGL_ALWAYS_SOFTWARE=1

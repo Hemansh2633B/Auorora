@@ -37,7 +37,8 @@ export XDG_RUNTIME_DIR=$work
 unset WAYLAND_SOCKET
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Even compositor-launched children must never resolve names on the host bus.
-  addr=$(python3 -c 'import os,sys,urllib.parse; print(urllib.parse.quote_from_bytes(os.fsencode(sys.argv[1]),safe="/"))' "$work/bus")
+  if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
+  addr=$(aurora_bus_path "$work/bus")
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$addr
 fi
 if [[ -S $host ]]; then export WAYLAND_DISPLAY=$host; else unset WAYLAND_DISPLAY; fi
@@ -58,7 +59,6 @@ done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
-  if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
   # Launch only now: activated services inherit the *client* socket and runtime,
   # not the display used to host the nested window. No global activation update.
   dbus-daemon --session --nofork --address="$DBUS_SESSION_BUS_ADDRESS" --print-address=1 >"$work/bus-ready" & session_bus=$!

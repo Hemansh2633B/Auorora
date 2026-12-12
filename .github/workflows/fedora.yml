@@ -30,11 +30,11 @@ jobs:
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
           mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
-          git archive --prefix=aurora-0.3.0-dev.1/ 7f6cd9a | gzip -n > "$old/SOURCES/aurora-0.3.0-dev.1.tar.gz"
-          # Same third-party lock entries at these revisions. Old spec's locked,
+          git archive --prefix=aurora-0.3.1-dev.1/ 99de138 | gzip -n > "$old/SOURCES/aurora-0.3.1-dev.1.tar.gz"
+          # New vendor archive is a superset of the previous lock. Old spec's locked,
           # offline Cargo build fails if the current vendor archive ever lacks one.
           ln /tmp/rpms/SOURCES/aurora-vendor.tar.gz "$old/SOURCES/aurora-vendor.tar.gz"
-          git show 7f6cd9a:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
+          git show 99de138:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
           rpmbuild -bb --define "_topdir $old" "$old/SPECS/aurora.spec" >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
           dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-config-0*.rpm
           test ! -e /usr/libexec/aurora-portal
@@ -42,11 +42,11 @@ jobs:
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config}-0*.rpm
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-ui-common,-config}-0*.rpm
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop
-          dnf remove -y aurora-desktop-{portal,notifications,settings,xwayland}
+          dnf remove -y aurora-desktop-{portal,notifications,settings,xwayland,ui-common}
           test -x /usr/bin/aurora-compositor
           sha256sum --check /tmp/profile.sha256
           dnf remove -y aurora-desktop aurora-desktop-config
@@ -59,6 +59,7 @@ jobs:
             /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-ui-common-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
