@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install compositor build dependencies
         run: |
           sudo apt-get update
@@ -152,9 +154,9 @@ jobs:
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_SOAK_SECONDS: 300
-          AURORA_SOAK_RESULT: ${{ runner.temp }}/desktop-soak.json
+          AURORA_COMPARE_DIR: ${{ runner.temp }}/paired-soak
         run: |
-          if ! scripts/soak-desktop-integration.sh >/tmp/soak 2>&1; then
+          if ! scripts/compare-services.sh >/tmp/soak 2>&1; then
             tail -c 3800 /tmp/soak | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
@@ -162,5 +164,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-soak
-          path: ${{ runner.temp }}/desktop-soak.json
+          path: ${{ runner.temp }}/paired-soak/*.json
           if-no-files-found: error
