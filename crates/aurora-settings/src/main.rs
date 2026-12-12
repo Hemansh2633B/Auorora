@@ -244,6 +244,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         .build();
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     window.set_child(Some(&root));
+    window.add_css_class("aurora-chrome");
     let bar = gtk::HeaderBar::new();
     let nav = gtk::ToggleButton::with_label("Sections");
     nav.set_active(true);
@@ -364,7 +365,16 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
             }
         });
     let weak = Rc::downgrade(&p);
+    let chrome = aurora_ui::Chrome::install();
     p.watch.replace(Some(aurora_ui::watch_snapshot(move |s| {
+        if let (Some(c), Some(profile)) = (
+            &chrome,
+            s.as_ref()
+                .filter(|s| s.valid)
+                .and_then(|s| aurora_core::config::Config::parse(&s.text).ok()),
+        ) {
+            c.configure(&profile.shell)
+        }
         if let Some(p) = weak.upgrade() {
             p.changed(s)
         }

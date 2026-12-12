@@ -252,6 +252,7 @@ impl Center {
             .default_width(300)
             .default_height(if panel { 280 } else { -1 })
             .build();
+        w.add_css_class("aurora-chrome");
         w.init_layer_shell();
         w.set_namespace(Some(if panel {
             "aurora-notification-center"
@@ -531,7 +532,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         toast: RefCell::default(),
     });
     let weak = Rc::downgrade(&c);
+    let chrome = aurora_ui::Chrome::install();
     let _prefs = aurora_ui::watch_profile(move |profile| {
+        if let (Some(c), Some(p)) = (&chrome, &profile) {
+            c.configure(&p.shell)
+        }
         if let (Some(c), Some(p)) = (weak.upgrade(), profile) {
             c.configure(p.notifications)
         }

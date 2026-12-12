@@ -132,3 +132,98 @@ pub fn label_for(text: &str, widget: &gtk::Widget) -> gtk::Label {
     widget.update_relation(&[gtk::accessible::Relation::LabelledBy(&[l.upcast_ref()])]);
     l
 }
+
+/// One display-scoped GTK stylesheet per client process. GTK's own focus,
+/// semantic colours, font size and accessibility theme take precedence.
+pub struct Chrome {
+    css: gtk::CssProvider,
+    display: gtk::gdk::Display,
+    settings: gtk::Settings,
+    handler: RefCell<Option<gtk::glib::SignalHandlerId>>,
+    shell: RefCell<aurora_core::config::ShellConfig>,
+    refreshing: std::cell::Cell<bool>,
+}
+impl Chrome {
+    pub fn install() -> Option<Rc<Self>> {
+        let chrome = Rc::new(Self {
+            css: gtk::CssProvider::new(),
+            display: gtk::gdk::Display::default()?,
+            settings: gtk::Settings::default()?,
+            handler: RefCell::default(),
+            shell: RefCell::default(),
+            refreshing: Default::default(),
+        });
+        gtk::style_context_add_provider_for_display(
+            &chrome.display,
+            &chrome.css,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+        // The callback holds only the data it needs via a weak owner.
+        let weak = Rc::downgrade(&chrome);
+        let id = chrome.settings.connect_gtk_theme_name_notify(move |_| {
+            if let Some(c) = weak.upgrade() {
+                c.refresh()
+            }
+        });
+        chrome.refresh();
+        chrome.handler.replace(Some(id));
+        Some(chrome)
+    }
+    pub fn configure(&self, shell: &aurora_core::config::ShellConfig) {
+        if *self.shell.borrow() != *shell {
+            self.shell.replace(shell.clone());
+            self.refresh()
+        }
+    }
+    fn refresh(&self) {
+        use aurora_core::config::Theme;
+        if self.refreshing.replace(true) {
+            return;
+        }
+        let p = self.shell.borrow().clone();
+        let contrast = self
+            .settings
+            .gtk_theme_name()
+            .is_some_and(|s| s.to_ascii_lowercase().contains("highcontrast"));
+        if contrast || p.theme == Theme::System {
+            self.settings
+                .reset_property("gtk-application-prefer-dark-theme")
+        } else {
+            self.settings
+                .set_gtk_application_prefer_dark_theme(p.theme == Theme::Dark)
+        }
+        let mut css = String::new();
+        if !contrast {
+            if p.theme != Theme::System {
+                let [bg, fg, ..] = p.chrome_palette();
+                css.push_str(&format!(
+                    ".aurora-chrome {{ background-color: #{bg:06x}; color: #{fg:06x}; }}"
+                ));
+            }
+            if !p.font_family.is_empty()
+                && p.font_family
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " -_".contains(c))
+            {
+                css.push_str(&format!(
+                    ".aurora-chrome {{ font-family: \"{}\"; }}",
+                    p.font_family
+                ));
+            }
+            css.push_str(&format!(
+                ".aurora-chrome .accent-mark {{ border-left: 3px solid #{:06x}; }}",
+                p.accent
+            ));
+        }
+        self.css.load_from_data(&css);
+        self.refreshing.set(false);
+    }
+}
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        if let Some(id) = self.handler.take() {
+            self.settings.disconnect(id)
+        }
+        gtk::style_context_remove_provider_for_display(&self.display, &self.css);
+    }
+}

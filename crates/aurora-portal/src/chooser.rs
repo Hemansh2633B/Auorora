@@ -121,6 +121,7 @@ impl Spec {
                 (verb, gtk::ResponseType::Accept),
             ],
         );
+        dialog.add_css_class("aurora-chrome");
         dialog.set_default_response(gtk::ResponseType::Accept);
         dialog.set_modal(self.modal);
         dialog.set_select_multiple(self.multiple);

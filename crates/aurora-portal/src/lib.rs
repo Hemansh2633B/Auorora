@@ -339,7 +339,11 @@ pub fn run(deadline: Duration) -> Result<(), Box<dyn std::error::Error>> {
             .build()
             .await?;
         let connection = c.clone();
+        let chrome = aurora_ui::Chrome::install();
         let _profile = aurora_ui::watch_profile(move |cfg| {
+            if let (Some(c), Some(p)) = (&chrome, &cfg) {
+                c.configure(&p.shell)
+            }
             let next = Appearance::from_config(cfg);
             let Ok(mut v) = values.lock() else { return };
             let old = *v;

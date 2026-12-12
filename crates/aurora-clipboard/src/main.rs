@@ -276,7 +276,12 @@ impl History {
             }
         });
         let weak = Rc::downgrade(&ui);
+        ui.window.add_css_class("aurora-chrome");
+        let chrome = aurora_ui::Chrome::install();
         ui.watch.replace(Some(aurora_ui::watch_profile(move |p| {
+            if let (Some(c), Some(profile)) = (&chrome, &p) {
+                c.configure(&profile.shell)
+            }
             if let Some(ui) = weak.upgrade() {
                 ui.configure(p)
             }
