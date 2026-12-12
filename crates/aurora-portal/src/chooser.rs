@@ -4,6 +4,7 @@ use gtk::{gio, prelude::*};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
 use zbus::zvariant::{OwnedValue, Value};
 type Filter = (String, Vec<(u32, String)>);
+type Dialog = (gtk::FileChooserDialog, Vec<(gtk::FileFilter, Filter)>);
 fn take<T: TryFrom<OwnedValue>>(map: &mut Options, k: &str) -> Option<Option<T>> {
     map.remove(k).map(T::try_from).transpose().ok()
 }
@@ -84,11 +85,7 @@ impl Spec {
         {
             return None;
         }
-        if !parent.is_empty()
-            && !parent
-                .strip_prefix("wayland:")
-                .is_some_and(|s| !s.is_empty())
-        {
+        if !parent.is_empty() && parent.strip_prefix("wayland:").unwrap_or("").is_empty() {
             return None;
         }
         Some(Self {
@@ -107,7 +104,7 @@ impl Spec {
             current,
         })
     }
-    fn dialog(self) -> Option<(gtk::FileChooserDialog, Vec<(gtk::FileFilter, Filter)>)> {
+    fn dialog(self) -> Option<Dialog> {
         let (action, verb) = if self.save {
             (gtk::FileChooserAction::Save, "Save file")
         } else if self.directory {
@@ -116,7 +113,7 @@ impl Spec {
             (gtk::FileChooserAction::Open, "Open file")
         };
         let dialog = gtk::FileChooserDialog::new(
-            format!("Aurora — {verb}"),
+            Some(format!("Aurora — {verb}")),
             None::<&gtk::Window>,
             action,
             &[
