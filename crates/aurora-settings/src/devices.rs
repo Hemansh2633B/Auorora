@@ -80,3 +80,78 @@ pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch 
         }
     })
 }
+pub fn audio(page: &gtk::Box) -> aurora_system_services::audio::Mixer {
+    use aurora_system_services::audio::{monitor, Action, Kind};
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    page.append(&body);
+    body.append(&gtk::Label::new(Some("Connecting to PipeWire…")));
+    monitor(false, move |result, ticket| {
+        while let Some(c) = body.first_child() {
+            body.remove(&c)
+        }
+        let rows = match result {
+            Ok(r) => r,
+            Err(s) => {
+                body.append(&gtk::Label::new(Some(s)));
+                return;
+            }
+        };
+        if rows.is_empty() {
+            body.append(&gtk::Label::new(Some("No audio devices or streams")))
+        }
+        for row in rows {
+            body.append(
+                &gtk::Label::builder()
+                    .xalign(0.)
+                    .wrap(true)
+                    .label(format!(
+                        "{}: {}{}",
+                        row.kind.name(),
+                        row.title,
+                        if row.default { " · Default" } else { "" }
+                    ))
+                    .build(),
+            );
+            let bar = gtk::FlowBox::builder()
+                .selection_mode(gtk::SelectionMode::None)
+                .min_children_per_line(1)
+                .build();
+            let mut buttons = vec![];
+            if let Some(p) = row.percent {
+                bar.insert(&gtk::Label::new(Some(&format!("{p}%"))), -1);
+                buttons.push((
+                    "Decrease volume",
+                    Action::Volume(p.saturating_sub(5).min(100)),
+                ));
+                buttons.push((
+                    "Increase volume",
+                    Action::Volume(p.saturating_add(5).min(100)),
+                ))
+            }
+            if let Some(m) = row.mute {
+                buttons.push((if m { "Unmute" } else { "Mute" }, Action::Mute(!m)))
+            }
+            if !row.default && matches!(row.kind, Kind::Sink | Kind::Source) {
+                buttons.push(("Make default", Action::Default))
+            }
+            for (label, op) in buttons {
+                let b = gtk::Button::with_label(label);
+                b.set_sensitive(row.actionable());
+                let t = ticket.clone();
+                let r = row.clone();
+                b.connect_clicked(move |b| {
+                    let (t, r, b) = (t.clone(), r.clone(), b.clone());
+                    b.set_sensitive(false);
+                    glib::spawn_future_local(async move {
+                        if let Err(s) = t.invoke(&r, op).await {
+                            b.set_tooltip_text(Some(s));
+                            b.set_sensitive(true)
+                        }
+                    });
+                });
+                bar.insert(&b, -1)
+            }
+            body.append(&bar)
+        }
+    })
+}

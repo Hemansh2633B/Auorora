@@ -11,6 +11,7 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    _audio: aurora_system_services::audio::Mixer,
     _providers: Vec<aurora_system_services::Watch>,
     window: gtk::Window,
     note: gtk::Label,
@@ -276,6 +277,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         "Mouse",
         "Windows",
         "Displays",
+        "Audio",
         "Network",
         "Bluetooth",
         "Power",
@@ -298,7 +300,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);
-    pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. Pairing, audio and logind actions still require the installed Settings editor.").wrap(true).build());
+    pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. Pairing and logind actions still require the installed Settings editor.").wrap(true).build());
     let note = gtk::Label::builder()
         .label("Connecting to profile service…")
         .wrap(true)
@@ -330,6 +332,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     .map(|(title, service)| devices::attach(window.upcast_ref(), &pages[title], service))
     .collect();
     let p = Rc::new(Page {
+        _audio: devices::audio(&pages["Audio"]),
         _providers,
         window: window.upcast(),
         monitor,

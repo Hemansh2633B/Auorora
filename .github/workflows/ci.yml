@@ -86,21 +86,36 @@ jobs:
             exit 1
           fi
           cat /tmp/parity
+      - name: Native provider lifecycle and virtual PipeWire mixer
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          cargo build --locked -p aurora-system-services --bin aurora-status --example audio-fixture
+          for helper in services/settings/aurora-status target/debug/aurora-status; do
+            if ! TEST_STATUS_BIN="$PWD/$helper" /usr/bin/python3 tests/services/status-runtime.py >/tmp/status 2>&1; then
+              tail -c 3800 /tmp/status | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+              exit 1
+            fi
+          done
+          AURORA_AUDIO_FIXTURE_BIN="$PWD/target/debug/examples/audio-fixture" dbus-run-session -- scripts/test-audio.sh
       - uses: actions/cache@v4
         id: satellite
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         with:
           path: ~/.cargo/bin/xwayland-satellite
           key: ubuntu-24-xwm-6f6b617-v1
       - name: Install pinned optional rootless XWM adapter for integration tests
-        if: steps.satellite.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' && steps.satellite.outputs.cache-hit != 'true' }}
         run: cargo install --locked --git https://github.com/Supreeeme/xwayland-satellite --rev 6f6b617966b81e097f60b0ab81a6aa7ada3dfff5 xwayland-satellite
       - name: Record runtime package versions for compatibility matrix
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           packages=$(dpkg-query -W -f='${binary:Package}=${Version} ' gir1.2-gtk-3.0 gir1.2-gtk-4.0 libqt5core5t64 xwayland python3-xlib libxkbcommon0)
           echo "::notice::Toolkit evidence: $packages; satellite=6f6b617"
           mkdir -p "$RUNNER_TEMP/aurora-evidence"
           printf '%s\n' "$packages" > "$RUNNER_TEMP/aurora-evidence/packages.txt"
       - name: Nested XDG client and framebuffer smoke test
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_TEST_QT: 1
           AURORA_TEST_X11: 1
@@ -127,12 +142,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Integrated launcher and supervision
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           if ! xvfb-run -a /usr/bin/python3 tests/nested/supervisor.py >/tmp/supervisor 2>&1; then
             tail -c 3800 /tmp/supervisor | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
       - name: Integrated desktop idle and notification burst
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_SOAK_SECONDS: 300
           AURORA_SOAK_RESULT: ${{ runner.temp }}/desktop-soak.json

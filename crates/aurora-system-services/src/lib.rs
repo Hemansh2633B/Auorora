@@ -42,6 +42,8 @@ pub struct Command {
 }
 #[derive(Default)]
 pub struct View {
+    pub network_state: Option<u8>,
+    pub battery: Option<(u8, bool)>,
     pub lines: Vec<String>,
     pub commands: Vec<Command>,
 }
@@ -83,6 +85,10 @@ fn network(objects: Objects) -> View {
         .iter()
         .find(|(p, _)| p.as_str() == NET)
         .and_then(|(_, i)| i.get(NM));
+    v.network_state = root
+        .and_then(|p| prop::<u32>(p, "State"))
+        .filter(|n| matches!(n, 10 | 20 | 30 | 40 | 50 | 60 | 70))
+        .map(|n| n as u8);
     let wireless = root.and_then(|p| prop::<bool>(p, "WirelessEnabled"));
     v.label(match root.and_then(|p| prop::<u32>(p, "State")) {
         Some(10) => "Asleep",
@@ -332,6 +338,7 @@ fn power(root: Props, battery: Props) -> View {
         _ => "Status unknown",
     });
     if let Some(n) = prop::<f64>(&battery, "Percentage").filter(|n| (0.0..=100.0).contains(n)) {
+        v.battery = Some((n.round_ties_even() as u8, state == Some(1)));
         v.label(format!("{n:.0}%"))
     }
     if matches!(state, Some(1 | 2)) {
@@ -647,3 +654,5 @@ mod tests {
         assert_eq!(clean("Office\nAP"), "OfficeAP");
     }
 }
+
+pub mod audio;

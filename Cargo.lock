@@ -398,7 +398,9 @@ dependencies = [
 name = "aurora-system-services"
 version = "0.3.2-dev.1"
 dependencies = [
+ "async-channel",
  "gio",
+ "serde_json",
 ]
 
 [[package]]
