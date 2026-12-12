@@ -2,7 +2,7 @@
 
 ## 0.3.2 service migration · draft
 
-Settings1, the private display editor, clipboard history and the Xwayland supervisor now have Rust RPM payloads. The full desktop still requires Python. See the [process map](docs/RUST_SERVICE_ARCHITECTURE.md), [remaining interpreters](docs/PYTHON_RUNTIME_POLICY.md) and [verified scope](docs/MIGRATION_TEST_RESULTS.md) before using this branch as a replacement for 0.3.1.
+Settings1, the private display editor, clipboard history, portal, panel status helper and Xwayland supervisor now have Rust RPM payloads. The full desktop still requires Python. See the [process map](docs/RUST_SERVICE_ARCHITECTURE.md), [remaining interpreters](docs/PYTHON_RUNTIME_POLICY.md) and [verified scope](docs/MIGRATION_TEST_RESULTS.md) before using this branch as a replacement for 0.3.1.
 
 ## 0.3.1 reliability preview
 

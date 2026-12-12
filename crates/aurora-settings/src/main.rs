@@ -269,6 +269,21 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     nav.bind_property("active", &scroll, "visible")
         .sync_create()
         .build();
+    let toggle = nav.downgrade();
+    window.connect_realize(move |w| {
+        if let Some(surface) = w.surface() {
+            let toggle = toggle.clone();
+            let narrow = std::cell::Cell::new(None);
+            surface.connect_layout(move |_, width, _| {
+                let compact = width < 560;
+                if narrow.replace(Some(compact)) != Some(compact) {
+                    if let Some(b) = toggle.upgrade() {
+                        b.set_active(!compact)
+                    }
+                }
+            });
+        }
+    });
     body.append(&scroll);
     body.append(&stack);
     let mut pages = HashMap::new();
