@@ -211,7 +211,7 @@ with ExitStack() as stack:
     before={k:sample(pid) for k,pid in processes.items()}
     t=time.monotonic(); time.sleep(int(sys.argv[1])); elapsed=time.monotonic()-t
     session_samples['idle']=session_pss()
-    report={'first_desktop_frame_ms':first_frame_ms,'session_pss_kib':session_samples,'schema':3,'source_revision':os.environ['AURORA_SAMPLE_REVISION'], 'service_variant':variant,'initial_pss_kib':first_pss,'after_churn_pss_kib':churn_pss,'network_provider_ready_ms':restart_ms,'read_median_ms':median(profile_times),'read_p95_ms':sorted(profile_times)[94], 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
+    report={'first_desktop_frame_ms':first_frame_ms,'session_pss_kib':session_samples,'read_samples_ms':profile_times,'notify_samples_ms':durations,'schema':4,'source_revision':os.environ['AURORA_SAMPLE_REVISION'], 'service_variant':variant,'initial_pss_kib':first_pss,'after_churn_pss_kib':churn_pss,'network_provider_ready_ms':restart_ms,'read_median_ms':median(profile_times),'read_p95_ms':sorted(profile_times)[94], 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
             'copy_batch_us':batches, 'shell_restarts':3, 'compositor_to_control_ms':ready_ms,'idle_seconds':elapsed,'notify_count':len(durations),
             'notify_median_ms':median(durations),'notify_p95_ms':sorted(durations)[121],'processes':{}}
     for k,pid in processes.items():

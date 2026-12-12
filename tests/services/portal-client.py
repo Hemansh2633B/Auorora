@@ -42,8 +42,22 @@ def wait(message, check):
     raise TimeoutError(message)
 
 
+# On the installed nested display, the chooser itself is Wayland-native.
+# Observe it via AT-SPI; inject test keystrokes only at the enclosing Xvfb.
+wayland = os.environ.get('AURORA_TEST_NESTED_PORTAL') == '1'
+xdotool = '/usr/bin/xdotool'
+
 def window(title="Open file"):
-    proc = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', '^Aurora — ' + title + '$'],
+    if wayland:
+        found=[]
+        for app in pyatspi.Registry.getDesktop(0):
+            try:
+                found.extend(pyatspi.findAllDescendants(app,lambda n:n.name=='Aurora — '+title and
+                    n.getRole() in (pyatspi.ROLE_DIALOG,pyatspi.ROLE_FILE_CHOOSER,pyatspi.ROLE_FRAME) and
+                    n.getState().contains(pyatspi.STATE_SHOWING)))
+            except (LookupError,RuntimeError):pass
+        return found
+    proc = subprocess.run([xdotool, 'search', '--onlyvisible', '--name', '^Aurora — ' + title + '$'],
                           capture_output=True)
     return proc.stdout.decode().splitlines() if proc.returncode == 0 else []
 
@@ -59,9 +73,12 @@ def begin(method='OpenFile', title='Open file', **extra):
 def request(method='OpenFile', title='Open file', **extra):
     handle = begin(method, title, **extra)
     win = wait('user-visible chooser', lambda: window(title))[-1]
-    subprocess.run(['xdotool', 'windowfocus', '--sync', win], check=True, timeout=5)
+    if not wayland: subprocess.run([xdotool, 'windowfocus', '--sync', win], check=True, timeout=5)
     return handle
 
+
+if wayland:
+    subprocess.run([xdotool,'search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'],check=True,timeout=5)
 
 path = Path(os.environ['HOME']) / 'fixture' / 'example.txt'
 path.parent.mkdir()
@@ -111,7 +128,7 @@ unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],
 assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
 assert not window()
 handle = request()
-subprocess.run(['xdotool', 'key', 'Escape'], check=True)
+subprocess.run([xdotool, 'key', 'Escape'], check=True)
 assert wait('user cancelled', lambda: responses.get(handle))[0] == 1
 handle = request()
 outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
@@ -127,11 +144,11 @@ def visible_node(check):
             if item: return item
         except (RuntimeError, LookupError, NotImplementedError): pass
 wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
-subprocess.run(['xdotool','key','ctrl+l'],check=True)
+subprocess.run([xdotool,'key','ctrl+l'],check=True)
 entry=wait('location entry',lambda:visible_node(lambda n:n.getState().contains(pyatspi.STATE_FOCUSED) and
                                                n.getState().contains(pyatspi.STATE_EDITABLE)))
 assert entry.queryEditableText().setTextContents(str(path))
-subprocess.run(['xdotool','key','Return'],check=True)
+subprocess.run([xdotool,'key','Return'],check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
 # Accept the prefilled save name in the synthetic folder. Selection is not a write.

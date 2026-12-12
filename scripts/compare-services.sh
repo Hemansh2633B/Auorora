@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Fixed current compositor/shell/toolchain and identical disposable fixtures;
-# only the eight-process set's service implementations change. Reference comes
-# from the merged commit rather than mutable files in the working directory.
+# Build each complete revision with the same toolchain and disposable fixtures.
+# Run serially on one worker; process-cold, not filesystem-cache-cold.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=${AURORA_COMPARE_DIR:?Set an evidence directory}; mkdir -p "$out"; out=$(realpath "$out")

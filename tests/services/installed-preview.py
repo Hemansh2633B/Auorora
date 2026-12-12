@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
         if exe:=shutil.which(name): (bindir/name).symlink_to(exe)
     assert not shutil.which('python3',path=str(bindir))
     env=dict(os.environ,PATH=str(bindir),HOME=str(home),XDG_RUNTIME_DIR=str(run),XDG_DATA_DIRS='/usr/share',
-             XDG_CONFIG_DIRS='/etc/xdg',LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='none',
+             XDG_CONFIG_DIRS='/etc/xdg',LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='atspi',LC_ALL='C.UTF-8',
              DBUS_SYSTEM_BUS_ADDRESS='unix:path='+str(root/'no-system-bus'),PULSE_SERVER='unix:'+str(root/'no-pulse'))
     for k in ('PYTHONHOME','PYTHONPATH','WAYLAND_DISPLAY','WAYLAND_SOCKET','DBUS_SESSION_BUS_ADDRESS'):env.pop(k,None)
     # Grant individual executable inodes, never /usr/bin as a directory.
@@ -79,6 +79,10 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     require('org.freedesktop.impl.portal.desktop.aurora','/usr/libexec/aurora-portal')
     front='org.freedesktop.portal.Desktop'
     assert 'uint32' in call(front,'/org/freedesktop/portal/desktop','org.freedesktop.portal.Settings.Read','org.freedesktop.appearance','color-scheme')
+    # Driver input targets the host Xvfb, not the nested Xwayland display.
+    harness=Path(__file__).resolve().parent
+    gui=dict(client,AURORA_TEST_NESTED_PORTAL='1',AURORA_PORTAL_TEST_BACKEND='/usr/libexec/aurora-portal')
+    sp.run(['/usr/bin/python3',harness/'portal-client.py'],env=gui,check=True,timeout=120)
     clients=[]
     for exe,busname in [('/usr/bin/aurora-settings','org.aurora.Settings'),('/usr/libexec/aurora/aurora-clipboard','org.aurora.ClipboardHistory')]:
         proc=sp.Popen([*domain,exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
@@ -86,6 +90,7 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     marker=until(lambda:next(runtime.glob('aurora-x11-*/display'),None),'X11 credentials',25)
     xclient=dict(client,DISPLAY=':'+marker.read_text().strip(),XAUTHORITY=str(marker.parent/'authority'))
     sp.run([*domain,'/usr/bin/xdpyinfo'],env=xclient,stdout=sp.DEVNULL,check=True,timeout=5)
+    sp.run(['/usr/bin/notify-send','-t','250','Installed libnotify client'],env=client,check=True,timeout=5)
     assert 'uint32' in call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.freedesktop.Notifications.Notify','Fixture','0','','Installed toast','','[]','{}','250')
     call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.aurora.NotificationCenter1.Show')
     old=require(name,'/usr/libexec/aurora-configd');os.kill(old,signal.SIGTERM)
@@ -102,7 +107,6 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     # Python; each GUI program they start enters the same restricted domain.
     driver=dict(xclient,GTK_A11Y='atspi',GSETTINGS_BACKEND='memory',
                 AURORA_TEST_EXEC_PREFIX=json.dumps([str(i) for i in domain]))
-    harness=Path(__file__).resolve().parent
     sp.run(['/usr/bin/python3',harness/'session-actions.py'],env=dict(driver,
         DBUS_SYSTEM_BUS_ADDRESS=client['DBUS_SESSION_BUS_ADDRESS'],TEST_SETTINGS_BIN='/usr/bin/aurora-settings'),check=True,timeout=90)
     sp.run(['/usr/bin/python3',harness/'history-runtime.py','/usr/libexec/aurora/aurora-clipboard'],
