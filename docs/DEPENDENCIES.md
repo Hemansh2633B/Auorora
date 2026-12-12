@@ -5,7 +5,7 @@
 
 ## Optional 0.3 integration
 
-Smithay remains exactly 0.7.0. Optional runtime tools: Python 3.11+, GTK3/GTK4, PyGObject/GIO, gtk-layer-shell, tomlkit (settings UI), fontconfig for optional family lookup, xdg-desktop-portal, xwayland-satellite/Xwayland/xdpyinfo and pactl. None requires a compositor async runtime. GTK and libnotify probes, dbusmock, AT-SPI, WirePlumber and a virtual sink are test dependencies, not requirements to run the base compositor.
+Smithay remains exactly 0.7.0. Optional runtime tools: Python 3.11+, GTK3/GTK4, PyGObject/GIO and tomlkit (transitional Settings UI), GTK4 layer shell (notification center), fontconfig for optional family lookup, xdg-desktop-portal, xwayland-satellite/Xwayland/xdpyinfo and pactl. None requires a compositor async runtime. GTK and libnotify probes, dbusmock, AT-SPI, WirePlumber and a virtual sink are test dependencies, not requirements to run the base compositor.
 
 
 ## Native feature graph and environment audit

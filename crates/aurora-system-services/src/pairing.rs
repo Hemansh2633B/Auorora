@@ -168,7 +168,7 @@ impl Agent {
                     fail(inv);
                     return;
                 };
-                format!("Does {alias} show the code {n:06}? ")
+                format!("Does {alias} show the code {n:06}?")
             }
             "RequestAuthorization" => format!("Authorize pairing with {alias}?"),
             "AuthorizeService" => {

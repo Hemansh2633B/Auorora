@@ -40,7 +40,11 @@ def node(text,modal=False):
                 if value:return value
         except (RuntimeError,LookupError):pass
 
-def click(label,modal=False):assert wait(label,lambda:node(label,modal)).queryAction().doAction(0)
+def click(label,modal=False):
+    def activate():
+        n=node(label,modal)
+        return n and n.getState().contains(pyatspi.STATE_SENSITIVE) and n.queryAction().doAction(0)
+    wait('activate '+label,activate)
 with ExitStack() as stack:
     conn=Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
     info=Gio.DBusNodeInfo.new_for_xml(xml)

@@ -35,7 +35,7 @@ aurora_start_portal(){
 
 aurora_start_notifications(){
   local service=/usr/libexec/aurora-notifications
-  if [[ -x $here/../services/notifications/aurora-notifications ]]; then service=$here/../services/notifications/aurora-notifications; fi
+  if [[ -f $here/../Cargo.toml ]]; then service=$bin/aurora-notifications; fi
   [[ -x $service ]] || return 0
   GDK_BACKEND=wayland "$service" >"$1/notifications.log" 2>&1 & notify=$!
 }

@@ -2,10 +2,10 @@
 # Fedora RPM contract, executed AFTER upgrade. Test bus and test client are harnesses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for exe in /usr/libexec/{aurora-configd,aurora-xwayland,aurora-portal,aurora/aurora-status,aurora/display-editor,aurora/aurora-clipboard}; do
+for exe in /usr/libexec/{aurora-configd,aurora-notifications,aurora-xwayland,aurora-portal,aurora/aurora-status,aurora/display-editor,aurora/aurora-clipboard}; do
   [[ $(od -An -N4 -tx1 "$exe" | tr -d ' ') == 7f454c46 ]] || { echo "Expected installed ELF: $exe" >&2; exit 1; }
 done
-for pkg in aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal; do
+for pkg in aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications; do
   deps=$(rpm -qR "$pkg"); if grep -Ei 'python|pygobject|pyqt' <<<"$deps"; then exit 1; fi
 done
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT

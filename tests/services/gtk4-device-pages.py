@@ -32,13 +32,19 @@ class Devices(dbusmock.DBusTestCase):
             offscreen=any(pyatspi.findDescendant(app,lambda n:n.name==text) for app in pyatspi.Registry.getDesktop(0))
             self.fail(f'missing visible accessible {text!r} (in tree: {offscreen}); showing: {names[-50:]}')
         def press(text):
-            n=expect(text)
-            for _ in range(4):
-                try:
-                    action=n.queryAction()
-                    if action.nActions and action.doAction(0):return
-                except (RuntimeError,NotImplementedError):pass
-                n=n.parent
+            # The dialog response completes on a later GLib turn. Its parent
+            # button may still be insensitive when the AT-SPI action returns.
+            end=time.monotonic()+8
+            while time.monotonic()<end:
+                n=find(text)
+                for _ in range(4):
+                    if not n:break
+                    try:
+                        action=n.queryAction()
+                        if n.getState().contains(pyatspi.STATE_SENSITIVE) and action.nActions and action.doAction(0):return
+                    except (RuntimeError,NotImplementedError):pass
+                    n=n.parent
+                time.sleep(.05)
             self.fail('missing activation action: '+text)
         def bluez():
             p,obj=self.spawn_server_template('bluez5',{},stdout=None)
@@ -57,9 +63,6 @@ class Devices(dbusmock.DBusTestCase):
         with self.assertRaises(dbus.DBusException) as err: agent.Cancel()
         self.assertEqual(err.exception.get_dbus_name(),'org.freedesktop.DBus.Error.AccessDenied')
         press('Pair');press('Cancel');expect('Pair')
-        bt.PairDevice('hci0',addr)
-        press('Trust device');press('Cancel');expect('Trust device')
-        press('Trust device')
         # Activate the affirmative control *inside the modal dialog*, not
         # the device row that happens to have the same label.
         def confirm(title):
@@ -72,7 +75,27 @@ class Devices(dbusmock.DBusTestCase):
                         if b and b.queryAction().doAction(0):return
                 time.sleep(.05)
             self.fail('missing confirmation action: '+title)
-        confirm('Trust device');expect('Stop trusting device')
+        # dbusmock's stock Pair skips Agent1. Make the mock BlueZ owner
+        # request numeric confirmation on its *own connection* before it
+        # updates the fake Device1. No pairing call reaches host hardware.
+        dev='/org/bluez/hci0/dev_'+addr.replace(':','_')
+        obj=bus.get_object('org.bluez',dev)
+        control=dbus.Interface(obj,dbusmock.MOCK_IFACE)
+        control.AddMethod('org.bluez.Device1','Pair','','',
+            f"self.connection.call_blocking({str(owner)!r}, '/org/aurora/Settings/Pairing', "
+            f"'org.bluez.Agent1','RequestConfirmation','ou',({dev!r},246801),timeout=10)\n"
+            "self.UpdateProperties('org.bluez.Device1',{'Paired': dbus.Boolean(True)})")
+        props=dbus.Interface(obj,'org.freedesktop.DBus.Properties')
+        for answer in ('Reject','Confirm'):
+            previous=expect('Pair');press('Pair');confirm('Pair')
+            expect('Does Fixture device show the code 246801?');confirm(answer)
+            if answer=='Reject':
+                self.assertFalse(props.Get('org.bluez.Device1','Paired'))
+                end=time.monotonic()+5
+                while find('Pair')==previous and time.monotonic()<end:time.sleep(.05)
+                self.assertNotEqual(expect('Pair'),previous)
+        press('Trust device');press('Cancel');expect('Trust device')
+        press('Trust device');confirm('Trust device');expect('Stop trusting device')
         old.terminate();old.wait(timeout=4);expect('org.bluez unavailable')
         bluez();expect('No Bluetooth adapter')
 

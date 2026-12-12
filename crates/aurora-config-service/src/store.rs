@@ -32,6 +32,15 @@ pub enum Edit<'a> {
     Restore,
 }
 pub struct Store(pub PathBuf);
+// flock belongs to the open file description. A concurrent fork/exec can
+// briefly inherit the descriptor even with CLOEXEC; closing only the parent
+// copy would leave the next completed transaction spuriously contended.
+struct ProfileLock(File);
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
+}
 fn revision(data: Option<&[u8]>) -> String {
     data.map_or_else(|| "absent".into(), |b| format!("{:x}", Sha256::digest(b)))
 }
@@ -76,7 +85,7 @@ impl Store {
             old.is_none() || text.is_some(),
         ))
     }
-    fn lock(&self) -> Result<File, Error> {
+    fn lock(&self) -> Result<ProfileLock, Error> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -105,7 +114,7 @@ impl Store {
                 Error::Unavailable
             }
         })?;
-        Ok(f)
+        Ok(ProfileLock(f))
     }
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), Error> {
         let tmp = self.0.join(".aurora-profile.pending");
@@ -222,6 +231,8 @@ mod tests {
             s.edit("absent", Edit::Reset),
             Err(Error::Rejected(_))
         ));
+        // Models the inherited open file description, without timing a fork.
+        let _duplicate = held.0.try_clone().unwrap();
         drop(held);
         fs::write(s.0.join(".aurora-profile.pending"), "incomplete").unwrap();
         s.edit("absent", Edit::Reset).unwrap();

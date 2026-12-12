@@ -50,7 +50,7 @@ jobs:
           dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-ui-common,-config}-0*.rpm
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
-          python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal
+          python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop

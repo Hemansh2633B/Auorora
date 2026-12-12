@@ -104,7 +104,7 @@ jobs:
             tail -c 3800 /tmp/notify | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
-      - name: Native provider lifecycle and virtual PipeWire mixer
+      - name: GTK4 device controls and session authorization
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
@@ -113,6 +113,9 @@ jobs:
             tail -c 3800 /tmp/devices | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+      - name: Paired status stream and virtual PipeWire mixer
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
           for helper in services/settings/aurora-status target/debug/aurora-status; do
             if ! TEST_STATUS_BIN="$PWD/$helper" /usr/bin/python3 tests/services/status-runtime.py >/tmp/status 2>&1; then
               tail -c 3800 /tmp/status | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
@@ -180,7 +183,9 @@ jobs:
             tail -c 3800 /tmp/soak | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
-          cat /tmp/soak
+          # GitHub truncates notices per step: publish paired deltas first.
+          grep '^::notice::Controlled service comparison' /tmp/soak
+          sed 's/^::notice::/  /' /tmp/soak
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         with:

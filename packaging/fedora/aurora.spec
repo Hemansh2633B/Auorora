@@ -28,7 +28,7 @@ Optional GTK file selection backend. No screenshot or screen recording access.
 
 %package notifications
 Summary:        Optional notification toasts and center for Aurora
-Requires:       python3-gobject gtk3 gtk-layer-shell glib2 %{name}-ui-common = %{version}-%{release}
+Requires:       gtk4 glib2 %{name}-config = %{version}-%{release}
 
 %description notifications
 User-session notification service with bounded, memory-only history.
@@ -96,7 +96,7 @@ install -Dm644 services/settings/design.toml %{buildroot}%{_libexecdir}/aurora/d
 install -Dm644 services/settings/profile_client.py %{buildroot}%{_libexecdir}/aurora/profile_client.py
 install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir}/applications/aurora-clipboard.desktop
 install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
-install -Dm755 services/notifications/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
+install -Dm755 target/release/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
 install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
 install -Dm755 target/release/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
 install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop-portal/portals/aurora.portal
