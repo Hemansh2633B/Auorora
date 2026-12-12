@@ -87,6 +87,8 @@ pub struct OutputConfig {
     pub primary_percent: u8,
     pub secondary_scale: Option<u8>,
     pub orientation: crate::output::Orientation,
+    /// Preferred output for new independent windows; empty follows the seat.
+    pub primary_output: String,
     pub primary_name: String,
     pub secondary_name: String,
     pub virtual_pair: bool,
@@ -99,6 +101,7 @@ impl Default for OutputConfig {
             primary_percent: 50,
             secondary_scale: None,
             orientation: Default::default(),
+            primary_output: String::new(),
             primary_name: "aurora-0".into(),
             secondary_name: "aurora-1".into(),
             virtual_pair: false,
@@ -274,6 +277,11 @@ impl Config {
                 "primary_percent 10..90, secondary_scale 1..4",
             ));
         }
+        if !self.outputs.primary_output.is_empty()
+            && !crate::output::valid_name(&self.outputs.primary_output)
+        {
+            return Err(ConfigError::InvalidValue("invalid preferred output name"));
+        }
         if [&self.outputs.primary_name, &self.outputs.secondary_name]
             .iter()
             .any(|n| !crate::output::valid_name(n))
@@ -376,6 +384,9 @@ mod tests {
         Config::parse(include_str!("../../../examples/desktop.toml")).unwrap();
         for invalid in [
             "[outputs]\nscale=0",
+            "[outputs]\nprimary_output='/tmp/no'",
+            "[shell]\ngtk_theme='../themes'",
+            "[shell]\nicon_theme='/etc'",
             "[outputs]\nprimary_name='aurora-1'",
             "[outputs]\norientation='other'",
             "[shell]\npanel_height=65535",

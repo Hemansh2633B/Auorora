@@ -913,7 +913,10 @@ impl XdgShellHandler for AppState {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let Some(out) = self.topology.active else {
+        let Some(out) = self
+            .topology
+            .placement_output(&self.config.outputs.primary_output)
+        else {
             surface.send_close();
             return;
         };

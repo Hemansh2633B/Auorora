@@ -3,6 +3,7 @@ use gtk::{gdk, prelude::*};
 use toml_edit::{DocumentMut, Item, Value};
 #[derive(Clone, Copy)]
 enum Kind {
+    Output,
     Text(&'static str),
     Choice(&'static [&'static str], &'static str),
     Int(i32, i32, i32),
@@ -13,6 +14,12 @@ enum Kind {
 struct Field(&'static str, &'static str, &'static str, Kind);
 use Kind::*;
 const FIELDS: &[Field] = &[
+    Field(
+        "Displays",
+        "Primary output for new windows",
+        "outputs.primary_output",
+        Output,
+    ),
     Field(
         "Privacy",
         "Clipboard entries",
@@ -255,6 +262,7 @@ impl Input {
             .iter()
             .map(|spec| {
                 let control = match spec.3 {
+                    Output => Control::Choice(gtk::ComboBoxText::new()),
                     Text(_) => {
                         let w = gtk::Entry::new();
                         w.set_max_length(128);
@@ -301,6 +309,26 @@ impl Input {
         match (&self.control, self.spec.3) {
             (Control::Text(w), Text(default)) => {
                 w.set_text(v.and_then(Item::as_str).unwrap_or(default))
+            }
+            (Control::Choice(w), Output) => {
+                w.remove_all();
+                w.append(Some(""), "Follow active output");
+                let list = gtk::prelude::WidgetExt::display(w).monitors();
+                for i in 0..list.n_items().min(32) {
+                    if let Some(name) = list
+                        .item(i)
+                        .and_downcast::<gdk::Monitor>()
+                        .and_then(|m| m.connector())
+                        .filter(|s| aurora_core::output::valid_name(s))
+                    {
+                        w.append(Some(&name), &name);
+                    }
+                }
+                let saved = v.and_then(Item::as_str).unwrap_or("");
+                if !w.set_active_id(Some(saved)) {
+                    w.append(Some(saved), &format!("{saved} (not connected)"));
+                    w.set_active_id(Some(saved));
+                }
             }
             (Control::Choice(w), Choice(_, default)) => {
                 w.set_active_id(Some(v.and_then(Item::as_str).unwrap_or(default)));
