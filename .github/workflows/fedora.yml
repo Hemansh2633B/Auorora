@@ -27,6 +27,11 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          # Clean base-only installation is a separate transaction from upgrade.
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          test ! -e /usr/libexec/aurora-configd && test ! -e /usr/libexec/aurora-portal
+          /usr/bin/aurora-compositor --backend drm --diagnose
+          dnf remove -y aurora-desktop
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
           mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
@@ -45,6 +50,7 @@ jobs:
           dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-ui-common,-config}-0*.rpm
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
+          python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop

@@ -43,6 +43,10 @@ jobs:
         uses: Swatinem/rust-cache@v2
       - name: Formatting
         run: cargo fmt --all -- --check
+      - name: Keep compositor independent of service executors and UI libraries
+        run: |
+          cargo tree --locked -e normal -p aurora-compositor -p aurora-shell --prefix none >/tmp/base-tree
+          if grep -E '^(gtk4|zbus|tokio|pyo3) v' /tmp/base-tree; then exit 1; fi
       - name: Clippy
         run: |
           if ! cargo clippy --no-default-features --color never --locked --workspace --all-targets -- -D warnings > "$RUNNER_TEMP/clippy.log" 2>&1; then

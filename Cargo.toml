@@ -1,5 +1,7 @@
 [workspace]
 resolver = "2"
+# An ordinary base build does not require GTK, a service bus, or layer-shell UI.
+default-members = ["crates/aurora-core", "crates/aurora-compositor", "crates/aurora-shell"]
 members = [
     "crates/aurora-notifications",
     "crates/aurora-system-services",
