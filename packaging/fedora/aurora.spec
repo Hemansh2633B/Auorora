@@ -21,7 +21,7 @@ The experimental session file is staged, not enabled in the login manager.
 
 %package portal
 Summary:        Interactive FileChooser backend for the Aurora session
-Requires:       python3-gobject gtk3 xdg-desktop-portal %{name}-ui-common = %{version}-%{release}
+Requires:       gtk4 xdg-desktop-portal %{name}-config = %{version}-%{release}
 
 %description portal
 Optional GTK file selection backend. No screenshot or screen recording access.
@@ -82,7 +82,7 @@ install -Dm755 target/release/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 target/release/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
-install -Dm755 services/settings/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
+install -Dm755 target/release/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
 install -Dm644 services/settings/pairing.py %{buildroot}%{_libexecdir}/aurora/pairing.py
 install -Dm644 services/settings/audio.py %{buildroot}%{_libexecdir}/aurora/audio.py
@@ -98,7 +98,7 @@ install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir
 install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
 install -Dm755 services/notifications/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
 install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
-install -Dm755 services/portal/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
+install -Dm755 target/release/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
 install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop-portal/portals/aurora.portal
 install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-desktop-portal/aurora-portals.conf
 install -Dm644 services/portal/*.service %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service

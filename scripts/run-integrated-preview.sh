@@ -20,15 +20,15 @@ mkdir -p -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_STATE
 if [[ -x $here/run-nested-session.sh ]]; then
   nested=$here/run-nested-session.sh
   root=$(cd "$here/.." && pwd)
-  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor -p aurora-clipboard)
+  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor -p aurora-clipboard -p aurora-portal -p aurora-system-services)
   bin=${CARGO_TARGET_DIR:-$root/target}; [[ $bin == /* ]] || bin=$root/$bin
   cp "$bin/debug/aurora-configd" "$preview/"
   # Use D-Bus Exec quoting for paths with spaces. Fail closed on ambiguous metacharacters.
   case $preview in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
   printf '[D-BUS Service]\nName=org.aurora.Settings1\nExec="%s/aurora-configd"\n' "$preview" > "$XDG_DATA_HOME/dbus-1/services/org.aurora.Settings1.service"
   cp "$root/services/portal/aurora-portals.conf" "$XDG_CONFIG_HOME/xdg-desktop-portal/"
-  case $root in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
-  printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.aurora\nExec="%s/services/portal/aurora-portal"\n' "$root" > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
+  case $bin in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
+  printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.aurora\nExec="%s/debug/aurora-portal"\n' "$bin" > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
   mkdir -p "$XDG_DATA_HOME/applications" "$preview/bin"
   ln -s "$bin/debug/aurora-clipboard" "$preview/bin/aurora-clipboard"
   ln -s "$root/services/settings/aurora-settings" "$preview/bin/aurora-settings"

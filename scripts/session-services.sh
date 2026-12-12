@@ -14,7 +14,7 @@ aurora_bus_path(){
 }
 aurora_start_portal(){
   local backend=/usr/libexec/aurora-portal
-  if [[ -x $here/../services/portal/aurora-portal ]]; then backend=$here/../services/portal/aurora-portal; fi
+  if [[ -f $here/../Cargo.toml ]]; then backend=$bin/aurora-portal; fi
   [[ -x $backend && -x /usr/libexec/xdg-desktop-portal ]] || return 0
   command -v gdbus >/dev/null || return 0
   # Don't replace another login's portal or mutate its D-Bus activation environment.
