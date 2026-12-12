@@ -362,6 +362,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-settings"
+version = "0.3.2-dev.1"
+dependencies = [
+ "aurora-core",
+ "aurora-ui",
+ "gtk4",
+ "toml_edit 0.22.27",
+]
+
+[[package]]
 name = "aurora-shell"
 version = "0.3.2-dev.1"
 dependencies = [

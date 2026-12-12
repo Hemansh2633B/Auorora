@@ -1,0 +1,230 @@
+//! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
+mod fields;
+use aurora_ui::{ProfileWatch, Snapshot};
+use gtk::{gio, glib, prelude::*};
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use toml_edit::DocumentMut;
+struct Loaded {
+    snapshot: Snapshot,
+    document: DocumentMut,
+    original: Vec<String>,
+}
+struct Page {
+    window: gtk::Window,
+    note: gtk::Label,
+    monitor: gtk::Label,
+    inputs: Vec<fields::Input>,
+    buttons: Vec<gtk::Button>,
+    source: RefCell<Option<Snapshot>>,
+    loaded: RefCell<Option<Loaded>>,
+    pending: RefCell<Option<gio::Cancellable>>,
+    watch: RefCell<Option<ProfileWatch>>,
+}
+impl Page {
+    fn enable(&self) {
+        let loaded = self.loaded.borrow();
+        let current = self.source.borrow();
+        let matches = loaded
+            .as_ref()
+            .zip(current.as_ref())
+            .is_some_and(|(a, b)| a.snapshot.owner == b.owner && a.snapshot.revision == b.revision);
+        for (i, b) in self.buttons.iter().enumerate() {
+            b.set_sensitive(
+                self.pending.borrow().is_none()
+                    && if i == 0 {
+                        current.is_some()
+                    } else {
+                        matches && (i != 1 || current.as_ref().is_some_and(|s| s.valid))
+                    },
+            )
+        }
+    }
+    fn load(&self) {
+        let Some(s) = self.source.borrow().clone() else {
+            return;
+        };
+        let Ok(doc) = s.text.parse::<DocumentMut>() else {
+            self.note.set_text("Unreadable profile response");
+            return;
+        };
+        for input in &self.inputs {
+            input.put(&doc)
+        }
+        let original = self.inputs.iter().map(|v| v.value().to_string()).collect();
+        self.note.set_text(if s.valid {
+            "Per-user profile · save for the next login"
+        } else {
+            "Invalid profile. Reset or restore a backup to recover."
+        });
+        self.loaded.replace(Some(Loaded {
+            snapshot: s,
+            document: doc,
+            original,
+        }));
+        self.enable()
+    }
+    fn changed(&self, s: Option<Snapshot>) {
+        let owner_changed =
+            self.source.borrow().as_ref().map(|s| &s.owner) != s.as_ref().map(|s| &s.owner);
+        if owner_changed {
+            if let Some(cancel) = self.pending.take() {
+                cancel.cancel()
+            }
+            self.loaded.take();
+        }
+        let absent = s.is_none();
+        self.source.replace(s);
+        if absent {
+            self.note.set_text("Profile service unavailable")
+        } else if self.loaded.borrow().is_none() {
+            self.load()
+        } else if self.loaded.borrow().as_ref().map(|l| &l.snapshot.revision)
+            != self.source.borrow().as_ref().map(|s| &s.revision)
+        {
+            self.note
+                .set_text("Profile changed. Reload before editing.")
+        }
+        self.enable()
+    }
+    fn submit(self: &Rc<Self>, action: usize, owner: &str, rev: &str) {
+        let source = self.source.borrow().clone();
+        let Some(s) = source.filter(|s| s.owner == owner && s.revision == rev) else {
+            return;
+        };
+        if self.pending.borrow().is_some() {
+            return;
+        }
+        let (method, params) = match action {
+            1 => {
+                if !s.valid {
+                    return;
+                }
+                let loaded = self.loaded.borrow();
+                let Some(l) = loaded.as_ref() else { return };
+                let mut d = l.document.clone();
+                for (v, old) in self.inputs.iter().zip(&l.original) {
+                    v.apply(&mut d, old)
+                }
+                ("Apply", (rev, d.to_string()).to_variant())
+            }
+            2 => ("Reset", (rev,).to_variant()),
+            _ => ("RestoreBackup", (rev,).to_variant()),
+        };
+        let cancel = gio::Cancellable::new();
+        self.pending.replace(Some(cancel.clone()));
+        self.enable();
+        let weak = Rc::downgrade(self);
+        let guard = cancel.clone();
+        s.bus.call(
+            Some(owner),
+            "/org/aurora/Settings1",
+            "org.aurora.Settings1",
+            method,
+            Some(&params),
+            None,
+            gio::DBusCallFlags::NO_AUTO_START,
+            5000,
+            Some(&cancel),
+            move |r| {
+                let Some(p) = weak.upgrade() else { return };
+                if guard.is_cancelled() {
+                    return;
+                }
+                p.pending.take();
+                match r {
+                    Ok(v) => {
+                        let revision = v.get::<(String,)>().map(|v| v.0);
+                        p.loaded.take();
+                        if revision.as_ref() == p.source.borrow().as_ref().map(|s| &s.revision) {
+                            p.load()
+                        } else {
+                            p.note.set_text("Saved. Waiting for the updated profile…")
+                        }
+                    }
+                    Err(e) => p.note.set_text(&format!(
+                        "Request failed: {}",
+                        gio::DBusError::remote_error(&e)
+                            .as_deref()
+                            .unwrap_or("service unavailable")
+                    )),
+                }
+                p.enable()
+            },
+        );
+    }
+    fn action(self: &Rc<Self>, i: usize) {
+        if i == 0 {
+            self.load();
+            return;
+        }
+        let Some((owner, rev)) = self
+            .loaded
+            .borrow()
+            .as_ref()
+            .map(|l| (l.snapshot.owner.clone(), l.snapshot.revision.clone()))
+        else {
+            return;
+        };
+        if i == 1 {
+            self.submit(i, &owner, &rev);
+            return;
+        }
+        let d = gtk::MessageDialog::builder()
+            .transient_for(&self.window)
+            .modal(true)
+            .text(if i == 2 {
+                "Back up this profile and reset to defaults?"
+            } else {
+                "Restore the last validated backup?"
+            })
+            .build();
+        d.add_buttons(&[
+            ("_Cancel", gtk::ResponseType::Cancel),
+            (
+                if i == 2 { "_Reset" } else { "_Restore" },
+                gtk::ResponseType::Ok,
+            ),
+        ]);
+        d.set_default_response(gtk::ResponseType::Cancel);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            if d.run_future().await == gtk::ResponseType::Ok {
+                if let Some(p) = weak.upgrade() {
+                    p.submit(i, &owner, &rev)
+                }
+            }
+            d.destroy();
+        });
+    }
+    fn monitors(&self) {
+        let list = gtk::prelude::WidgetExt::display(&self.window).monitors();
+        let mut text = vec![];
+        for i in 0..list.n_items().min(32) {
+            if let Some(m) = list.item(i).and_downcast::<gtk::gdk::Monitor>() {
+                let g = m.geometry();
+                text.push(format!(
+                    "{} · {}×{} logical at {}, {} · scale {}",
+                    m.model().as_deref().unwrap_or("Output"),
+                    g.width(),
+                    g.height(),
+                    g.x(),
+                    g.y(),
+                    m.scale_factor()
+                ));
+            }
+        }
+        text.push("Use the compositor’s display editor shortcut for a reversible preview. Settings has no device access.".into());
+        self.monitor.set_text(&text.join("\n"));
+    }
+}
+fn main() -> glib::ExitCode {
+    let app = gtk::Application::builder()
+        .application_id("org.aurora.Settings")
+        .build();
+    let state = Rc::new(RefCell::new(None::<Rc<Page>>));
+    let current = state.clone();
+    app.connect_activate(move|app|{if let Some(p)=current.borrow().as_ref(){p.window.present();return}let window=gtk::ApplicationWindow::builder().application(app).title("Aurora Settings").default_width(700).default_height(510).build();let root=gtk::Box::new(gtk::Orientation::Vertical,8);window.set_child(Some(&root));let bar=gtk::HeaderBar::new();let nav=gtk::ToggleButton::with_label("Sections");nav.set_active(true);bar.pack_start(&nav);window.set_titlebar(Some(&bar));let body=gtk::Box::new(gtk::Orientation::Horizontal,8);body.set_vexpand(true);root.append(&body);let stack=gtk::Stack::builder().hexpand(true).vexpand(true).hhomogeneous(false).vhomogeneous(false).build();let sidebar=gtk::StackSidebar::new();sidebar.set_stack(&stack);let scroll=gtk::ScrolledWindow::builder().child(&sidebar).min_content_width(128).hscrollbar_policy(gtk::PolicyType::Never).build();nav.bind_property("active",&scroll,"visible").sync_create().build();body.append(&scroll);body.append(&stack);let mut pages=HashMap::new();for title in ["Appearance","Keyboard","Mouse","Windows","Displays","Notifications","Privacy","About"]{let page=gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();let scroll=gtk::ScrolledWindow::builder().child(&page).build();stack.add_titled(&scroll,Some(title),title);pages.insert(title,page);}let inputs=fields::Input::all(|title,row|pages[title].append(row));let monitor=gtk::Label::builder().wrap(true).xalign(0.).build();pages["Displays"].append(&monitor);pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. This profile editor does not yet include live device provider pages.").wrap(true).build());let note=gtk::Label::builder().label("Connecting to profile service…").wrap(true).build();root.append(&note);let actions=gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).min_children_per_line(1).max_children_per_line(4).build();root.append(&actions);let buttons=["Reload profile","Save for next login","Reset profile","Restore backup"].map(|t|{let b=gtk::Button::with_label(t);actions.insert(&b,-1);b});let p=Rc::new(Page{window:window.upcast(),monitor,note,inputs,buttons:buttons.into(),watch:RefCell::default(),source:RefCell::default(),loaded:RefCell::default(),pending:RefCell::default()});for(i,b)in p.buttons.iter().enumerate(){let weak=Rc::downgrade(&p);b.connect_clicked(move|_|if let Some(p)=weak.upgrade(){p.action(i)});}p.enable();p.monitors();let weak=Rc::downgrade(&p);gtk::prelude::WidgetExt::display(&p.window).monitors().connect_items_changed(move|_,_,_,_|if let Some(p)=weak.upgrade(){p.monitors()});let weak=Rc::downgrade(&p);p.watch.replace(Some(aurora_ui::watch_snapshot(move|s|if let Some(p)=weak.upgrade(){p.changed(s)})));p.window.present();current.replace(Some(p));});
+    let code = app.run();
+    state.take();
+    code
+}

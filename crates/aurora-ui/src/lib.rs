@@ -18,7 +18,15 @@ impl State {
         }
     }
 }
-type Update = Rc<dyn Fn(Option<Config>)>;
+#[derive(Clone)]
+pub struct Snapshot {
+    pub bus: gio::DBusConnection,
+    pub owner: String,
+    pub revision: String,
+    pub text: String,
+    pub valid: bool,
+}
+type Update = Rc<dyn Fn(Option<Snapshot>)>;
 fn read(bus: &gio::DBusConnection, owner: &str, state: &Rc<RefCell<State>>, update: &Update) {
     let cancel = gio::Cancellable::new();
     if let Some(old) = state.borrow_mut().read.replace(cancel.clone()) {
@@ -26,6 +34,8 @@ fn read(bus: &gio::DBusConnection, owner: &str, state: &Rc<RefCell<State>>, upda
     }
     let guard = cancel.clone();
     let callback = update.clone();
+    let source = bus.clone();
+    let sender = owner.to_string();
     bus.call(
         Some(owner),
         PATH,
@@ -42,12 +52,13 @@ fn read(bus: &gio::DBusConnection, owner: &str, state: &Rc<RefCell<State>>, upda
                     reply
                         .ok()
                         .and_then(|v| v.get::<(String, String, bool)>())
-                        .and_then(|(_, s, ok)| {
-                            if ok && s.len() <= 65536 {
-                                Config::parse(&s).ok()
-                            } else {
-                                None
-                            }
+                        .filter(|(_, s, _)| s.len() <= 65536)
+                        .map(|(revision, text, valid)| Snapshot {
+                            bus: source,
+                            owner: sender,
+                            revision,
+                            text,
+                            valid,
                         }),
                 )
             }
@@ -65,6 +76,14 @@ impl Drop for ProfileWatch {
     }
 }
 pub fn watch_profile(update: impl Fn(Option<Config>) + 'static) -> ProfileWatch {
+    watch_snapshot(move |s| {
+        update(
+            s.filter(|v| v.valid)
+                .and_then(|v| Config::parse(&v.text).ok()),
+        )
+    })
+}
+pub fn watch_snapshot(update: impl Fn(Option<Snapshot>) + 'static) -> ProfileWatch {
     let update: Update = Rc::new(update);
     let state = Rc::new(RefCell::new(State {
         signal: None,

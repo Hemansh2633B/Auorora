@@ -1,0 +1,54 @@
+"""Drive the shipped GTK3 editor and staged GTK4 profile editor as external processes."""
+import subprocess
+import sys
+import time
+from gi.repository import Gio, GLib
+import pyatspi
+
+NAME = 'org.aurora.Settings1'
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+def call(method, params=None):
+    return bus.call_sync(NAME, '/org/aurora/Settings1', NAME, method, params, None,
+                         Gio.DBusCallFlags.NONE, 4000, None).unpack()
+
+def wait(test, message):
+    end = time.monotonic()+10
+    while time.monotonic()<end:
+        if child.poll() is not None: raise AssertionError('editor exited')
+        v = test()
+        if v: return v
+        time.sleep(.06)
+    raise AssertionError(message)
+
+def node(name, role):
+    for app in pyatspi.Registry.getDesktop(0):
+        try:
+            item = pyatspi.findDescendant(app, lambda n:n.name==name and n.getRole()==role and
+                        n.getState().contains(pyatspi.STATE_SHOWING))
+            if item: return item
+        except (LookupError,RuntimeError): pass
+
+def click(title):
+    button=wait(lambda:node(title,pyatspi.ROLE_PUSH_BUTTON),title)
+    assert button.queryAction().doAction(0)
+
+original = '# keep this comment\nschema_version = 1\nmax_windows = 11\n[shell]\npanel_height = 34\n'
+call('Apply',GLib.Variant('(ss)', (call('Read')[0],original)))
+child = subprocess.Popen([sys.argv[1]],stdin=subprocess.DEVNULL)
+try:
+    def height(): return node('Panel height',pyatspi.ROLE_SPIN_BUTTON)
+    wait(lambda:height() and height().queryValue().currentValue==34,'initial revision')
+    height().queryValue().currentValue=46
+    click('Save for next login')
+    wait(lambda:call('Read')[1]==original.replace('34','46'),'only edited value changed')
+    click('Reload profile')
+    wait(lambda:height() and height().queryValue().currentValue==46,'saved profile')
+    rev, text, valid = call('Read'); assert valid
+    call('Apply',GLib.Variant('(ss)',(rev,text.replace('46','38'))))
+    wait(lambda:any(node(t,pyatspi.ROLE_LABEL) for t in ('Profile changed. Reload before making another edit.',
+                                                         'Profile changed. Reload before editing.')), 'external change warning')
+    click('Reload profile')
+    wait(lambda:height() and height().queryValue().currentValue==38,'explicit reload')
+finally:
+    child.terminate();child.wait(timeout=5)
+print('AT-SPI revision-aware Settings profile contract passed')

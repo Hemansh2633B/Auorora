@@ -17,3 +17,8 @@ for impl in tests/reference/aurora-configd-031.py "${CARGO_TARGET_DIR:-target}/d
 done
 # Never read or activate real device services when driving the Settings widgets.
 PULSE_SERVER="unix:$work/no-pulse" GDK_BACKEND=x11 xvfb-run -a dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS; exec /usr/bin/python3 tests/services/settings-window.py'
+cargo build --locked -p aurora-settings
+for editor in "$PWD/services/settings/aurora-settings" "$(realpath "${CARGO_TARGET_DIR:-target}/debug/aurora-settings")"; do
+  export XDG_CONFIG_HOME="$work/profile-$(basename "$(dirname "$editor")")" GSETTINGS_BACKEND=memory GSK_RENDERER=cairo GTK_A11Y=atspi
+  GDK_BACKEND=x11 PULSE_SERVER="unix:$work/no-pulse" timeout 50 xvfb-run -a dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS; exec /usr/bin/python3 tests/services/settings-runtime.py "$1"' _ "$editor"
+done
