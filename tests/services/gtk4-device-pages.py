@@ -29,7 +29,8 @@ class Devices(dbusmock.DBusTestCase):
             names=[]
             for app in pyatspi.Registry.getDesktop(0):
                 names.extend(n.name for n in pyatspi.findAllDescendants(app,lambda n:n.name and n.getState().contains(pyatspi.STATE_SHOWING)))
-            self.fail(f'missing visible accessible {text!r}; showing: {names[-50:]}')
+            offscreen=any(pyatspi.findDescendant(app,lambda n:n.name==text) for app in pyatspi.Registry.getDesktop(0))
+            self.fail(f'missing visible accessible {text!r} (in tree: {offscreen}); showing: {names[-50:]}')
         def press(text):
             n=expect(text)
             for _ in range(4):

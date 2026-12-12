@@ -38,3 +38,16 @@ This measures the config daemon only (not transient validator subprocess peaks).
 Subsequent gates: `dd776ad` completed Rust CI including nested X11/editor and the 300 s soak. `a6c90e8` passed Fedora upgrade/removal (48951380807). At `b912027` native checks and both external Settings and history comparisons passed (48952248116, 48952248255); the Rust portal passed authorized OpenFile via keyboard but the SaveFile test timed out finding an enabled AT-SPI button. Keep the portal split on the reference backend until the same SaveFile and restart tests pass. Neither of those Fedora/soak results qualifies the later notification or device candidates.
 
 At `ce748eb` Rust CI 48952708945 passed both portal frontend suites (including SaveFile, explicit Close, backend/frontend restarts and test-only short deadline), external history and Settings comparisons, the four-byte status restart oracle and private PipeWire mixer. This justified switching the portal and status payloads; not evidence that all optional packages are Python-free. The nested smoke step on the same commit failed and needs separate diagnosis. `e1ccf83` Fedora install/upgrade/removal and installed config-only empty-PATH activation passed (48951800171).
+
+### Later paired GUI runs (not installed-release benchmarks)
+
+At `f7f89c9`, [Rust checks 48953836842](https://github.com/Hemansh2633B/Auorora/actions/runs/48953836842) passed the isolated configuration and public portal steps. The external clients measured the following single observations on the same runner; these are not percentile estimates. Both candidate UI paths were **slower** on this run.
+
+| Interval | Python reference | Rust candidate (development build) |
+|---|---:|---:|
+| Spawn Settings to accessible loaded field | 254.7 ms | 1229.8 ms |
+| Public OpenFile to mapped chooser, backend already active | 132.7 ms | 554.6 ms |
+
+The same job failed the clipboard restoration check, the native Bluetooth Pair control check, and notification/nested tests (the compositor reported a layer surface requesting zero width without both horizontal anchors). The paired soak did not establish a whole-session result. Do not substitute a daemon-only measurement for it. Fedora package installation/upgrade/removal passed at `2eba31a` ([48953157691](https://github.com/Hemansh2633B/Auorora/actions/runs/48953157691)); that run predates the expanded base-only transaction and payload audit. Settings, Notifications and their shared Python helpers remain transitional RPM payloads.
+
+At `68a0439` ([48954522496](https://github.com/Hemansh2633B/Auorora/actions/runs/48954522496)), both external clipboard restoration tests passed after waiting for the selection owner change, as did the paired portal and configuration steps. The layer-shell trace showed a valid initial size, followed by role destruction, a final `wl_surface.commit`, then surface destruction. This distinguishes an obsolete role validator running during teardown from a client mapping a zero-width toast. The Bluetooth fixture exposed the unpaired device but not a Pair action. Neither failing service was switched in packaging.

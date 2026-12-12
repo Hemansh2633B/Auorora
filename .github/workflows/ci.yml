@@ -171,6 +171,7 @@ jobs:
             exit 1
           fi
       - name: Integrated desktop idle and notification burst
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
           AURORA_SOAK_SECONDS: 300
           AURORA_COMPARE_DIR: ${{ runner.temp }}/paired-soak
@@ -181,6 +182,7 @@ jobs:
           fi
           cat /tmp/soak
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         with:
           name: desktop-soak
           path: ${{ runner.temp }}/paired-soak/*.json

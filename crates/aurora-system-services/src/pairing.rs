@@ -44,21 +44,55 @@ impl Agent {
             .build()
             .ok()?;
         agent.reg.replace(Some(id));
-        let weak = Rc::downgrade(&agent);
-        agent.ep.call(
+        agent.register(0, changed);
+        Some(agent)
+    }
+    fn register(self: &Rc<Self>, attempt: u8, changed: impl FnOnce() + 'static) {
+        let weak = Rc::downgrade(self);
+        self.ep.call(
             "/org/bluez",
             "org.bluez.AgentManager1",
             "RegisterAgent",
-            Some(&(ObjectPath::try_from(PATH).ok()?, "DisplayYesNo").to_variant()),
+            Some(
+                &(
+                    ObjectPath::try_from(PATH).expect("constant path"),
+                    "DisplayYesNo",
+                )
+                    .to_variant(),
+            ),
             false,
             move |r| {
-                if let Some(a) = weak.upgrade() {
-                    a.ready.set(r.is_ok());
-                    changed()
+                let Some(a) = weak.upgrade() else { return };
+                // A name-acquired notification can precede the service exporting
+                // AgentManager1. Retry only definite missing-object responses,
+                // never ambiguous timeout, policy denial or an existing agent.
+                if attempt < 3
+                    && matches!(
+                        r.as_ref().err().map(String::as_str),
+                        Some(
+                            "org.freedesktop.DBus.Error.UnknownMethod"
+                                | "org.freedesktop.DBus.Error.UnknownObject"
+                                | "org.freedesktop.DBus.Error.UnknownInterface"
+                        )
+                    )
+                {
+                    glib::timeout_add_local_once(
+                        Duration::from_millis(150 << attempt),
+                        move || {
+                            if let Some(a) = weak.upgrade() {
+                                a.register(attempt + 1, changed);
+                            }
+                        },
+                    );
+                    return;
                 }
+                if let Err(error) = &r {
+                    eprintln!("Pairing agent registration unavailable: {error}");
+                }
+                a.ready.set(r.is_ok());
+                changed()
             },
         );
-        Some(agent)
     }
     pub fn available(&self) -> bool {
         self.ready.get() && self.target.borrow().is_none() && !self.ep.cancel.is_cancelled()
