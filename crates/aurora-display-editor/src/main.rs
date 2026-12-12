@@ -229,10 +229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .into_iter()
     .enumerate()
     {
-        let l = gtk::Label::new(Some(name));
-        l.set_xalign(0.);
-        l.set_mnemonic_widget(Some(w));
-        w.update_property(&[gtk::accessible::Property::Label(name)]);
+        let l = aurora_ui::label_for(name, w);
         grid.attach(&l, 0, i as i32, 1, 1);
         grid.attach(w, 1, i as i32, 1, 1)
     }

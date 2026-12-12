@@ -20,7 +20,7 @@ mkdir -p -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_STATE
 if [[ -x $here/run-nested-session.sh ]]; then
   nested=$here/run-nested-session.sh
   root=$(cd "$here/.." && pwd)
-  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor)
+  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor -p aurora-clipboard)
   bin=${CARGO_TARGET_DIR:-$root/target}; [[ $bin == /* ]] || bin=$root/$bin
   cp "$bin/debug/aurora-configd" "$preview/"
   # Use D-Bus Exec quoting for paths with spaces. Fail closed on ambiguous metacharacters.
@@ -30,7 +30,7 @@ if [[ -x $here/run-nested-session.sh ]]; then
   case $root in *'"'*|*'\'*|*$'\n'*) exit 1;; esac
   printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.aurora\nExec="%s/services/portal/aurora-portal"\n' "$root" > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
   mkdir -p "$XDG_DATA_HOME/applications" "$preview/bin"
-  ln -s "$root/services/settings/clipboard_history.py" "$preview/bin/aurora-clipboard"
+  ln -s "$bin/debug/aurora-clipboard" "$preview/bin/aurora-clipboard"
   ln -s "$root/services/settings/aurora-settings" "$preview/bin/aurora-settings"
   export PATH=$preview/bin:$PATH
   cp "$root/services/settings/aurora-settings.desktop" "$root/services/notifications/aurora-notifications.desktop" "$XDG_DATA_HOME/applications/"

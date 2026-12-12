@@ -9,6 +9,7 @@ rust-version.workspace = true
 name = "display-editor"
 path = "src/main.rs"
 [dependencies]
+aurora-ui = { path="../aurora-ui" }
 gtk = {package="gtk4",version="0.9"}
 [lints]
 workspace = true

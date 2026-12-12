@@ -1,0 +1,12 @@
+[package]
+name = "aurora-ui"
+description = "Profile subscription and accessible controls for Aurora GTK4 clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+aurora-core = {path="../aurora-core"}
+gtk = {package="gtk4",version="0.9"}
+[lints]
+workspace = true

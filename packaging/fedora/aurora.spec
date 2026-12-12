@@ -90,7 +90,7 @@ install -Dm644 services/settings/providers.py %{buildroot}%{_libexecdir}/aurora/
 mkdir -p %{buildroot}%{_bindir}
 ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
 install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
-install -Dm755 services/settings/clipboard_history.py %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
+install -Dm755 target/release/aurora-clipboard %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
 install -Dm644 services/settings/style.py %{buildroot}%{_libexecdir}/aurora/style.py
 install -Dm644 services/settings/design.toml %{buildroot}%{_libexecdir}/aurora/design.toml
 install -Dm644 services/settings/profile_client.py %{buildroot}%{_libexecdir}/aurora/profile_client.py

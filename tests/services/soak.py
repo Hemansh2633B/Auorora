@@ -60,7 +60,7 @@ with ExitStack() as stack:
     start('notification', 'services/notifications/aurora-notifications')
     start('settings', 'services/settings/aurora-settings')
     start('portal', 'services/portal/aurora-portal')
-    start('history', '/usr/bin/python3', 'services/settings/clipboard_history.py')
+    start('history', bindir/'aurora-clipboard')
     config = 'org.aurora.Settings1'
     call(config,'/org/aurora/Settings1',config,'Read')
     processes['configd'], = call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus',
