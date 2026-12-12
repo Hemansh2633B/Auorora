@@ -23,7 +23,7 @@ def executable(path):
         assert not re.search(r'NEEDED.*libpython', dynamic, re.I), p
     else:
         line = head.splitlines()[0]
-        assert line in (b'#!/usr/bin/env bash', b'#!/bin/bash', b'#!/bin/sh'), (p, line)
+        assert line in (b'#!/usr/bin/env bash', b'#!/bin/bash', b'#!/usr/bin/bash', b'#!/bin/sh', b'#!/usr/bin/sh'), (p, line)
         assert not re.search(r'(?<![\w-])(?:python[\d.]*|pypy[\d.]*)(?![\w-])', p.read_text(), re.I), p
 
 

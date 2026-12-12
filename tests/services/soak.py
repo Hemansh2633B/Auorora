@@ -118,8 +118,17 @@ with ExitStack() as stack:
             pid=pending.pop()
             if pid in seen or pid==os.getpid():continue
             seen.add(pid);pending.extend(parents.get(pid,[]))
-            try: total+=sample(pid)[0]
+            path=Path('/proc',str(pid),'smaps_rollup')
+            try:
+                try: rollup=path.read_text()
+                except PermissionError:
+                    # A distribution FUSE helper can be non-dumpable. Only
+                    # the CI observer reads PSS; Aurora remains unprivileged.
+                    rollup=sp.check_output(['sudo','-n','/usr/bin/cat',str(path)],text=True,timeout=3)
+                total+=int(next(l.split()[1] for l in rollup.splitlines() if l.startswith('Pss:')))
             except (FileNotFoundError,ProcessLookupError,StopIteration):pass
+            except sp.CalledProcessError:
+                if path.exists():raise # never report an incomplete live total as complete
         return total
     session_samples={'before_burst':session_pss()}
     first_pss={k:sample(pid)[0] for k,pid in processes.items()}
