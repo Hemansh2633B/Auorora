@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland -p aurora-display-editor
+cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland -p aurora-display-editor -p aurora-notifications
 umask 077
 work=$(mktemp -d)
 cleanup() {

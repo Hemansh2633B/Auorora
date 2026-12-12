@@ -8,7 +8,7 @@ License:        GPL-3.0-only
 URL:            https://github.com/Hemansh2633B/Auorora
 Source0:        aurora-%{upstream}.tar.gz
 Source1:        aurora-vendor.tar.gz
-BuildRequires:  cargo rust gcc pkgconf-pkg-config pkgconfig(gtk4)
+BuildRequires:  cargo rust gcc pkgconf-pkg-config pkgconfig(gtk4) pkgconfig(gtk4-layer-shell-0)
 BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pkgconfig(gl) pkgconfig(x11-xcb)
 %if %{with native}
 BuildRequires:  pkgconfig(libdrm) pkgconfig(gbm) pkgconfig(libinput) pkgconfig(libudev) pkgconfig(libseat)

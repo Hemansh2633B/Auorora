@@ -1,12 +1,14 @@
 """Private session bus on the running Aurora test display. Real libnotify and GIO clients."""
 import subprocess
 import time
+import sys
+import os
 from gi.repository import Gio, GLib
 
 name = 'org.freedesktop.Notifications'
 path = '/org/freedesktop/Notifications'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-proc = subprocess.Popen(['services/notifications/aurora-notifications'])
+proc = subprocess.Popen([sys.argv[1]])
 
 
 def invoke(method, params=None, iface=name):
@@ -35,6 +37,22 @@ try:
     bus.signal_subscribe(name, name, 'NotificationClosed', path, None, Gio.DBusSignalFlags.NONE,
                          lambda *args: signals.append(args[5].unpack()), None)
     ident = notify(0, 0)
+    # A second unique name cannot take over or close another client's entry.
+    peer=Gio.DBusConnection.new_for_address_sync(os.environ['DBUS_SESSION_BUS_ADDRESS'],
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
+    def other(method,args):
+        return peer.call_sync(name,path,name,method,args,None,Gio.DBusCallFlags.NO_AUTO_START,2000,None).unpack()
+    foreign,=other('Notify', GLib.Variant('(susssasa{sv}i)',('Fixture',ident,'/tmp/no-file','Other','',[],{},0)))
+    assert foreign != ident
+    other('CloseNotification',GLib.Variant('(u)',(ident,)))
+    try:
+        other('Notify',GLib.Variant('(susssasa{sv}i)',('Fixture',0,'','','',['unpaired'],{},0)))
+    except GLib.Error as err:
+        assert 'InvalidArgs' in str(err)
+    else:
+        raise AssertionError('odd action list accepted')
+    other('CloseNotification',GLib.Variant('(u)',(foreign,)))
+    peer.close_sync(None)
     assert notify(ident, 150) == ident
     ctx = GLib.MainContext.default()
     end = time.monotonic() + 4

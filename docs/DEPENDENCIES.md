@@ -1,6 +1,6 @@
 # Aurora Dependencies and Technology Choices
 
-0.3.2 builds GTK4 clients with gtk-rs 0.9, GIO/GLib 0.20 and service IPC with zbus 4.4; the optional portal also needs the GTK4 Wayland backend. These are workspace build dependencies, not new compositor link dependencies. See [remaining runtime Python](PYTHON_RUNTIME_POLICY.md).
+0.3.2 builds GTK4 clients with gtk-rs 0.9, GIO/GLib 0.20 and service IPC with zbus 4.4; the optional portal also needs the GTK4 Wayland backend and the notification candidate builds against `gtk4-layer-shell-0` (1.x). These are workspace build dependencies, not new compositor link dependencies. See [remaining runtime Python](PYTHON_RUNTIME_POLICY.md).
 
 
 ## Optional 0.3 integration
