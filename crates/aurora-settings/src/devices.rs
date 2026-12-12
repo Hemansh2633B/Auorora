@@ -1,5 +1,6 @@
-use aurora_system_services::{watch, Service, Watch};
+use aurora_system_services::{watch_interactive, Prompt, Service, Watch};
 use gtk::{glib, prelude::*};
+use std::rc::Rc;
 pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     page.append(&body);
@@ -10,7 +11,38 @@ pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch 
         .build();
     page.append(&note);
     let parent = window.downgrade();
-    watch(service, move |result, permit| {
+    let host = parent.clone();
+    let prompt: Prompt = Rc::new(move |text, cancel, answer| {
+        let Some(window) = host.upgrade() else {
+            answer(false);
+            return;
+        };
+        let d = gtk::MessageDialog::builder()
+            .transient_for(&window)
+            .modal(true)
+            .text(text)
+            .build();
+        d.add_buttons(&[
+            ("_Reject", gtk::ResponseType::Cancel),
+            ("_Confirm", gtk::ResponseType::Ok),
+        ]);
+        d.set_default_response(gtk::ResponseType::Cancel);
+        let weak = d.downgrade();
+        let handler = cancel.connect_cancelled_local(move |_| {
+            if let Some(d) = weak.upgrade() {
+                d.response(gtk::ResponseType::Cancel)
+            }
+        });
+        glib::spawn_future_local(async move {
+            let ok = !cancel.is_cancelled() && d.run_future().await == gtk::ResponseType::Ok;
+            if let Some(h) = handler {
+                cancel.disconnect_cancelled(h)
+            }
+            d.destroy();
+            answer(ok && !cancel.is_cancelled())
+        });
+    });
+    watch_interactive(service, Some(prompt), move |result, permit| {
         while let Some(child) = body.first_child() {
             body.remove(&child)
         }

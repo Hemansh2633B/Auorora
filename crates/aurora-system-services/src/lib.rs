@@ -9,6 +9,11 @@ use std::{
     rc::Rc,
     time::Duration,
 };
+mod pairing;
+pub use pairing::Prompt;
+const LOGIN: &str = "org.freedesktop.login1";
+const MANAGER: &str = "org.freedesktop.login1.Manager";
+const LOGIN_PATH: &str = "/org/freedesktop/login1";
 const PROPS: &str = "org.freedesktop.DBus.Properties";
 const OM: &str = "org.freedesktop.DBus.ObjectManager";
 const NM: &str = "org.freedesktop.NetworkManager";
@@ -21,6 +26,7 @@ pub enum Service {
     Network,
     Bluetooth,
     Power,
+    Session,
 }
 impl Service {
     fn name(self) -> &'static str {
@@ -28,6 +34,7 @@ impl Service {
             Self::Network => NM,
             Self::Bluetooth => BLUE,
             Self::Power => UP,
+            Self::Session => LOGIN,
         }
     }
 }
@@ -273,6 +280,16 @@ fn bluetooth(objects: Objects) -> View {
                     None => "Connection unknown",
                 }
             ));
+            if paired == Some(false) && v.commands.len() < 256 {
+                v.commands.push(Command {
+                    label: "Pair".into(),
+                    confirmation: Some(alias.clone()),
+                    path: dev.to_string(),
+                    iface: "org.bluez.Device1",
+                    method: "Pair",
+                    params: None,
+                });
+            }
             if paired == Some(true) {
                 if let Some(c) = connected {
                     let method = if c { "Disconnect" } else { "Connect" };
@@ -418,6 +435,9 @@ struct State {
     generation: Cell<u64>,
     action_pending: Cell<bool>,
     update: Box<dyn Fn(Result<View, String>, Permit)>,
+    inhibitor: RefCell<Option<gio::UnixFDList>>,
+    agent: RefCell<Option<Rc<pairing::Agent>>>,
+    prompt: Option<Prompt>,
 }
 #[derive(Clone)]
 pub struct Permit {
@@ -438,6 +458,72 @@ impl Permit {
         };
         s.action_pending.set(true);
         let gen = self.generation;
+        if c.method == "Inhibit" {
+            if s.inhibitor.take().is_some() {
+                s.action_pending.set(false);
+                done(Ok(()));
+                s.schedule();
+                return;
+            }
+            let guard = ep.cancel.clone();
+            ep.bus.call_with_unix_fd_list(
+                Some(&ep.owner),
+                LOGIN_PATH,
+                MANAGER,
+                "Inhibit",
+                Some(
+                    &(
+                        "idle",
+                        "Aurora Settings",
+                        "User requested idle inhibition",
+                        "block",
+                    )
+                        .to_variant(),
+                ),
+                None,
+                gio::DBusCallFlags::NO_AUTO_START
+                    | gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
+                10000,
+                None::<&gio::UnixFDList>,
+                Some(&ep.cancel),
+                move |r| {
+                    if guard.is_cancelled() {
+                        return;
+                    }
+                    s.action_pending.set(false);
+                    // Keep the owning FD list rather than duplicating a raw descriptor.
+                    let owned = r.ok().and_then(|(v, fds)| {
+                        if v.get::<(glib::variant::Handle,)>()
+                            .is_some_and(|(h,)| h.0 == 0)
+                        {
+                            fds.filter(|l| l.length() == 1)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(fds) = owned {
+                        s.inhibitor.replace(Some(fds));
+                        done(Ok(()))
+                    } else {
+                        done(Err("Idle inhibition denied or unavailable".into()))
+                    }
+                    s.schedule();
+                },
+            );
+            return;
+        }
+        let pairing = c.method == "Pair";
+        if pairing
+            && !s
+                .agent
+                .borrow()
+                .as_ref()
+                .is_some_and(|a| a.begin(&c.path, c.confirmation.as_deref().unwrap_or("Device")))
+        {
+            s.action_pending.set(false);
+            done(Err("Pairing agent unavailable".into()));
+            return;
+        }
         ep.call(
             &c.path,
             c.iface,
@@ -445,6 +531,11 @@ impl Permit {
             c.params.as_ref(),
             true,
             move |r| {
+                if pairing {
+                    if let Some(a) = s.agent.borrow().as_ref() {
+                        a.clear()
+                    }
+                }
                 s.action_pending.set(false);
                 if s.generation.get() == gen {
                     done(r.map(|_| ()))
@@ -456,6 +547,8 @@ impl Permit {
 }
 impl State {
     fn invalidate(&self) {
+        self.agent.take();
+        self.inhibitor.take();
         if let Some(e) = self.endpoint.take() {
             e.cancel.cancel()
         }
@@ -481,6 +574,7 @@ impl State {
         );
     }
     fn schedule(self: &Rc<Self>) {
+        self.generation.set(self.generation.get().wrapping_add(1));
         if self.busy.get() {
             self.dirty.set(true);
             return;
@@ -499,9 +593,17 @@ impl State {
     }
     fn finish(self: &Rc<Self>, r: Result<View, String>) {
         self.busy.set(false);
-        self.publish(r);
         if self.dirty.replace(false) {
             self.schedule()
+        } else {
+            self.publish(r.map(|mut v| {
+                if matches!(self.service, Service::Bluetooth)
+                    && !self.agent.borrow().as_ref().is_some_and(|a| a.available())
+                {
+                    v.commands.retain(|c| c.method != "Pair")
+                }
+                v
+            }))
         }
     }
     fn fetch(self: &Rc<Self>) {
@@ -510,7 +612,35 @@ impl State {
         };
         self.busy.set(true);
         let s = self.clone();
-        if matches!(self.service, Service::Power) {
+        if matches!(self.service, Service::Session) {
+            let mut v = View::default();
+            v.action(
+                if self.inhibitor.borrow().is_some() {
+                    "Release idle sleep inhibitor"
+                } else {
+                    "Inhibit idle sleep while Settings is open"
+                },
+                LOGIN_PATH,
+                MANAGER,
+                "Inhibit",
+                None,
+            );
+            for (title, method) in [
+                ("Suspend", "Suspend"),
+                ("Restart", "Reboot"),
+                ("Shut down", "PowerOff"),
+            ] {
+                v.commands.push(Command {
+                    label: title.into(),
+                    confirmation: Some("This affects your running session.".into()),
+                    path: LOGIN_PATH.into(),
+                    iface: MANAGER,
+                    method,
+                    params: Some((true,).to_variant()),
+                })
+            }
+            self.finish(Ok(v));
+        } else if matches!(self.service, Service::Power) {
             let next = ep.clone();
             ep.call(
                 POWER,
@@ -572,7 +702,17 @@ impl Drop for Watch {
     }
 }
 pub fn watch(service: Service, update: impl Fn(Result<View, String>, Permit) + 'static) -> Watch {
+    watch_interactive(service, None, update)
+}
+pub fn watch_interactive(
+    service: Service,
+    prompt: Option<Prompt>,
+    update: impl Fn(Result<View, String>, Permit) + 'static,
+) -> Watch {
     let state = Rc::new(State {
+        agent: RefCell::default(),
+        inhibitor: RefCell::default(),
+        prompt,
         service,
         endpoint: RefCell::default(),
         subscription: RefCell::default(),
@@ -597,6 +737,16 @@ pub fn watch(service: Service, update: impl Fn(Result<View, String>, Permit) + '
                 cancel: gio::Cancellable::new(),
             }));
             let weak = Rc::downgrade(&s);
+            if matches!(service, Service::Bluetooth) {
+                if let (Some(ep), Some(prompt)) = (s.endpoint.borrow().clone(), s.prompt.clone()) {
+                    let refreshed = weak.clone();
+                    s.agent.replace(pairing::Agent::start(ep, prompt, move || {
+                        if let Some(s) = refreshed.upgrade() {
+                            s.schedule()
+                        }
+                    }));
+                }
+            }
             let sub = bus.signal_subscribe(
                 Some(owner),
                 None,
