@@ -1,4 +1,5 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
+mod devices;
 mod fields;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
@@ -10,6 +11,7 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    _providers: Vec<aurora_system_services::Watch>,
     window: gtk::Window,
     note: gtk::Label,
     monitor: gtk::Label,
@@ -223,8 +225,146 @@ fn main() -> glib::ExitCode {
         .build();
     let state = Rc::new(RefCell::new(None::<Rc<Page>>));
     let current = state.clone();
-    app.connect_activate(move|app|{if let Some(p)=current.borrow().as_ref(){p.window.present();return}let window=gtk::ApplicationWindow::builder().application(app).title("Aurora Settings").default_width(700).default_height(510).build();let root=gtk::Box::new(gtk::Orientation::Vertical,8);window.set_child(Some(&root));let bar=gtk::HeaderBar::new();let nav=gtk::ToggleButton::with_label("Sections");nav.set_active(true);bar.pack_start(&nav);window.set_titlebar(Some(&bar));let body=gtk::Box::new(gtk::Orientation::Horizontal,8);body.set_vexpand(true);root.append(&body);let stack=gtk::Stack::builder().hexpand(true).vexpand(true).hhomogeneous(false).vhomogeneous(false).build();let sidebar=gtk::StackSidebar::new();sidebar.set_stack(&stack);let scroll=gtk::ScrolledWindow::builder().child(&sidebar).min_content_width(128).hscrollbar_policy(gtk::PolicyType::Never).build();nav.bind_property("active",&scroll,"visible").sync_create().build();body.append(&scroll);body.append(&stack);let mut pages=HashMap::new();for title in ["Appearance","Keyboard","Mouse","Windows","Displays","Notifications","Privacy","About"]{let page=gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).margin_top(8).margin_bottom(8).margin_start(8).margin_end(8).build();let scroll=gtk::ScrolledWindow::builder().child(&page).build();stack.add_titled(&scroll,Some(title),title);pages.insert(title,page);}let inputs=fields::Input::all(|title,row|pages[title].append(row));let monitor=gtk::Label::builder().wrap(true).xalign(0.).build();pages["Displays"].append(&monitor);pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. This profile editor does not yet include live device provider pages.").wrap(true).build());let note=gtk::Label::builder().label("Connecting to profile service…").wrap(true).build();root.append(&note);let actions=gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).min_children_per_line(1).max_children_per_line(4).build();root.append(&actions);let buttons=["Reload profile","Save for next login","Reset profile","Restore backup"].map(|t|{let b=gtk::Button::with_label(t);actions.insert(&b,-1);b});let p=Rc::new(Page{window:window.upcast(),monitor,note,inputs,buttons:buttons.into(),watch:RefCell::default(),source:RefCell::default(),loaded:RefCell::default(),pending:RefCell::default()});for(i,b)in p.buttons.iter().enumerate(){let weak=Rc::downgrade(&p);b.connect_clicked(move|_|if let Some(p)=weak.upgrade(){p.action(i)});}p.enable();p.monitors();let weak=Rc::downgrade(&p);gtk::prelude::WidgetExt::display(&p.window).monitors().connect_items_changed(move|_,_,_,_|if let Some(p)=weak.upgrade(){p.monitors()});let weak=Rc::downgrade(&p);p.watch.replace(Some(aurora_ui::watch_snapshot(move|s|if let Some(p)=weak.upgrade(){p.changed(s)})));p.window.present();current.replace(Some(p));});
+    app.connect_activate(move |app| activate(app, &current));
     let code = app.run();
     state.take();
     code
+}
+fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
+    if let Some(p) = current.borrow().as_ref() {
+        p.window.present();
+        return;
+    }
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("Aurora Settings")
+        .default_width(700)
+        .default_height(510)
+        .build();
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    window.set_child(Some(&root));
+    let bar = gtk::HeaderBar::new();
+    let nav = gtk::ToggleButton::with_label("Sections");
+    nav.set_active(true);
+    bar.pack_start(&nav);
+    window.set_titlebar(Some(&bar));
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    body.set_vexpand(true);
+    root.append(&body);
+    let stack = gtk::Stack::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .build();
+    let sidebar = gtk::StackSidebar::new();
+    sidebar.set_stack(&stack);
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&sidebar)
+        .min_content_width(128)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
+    nav.bind_property("active", &scroll, "visible")
+        .sync_create()
+        .build();
+    body.append(&scroll);
+    body.append(&stack);
+    let mut pages = HashMap::new();
+    for title in [
+        "Appearance",
+        "Keyboard",
+        "Mouse",
+        "Windows",
+        "Displays",
+        "Network",
+        "Bluetooth",
+        "Power",
+        "Notifications",
+        "Privacy",
+        "About",
+    ] {
+        let page = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(8)
+            .margin_top(8)
+            .margin_bottom(8)
+            .margin_start(8)
+            .margin_end(8)
+            .build();
+        let scroll = gtk::ScrolledWindow::builder().child(&page).build();
+        stack.add_titled(&scroll, Some(title), title);
+        pages.insert(title, page);
+    }
+    let inputs = fields::Input::all(|title, row| pages[title].append(row));
+    let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
+    pages["Displays"].append(&monitor);
+    pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. Pairing, audio and logind actions still require the installed Settings editor.").wrap(true).build());
+    let note = gtk::Label::builder()
+        .label("Connecting to profile service…")
+        .wrap(true)
+        .build();
+    root.append(&note);
+    let actions = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .min_children_per_line(1)
+        .max_children_per_line(4)
+        .build();
+    root.append(&actions);
+    let buttons = [
+        "Reload profile",
+        "Save for next login",
+        "Reset profile",
+        "Restore backup",
+    ]
+    .map(|t| {
+        let b = gtk::Button::with_label(t);
+        actions.insert(&b, -1);
+        b
+    });
+    let _providers = [
+        ("Network", aurora_system_services::Service::Network),
+        ("Bluetooth", aurora_system_services::Service::Bluetooth),
+        ("Power", aurora_system_services::Service::Power),
+    ]
+    .into_iter()
+    .map(|(title, service)| devices::attach(window.upcast_ref(), &pages[title], service))
+    .collect();
+    let p = Rc::new(Page {
+        _providers,
+        window: window.upcast(),
+        monitor,
+        note,
+        inputs,
+        buttons: buttons.into(),
+        watch: RefCell::default(),
+        source: RefCell::default(),
+        loaded: RefCell::default(),
+        pending: RefCell::default(),
+    });
+    for (i, b) in p.buttons.iter().enumerate() {
+        let weak = Rc::downgrade(&p);
+        b.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.action(i)
+            }
+        });
+    }
+    p.enable();
+    p.monitors();
+    let weak = Rc::downgrade(&p);
+    gtk::prelude::WidgetExt::display(&p.window)
+        .monitors()
+        .connect_items_changed(move |_, _, _, _| {
+            if let Some(p) = weak.upgrade() {
+                p.monitors()
+            }
+        });
+    let weak = Rc::downgrade(&p);
+    p.watch.replace(Some(aurora_ui::watch_snapshot(move |s| {
+        if let Some(p) = weak.upgrade() {
+            p.changed(s)
+        }
+    })));
+    p.window.present();
+    current.replace(Some(p));
 }

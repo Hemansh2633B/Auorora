@@ -366,6 +366,7 @@ name = "aurora-settings"
 version = "0.3.2-dev.1"
 dependencies = [
  "aurora-core",
+ "aurora-system-services",
  "aurora-ui",
  "gtk4",
  "toml_edit 0.22.27",
@@ -381,6 +382,13 @@ dependencies = [
  "font8x8",
  "smithay-client-toolkit",
  "wayland-client",
+]
+
+[[package]]
+name = "aurora-system-services"
+version = "0.3.2-dev.1"
+dependencies = [
+ "gio",
 ]
 
 [[package]]

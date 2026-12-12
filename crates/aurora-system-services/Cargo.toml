@@ -1,0 +1,11 @@
+[package]
+name="aurora-system-services"
+description="Owner-scoped NetworkManager, BlueZ and UPower client adapters"
+version.workspace=true
+edition.workspace=true
+license.workspace=true
+rust-version.workspace=true
+[dependencies]
+gio="0.20"
+[lints]
+workspace=true
