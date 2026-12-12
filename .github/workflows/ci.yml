@@ -88,11 +88,22 @@ jobs:
             exit 1
           fi
           cat /tmp/parity
+      - name: Notification protocol and accessible actions on Aurora layer shell
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        run: |
+          if ! scripts/test-notifications.sh >/tmp/notify 2>&1; then
+            tail -c 3800 /tmp/notify | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
       - name: Native provider lifecycle and virtual PipeWire mixer
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
           cargo build --locked -p aurora-system-services --bin aurora-status --example audio-fixture
+          if ! scripts/test-device-pages.sh >/tmp/devices 2>&1; then
+            tail -c 3800 /tmp/devices | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
           for helper in services/settings/aurora-status target/debug/aurora-status; do
             if ! TEST_STATUS_BIN="$PWD/$helper" /usr/bin/python3 tests/services/status-runtime.py >/tmp/status 2>&1; then
               tail -c 3800 /tmp/status | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'

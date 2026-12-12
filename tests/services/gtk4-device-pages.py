@@ -1,0 +1,75 @@
+"""External GTK4 Settings client against disposable system services (no host devices)."""
+import os
+import subprocess
+import time
+import unittest
+import dbus
+import dbusmock
+import pyatspi
+
+class Devices(dbusmock.DBusTestCase):
+    @classmethod
+    def setUpClass(cls): cls.start_system_bus()
+
+    def test_bluetooth_owner_and_confirmation(self):
+        child=subprocess.Popen([os.environ['TEST_SETTINGS_BIN']],stdin=subprocess.DEVNULL)
+        self.addCleanup(child.wait,4); self.addCleanup(child.terminate)
+        def find(text):
+            for app in pyatspi.Registry.getDesktop(0):
+                try:
+                    n=pyatspi.findDescendant(app,lambda n:n.name==text and n.getState().contains(pyatspi.STATE_SHOWING))
+                    if n:return n
+                except (LookupError,RuntimeError): pass
+        def expect(text):
+            end=time.monotonic()+8
+            while time.monotonic()<end:
+                self.assertIsNone(child.poll());n=find(text)
+                if n:return n
+                time.sleep(.05)
+            self.fail('missing visible accessible: '+text)
+        def press(text):
+            n=expect(text)
+            for _ in range(4):
+                try:
+                    action=n.queryAction()
+                    if action.nActions and action.doAction(0):return
+                except (RuntimeError,NotImplementedError):pass
+                n=n.parent
+            self.fail('missing activation action: '+text)
+        def bluez():
+            p,obj=self.spawn_server_template('bluez5',{},stdout=subprocess.DEVNULL)
+            self.addCleanup(p.wait,4);self.addCleanup(p.terminate)
+            return p, dbus.Interface(obj,'org.bluez.Mock')
+        press('Bluetooth');expect('org.bluez unavailable')
+        old,bt=bluez();expect('No Bluetooth adapter')
+        bt.AddAdapter('hci0','Test adapter');expect('Test adapter')
+        addr='02:00:00:00:00:01';bt.AddDevice('hci0',addr,'Fixture device')
+        expect('Pair')
+        # Bus knows which unique connection belongs to the test process; a
+        # different client may not cancel another device's confirmation.
+        bus=dbus.SystemBus();daemon=dbus.Interface(bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus'),'org.freedesktop.DBus')
+        owner=next(n for n in daemon.ListNames() if n.startswith(':') and daemon.GetConnectionUnixProcessID(n)==child.pid)
+        agent=dbus.Interface(bus.get_object(owner,'/org/aurora/Settings/Pairing'),'org.bluez.Agent1')
+        with self.assertRaises(dbus.DBusException) as err: agent.Cancel()
+        self.assertEqual(err.exception.get_dbus_name(),'org.freedesktop.DBus.Error.AccessDenied')
+        press('Pair');press('Cancel');expect('Pair')
+        bt.PairDevice('hci0',addr)
+        press('Trust device');press('Cancel');expect('Trust device')
+        press('Trust device')
+        # Activate the affirmative control *inside the modal dialog*, not
+        # the device row that happens to have the same label.
+        def confirm(title):
+            end=time.monotonic()+6
+            while time.monotonic()<end:
+                for app in pyatspi.Registry.getDesktop(0):
+                    dialog=pyatspi.findDescendant(app,lambda n:n.getRole() in (pyatspi.ROLE_DIALOG,pyatspi.ROLE_ALERT) and n.getState().contains(pyatspi.STATE_SHOWING))
+                    if dialog:
+                        b=pyatspi.findDescendant(dialog,lambda n:n.name==title and n.getRole()==pyatspi.ROLE_PUSH_BUTTON)
+                        if b and b.queryAction().doAction(0):return
+                time.sleep(.05)
+            self.fail('missing confirmation action: '+title)
+        confirm('Trust device');expect('Stop trusting device')
+        old.terminate();old.wait(timeout=4);expect('org.bluez unavailable')
+        bluez();expect('No Bluetooth adapter')
+
+if __name__=='__main__':unittest.main()
