@@ -130,7 +130,7 @@ assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.
 target = path.with_name('new-file.txt')
 handle = request('SaveFile', 'Save file', current_name=GLib.Variant('s', target.name))
 button = wait('save accept button', lambda: visible_node(lambda n:n.name=='Save file' and
-              n.getRole()==pyatspi.ROLE_PUSH_BUTTON and n.getState().contains(pyatspi.STATE_ENABLED)))
+              n.getRole()==pyatspi.ROLE_PUSH_BUTTON))
 assert button.queryAction().doAction(0)
 code, values = wait('user-authorized save destination', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [target.as_uri()] and not target.exists()

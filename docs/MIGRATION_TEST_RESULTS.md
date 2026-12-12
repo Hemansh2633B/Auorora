@@ -34,3 +34,5 @@ On run 48951800168 (`e1ccf83`, Ubuntu 24.04 hosted runner), identical isolated p
 | Rust development build | 5.17 ms | 0.60 / 0.64 ms | 7254 / 7274 KiB | 0.00% |
 
 This measures the config daemon only (not transient validator subprocess peaks). The Rust portal in the same run handled cancellation, frontend Close and concurrency limits but did **not** complete the authorized OpenFile selection in the GTK4 chooser. A green compile does not qualify the portal for RPM cutover. Profile editor native checks passed at `9623fae` (48951947569).
+
+Subsequent gates: `dd776ad` completed Rust CI including nested X11/editor and the 300 s soak. `a6c90e8` passed Fedora upgrade/removal (48951380807). At `b912027` native checks and both external Settings and history comparisons passed (48952248116, 48952248255); the Rust portal passed authorized OpenFile via keyboard but the SaveFile test timed out finding an enabled AT-SPI button. Keep the portal split on the reference backend until the same SaveFile and restart tests pass. Neither of those Fedora/soak results qualifies the later notification or device candidates.
