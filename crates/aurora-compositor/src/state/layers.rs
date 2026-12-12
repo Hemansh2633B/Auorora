@@ -2,6 +2,29 @@ use super::*;
 use smithay::wayland::shell::wlr_layer::{
     KeyboardInteractivity, Layer, LayerSurface, LayerSurfaceCachedState, WlrLayerShellHandler,
 };
+// Smithay 0.7 keeps its layer-size pre-commit validator attached to the
+// wl_surface after the layer object is destroyed, but resets size/anchor to
+// zero. GTK4 commits a final detached buffer before destroying wl_surface.
+// Supply a nonzero inert size *only* for commits with a destroyed role.
+// An actual (including newly assigned) layer must always pass normal validation.
+struct Retired(std::sync::atomic::AtomicBool);
+pub(super) fn guard_retired_layer(surface: &WlSurface) {
+    smithay::wayland::compositor::add_pre_commit_hook::<AppState, _>(surface, |_, _, s| {
+        with_states(s, |states| {
+            if states
+                .data_map
+                .get::<Retired>()
+                .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::Relaxed))
+            {
+                states
+                    .cached_state
+                    .get::<LayerSurfaceCachedState>()
+                    .pending()
+                    .size = (1, 1).into();
+            }
+        });
+    });
+}
 pub(super) struct LayerRole {
     pub role: LayerSurface,
     pub output: OutputId,
@@ -29,6 +52,16 @@ impl WlrLayerShellHandler for AppState {
         _: Layer,
         _: String,
     ) {
+        with_states(role.wl_surface(), |states| {
+            if let Some(flag) = states.data_map.get::<Retired>() {
+                flag.0.store(false, std::sync::atomic::Ordering::Relaxed);
+                states
+                    .cached_state
+                    .get::<LayerSurfaceCachedState>()
+                    .pending()
+                    .size = (0, 0).into();
+            }
+        });
         let id = if let Some(wl) = output {
             Output::from_resource(&wl).and_then(|o| {
                 self.monitors
@@ -75,6 +108,13 @@ impl WlrLayerShellHandler for AppState {
         }
     }
     fn layer_destroyed(&mut self, role: LayerSurface) {
+        with_states(role.wl_surface(), |states| {
+            states
+                .data_map
+                .get_or_insert_threadsafe(|| Retired(true.into()))
+                .0
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        });
         self.dismiss_descendants(role.wl_surface());
         if let Some(l) = self.layers.iter().find(|l| l.role == role) {
             outputs::leave_tree(&self.monitors[&l.output].output, role.wl_surface());

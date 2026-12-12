@@ -14,7 +14,7 @@ fi
 args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell -p aurora-xwayland)
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 umask 077
@@ -35,8 +35,8 @@ trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HU
 unset WAYLAND_SOCKET
 printf 'Aurora native session logs: %s\n' "$logs" >&2
 "$bin/aurora-compositor" --backend drm "${args[@]}" >"$logs/compositor.log" 2>&1 & comp=$!
-if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -f $here/sample-native-resources.py ]]; then
-  python3 "$here/sample-native-resources.py" "$$" "$comp" >"$logs/resources.log" & sampler=$!
+if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -f $here/../crates/aurora-compositor/Cargo.toml && -x $here/sample-native-resources.py ]]; then
+  "$here/sample-native-resources.py" "$$" "$comp" >"$logs/resources.log" & sampler=$!
 fi
 # Trust only our own child's readiness record (issued after first KMS completion).
 socket=

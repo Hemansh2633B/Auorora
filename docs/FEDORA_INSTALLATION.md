@@ -1,5 +1,8 @@
 # Fedora build and experimental installation
 
+In the 0.3.2 draft, shared Python UI modules move from `-config` to `-ui-common`. Install matching-version subpackages in one transaction. See [runtime policy and installed-package checks](PYTHON_RUNTIME_POLICY.md).
+
+
 The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
 
 ## Build
@@ -8,7 +11,7 @@ On Fedora 44, install the tools below using your normal package administration m
 
 ```sh
 dnf install git rust cargo gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config \
-  'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
+  'pkgconfig(gtk4)' 'pkgconfig(gtk4-layer-shell-0)' 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
   'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libudev)' 'pkgconfig(libinput)' 'pkgconfig(libseat)'
 # As the normal build user, from a clean committed checkout:
 AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh

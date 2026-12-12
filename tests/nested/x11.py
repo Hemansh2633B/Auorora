@@ -35,11 +35,14 @@ def run(stack, work, binary, runtime, start, until):
     key('Super_L+o'); key('Super_L+f')
     sp.run(['xdotool','key','a'], check=True, timeout=3)
     until('X client received physical host key', lambda: 'published' in output.read_text(), source)
-    reader, result = start(stack, 'wayland-paste-x', [sys.executable, probe, 'reader'], dict(env, GDK_BACKEND='wayland'))
+    # A native client must not silently depend on the X display under test
+    # via an input method or an X11 accessibility-bus address lookup.
+    way = dict(env, GDK_BACKEND='wayland', GTK_IM_MODULE='simple', NO_AT_BRIDGE='1')
+    way.pop('DISPLAY'); way.pop('XAUTHORITY')
+    reader, result = start(stack, 'wayland-paste-x', [sys.executable, probe, 'reader'], way)
     until('native destination focus', lambda: 'reader focused' in result.read_text(), reader)
     sp.run(['xdotool','key','a'], check=True, timeout=3)
     assert reader.wait(timeout=15) == 0 and 'both verified' in result.read_text()
-    way = dict(env, GDK_BACKEND='wayland')
     owner2, o2 = start(stack, 'wayland-copy-x', [sys.executable, probe, 'owner'], way)
     until('Wayland owner focused', lambda: 'owner focused' in o2.read_text(), owner2)
     key('a')
@@ -70,6 +73,7 @@ def run(stack, work, binary, runtime, start, until):
         assert rx.wait(timeout=15)==0,transfer.read_text()
     # Signal exactly the X server for the display allocated to this test session.
     xpid, = sp.check_output(['pgrep','-f','^Xwayland ' + env['DISPLAY'] + ' '], text=True).splitlines()
+    assert owner2.poll() is None, ('before X restart', owner2.returncode, o2.read_text()[-320:])
     os.kill(int(xpid), signal.SIGKILL)
     source.wait(timeout=8)
     until('bounded X server restart', lambda: log.read_text().count('Authenticated XWayland ready') >= 2, comp)
@@ -77,9 +81,10 @@ def run(stack, work, binary, runtime, start, until):
     server,=sp.check_output(['pgrep','-f','^Xwayland '+env['DISPLAY']+' '],text=True).splitlines()
     parent=int(Path(f'/proc/{server}/stat').read_text().rsplit(')',1)[1].split()[1])
     assert Path(f'/proc/{parent}/exe').readlink().name=='xwayland-satellite'
+    assert owner2.poll() is None, ('after X restart', owner2.returncode, o2.read_text()[-320:])
     os.kill(parent,signal.SIGKILL)
     until('XWM crash recovered',lambda:log.read_text().count('Authenticated XWayland ready')>=3,comp)
     sp.run(['xdpyinfo'],env=env,stdout=sp.DEVNULL,check=True,timeout=3)
-    assert owner2.poll() is None
+    assert owner2.poll() is None, ('after XWM restart', owner2.returncode, o2.read_text()[-320:])
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=8) == 0 and not marker.parent.exists()

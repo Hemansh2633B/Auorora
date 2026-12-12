@@ -36,3 +36,7 @@ async def run():
     assert any(r[0]=='source' for r in rows)
 asyncio.run(run())
 PY
+if [[ -n ${AURORA_AUDIO_FIXTURE_BIN:-} ]]; then
+  pactl set-sink-mute aurora_fixture 0
+  AURORA_PRIVATE_AUDIO_FIXTURE=1 "$AURORA_AUDIO_FIXTURE_BIN"
+fi

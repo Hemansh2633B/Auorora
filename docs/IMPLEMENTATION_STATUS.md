@@ -1,5 +1,8 @@
 # Implementation status
 
+The 0.3.2 work is staged: [migration evidence and remaining gates](MIGRATION_TEST_RESULTS.md).
+
+
 ## 0.3.1 reliability work
 
 The [reliability audit](RELIABILITY_AUDIT.md) records what changed from main; the [compatibility matrix](COMPATIBILITY_MATRIX.md) separates exercised toolkit and service paths from untested ones. Use the [release checklist](RELEASE_CHECKLIST.md) before promoting this development build. Winit remains the default; physical display recovery and sandbox document grants are not qualified.

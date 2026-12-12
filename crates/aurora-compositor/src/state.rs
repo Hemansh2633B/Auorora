@@ -713,6 +713,7 @@ impl CompositorHandler for AppState {
     }
 
     fn new_surface(&mut self, s: &WlSurface) {
+        layers::guard_retired_layer(s);
         if let Some(c) = s.client() {
             if let Some(data) = c.get_data::<ClientState>() {
                 with_states(s, |states| {

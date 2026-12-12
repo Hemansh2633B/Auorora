@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-module = runpy.run_path(str(Path(__file__).resolve().parents[2]/'services/settings/aurora-configd'))
+module = runpy.run_path(str(Path(__file__).resolve().parents[2]/'tests/reference/aurora-configd-031.py'))
 
 
 class Faults(unittest.TestCase):

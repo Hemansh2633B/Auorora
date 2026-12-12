@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import stat
+import statistics
 import time
 from gi.repository import Gio, GLib
 
@@ -29,7 +30,19 @@ def rejected(method, fmt, *args):
         raise AssertionError('invalid proposal accepted')
 
 
+start = time.monotonic_ns()
 rev, text, ok = call('Read')
+activation_ms = (time.monotonic_ns() - start) / 1e6
+pid, = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                     'GetConnectionUnixProcessID', GLib.Variant('(s)', (name,)), None,
+                     Gio.DBusCallFlags.NONE, 2000, None).unpack()
+proc = Path('/proc') / str(pid)
+def pss_kib():
+    return int(next(line.split()[1] for line in (proc/'smaps_rollup').read_text().splitlines() if line.startswith('Pss:')))
+def ticks():
+    fields = (proc/'stat').read_text().rsplit(')',1)[1].split()
+    return sum(map(int,fields[11:13]))
+initial_pss = pss_kib()
 assert ok and text.encode() == old
 rejected('Apply', '(ss)', rev, 'unknown = 1')
 rejected('Apply', '(ss)', rev, 'schema_version = 2')
@@ -61,7 +74,15 @@ rejected('RestoreBackup', '(s)', call('Read')[0])
 assert path.with_suffix('.toml.bak').read_bytes() == b'!corrupt\xff'
 assert call('Read')[2]
 # Latency includes validation/worker dispatch. No profile contents in measurements.
-start = time.monotonic_ns()
-for _ in range(20):
+latencies = []
+for _ in range(100):
+    start = time.monotonic_ns()
     call('Read')
-print('::notice::Settings1 Read roundtrip mean %.2f ms (20 warm synthetic calls)' % ((time.monotonic_ns()-start)/20e6))
+    latencies.append((time.monotonic_ns() - start) / 1e6)
+t0, c0 = time.monotonic(), ticks()
+time.sleep(5)
+cpu = (ticks()-c0) / os.sysconf('SC_CLK_TCK') / (time.monotonic()-t0) * 100
+print('::notice::Settings1 %s; activation+first Read %.2f ms; warm Read n=100 median/p95 %.2f/%.2f ms; '
+      'daemon PSS first/after transactions %d/%d KiB; 5s idle %.2f%% of one CPU' %
+      (os.environ.get('AURORA_TEST_IMPL','installed'), activation_ms, statistics.median(latencies),
+       sorted(latencies)[94], initial_pss, pss_kib(), cpu))

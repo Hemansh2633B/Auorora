@@ -65,14 +65,13 @@ pub(super) fn settings_program() -> &'static str {
     }
 }
 pub(super) fn start(handle: LoopHandle<'_, Shell>) -> Option<Watch> {
-    let helper = Path::new(if !source_preview() {
-        "/usr/libexec/aurora/aurora-status"
+    let helper = if source_preview() {
+        std::env::current_exe()
+            .ok()?
+            .with_file_name("aurora-status")
     } else {
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../services/settings/aurora-status"
-        )
-    });
+        Path::new("/usr/libexec/aurora/aurora-status").to_owned()
+    };
     if !helper.is_file() {
         return None;
     }

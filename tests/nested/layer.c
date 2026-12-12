@@ -107,6 +107,10 @@ int main(void) {
   }
   popup_drop();
   zwlr_layer_surface_v1_destroy(role);
+  /* GTK4 tears down its role before the last bufferless surface commit. */
+  wl_surface_attach(root, NULL, 0, 0);
+  wl_surface_commit(root);
+  assert(wl_display_roundtrip(display) >= 0);
   wl_surface_destroy(root);
   assert(wl_display_roundtrip(display) >= 0);
   wl_display_disconnect(display);

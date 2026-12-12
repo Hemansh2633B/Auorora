@@ -39,19 +39,22 @@ with ExitStack() as stack:
         p=sp.Popen([exe,*args],stdin=sp.DEVNULL);stack.callback(stop,p)
         wait(lambda:pid(name)==p.pid,'test child did not acquire name');return p
     assert pid(front) is None and pid(back) is None
-    b=start(back,'services/portal/aurora-portal');f=start(front,'/usr/libexec/xdg-desktop-portal')
+    b=start(back,os.environ['AURORA_PORTAL_TEST_BACKEND']);f=start(front,'/usr/libexec/xdg-desktop-portal')
     request();wait(visible,'first chooser')
     stop(f);wait(lambda:not visible(),'frontend loss must dismiss chooser')
     f=start(front,'/usr/libexec/xdg-desktop-portal');request();wait(visible,'new frontend chooser')
     stop(b);wait(lambda:not visible(),'backend loss must destroy chooser')
     # A new backend retains no old dialogs. A new public request must be closable.
-    b=start(back,'services/portal/aurora-portal');handle=request();wait(visible,'backend recovery')
+    b=start(back,os.environ['AURORA_PORTAL_TEST_BACKEND']);handle=request();wait(visible,'backend recovery')
     bus.call_sync(front,handle,'org.freedesktop.portal.Request','Close',None,None,Gio.DBusCallFlags.NO_AUTO_START,5000,None)
     wait(lambda:not visible(),'Close after restart')
     stop(b)
     # Change only the clock interval in the separately started backend; no
     # request option or environment flag can override the production deadline.
-    b=start(back,sys.executable,'-c',"import runpy; raise SystemExit(runpy.run_path('services/portal/aurora-portal')['main'](2))")
+    if deadline:=os.environ.get('AURORA_PORTAL_TEST_DEADLINE'):
+        b=start(back,deadline)
+    else:
+        b=start(back,sys.executable,'-c',"import runpy; raise SystemExit(runpy.run_path('services/portal/aurora-portal')['main'](2))")
     seen={}
     bus.signal_subscribe(front,'org.freedesktop.portal.Request','Response',None,None,Gio.DBusSignalFlags.NONE,
         lambda bus,sender,path,iface,member,args,_:seen.update({path:args.unpack()}),None)

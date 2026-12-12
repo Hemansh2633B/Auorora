@@ -71,7 +71,15 @@ assert scheme==1
 # A repeated token is not authority over another live request. The real
 # desktop frontend can disambiguate the path or reject the duplicate.
 opts={'handle_token':GLib.Variant('s','same')}
-first=begin(**opts); wait('first repeated-token chooser',window)
+start=time.monotonic_ns();first=begin(**opts); wait('first repeated-token chooser',window)
+print('::notice::%s first public OpenFile to mapped chooser %.1f ms (backend already activated)' % (os.environ['AURORA_PORTAL_TEST_BACKEND'],(time.monotonic_ns()-start)/1e6))
+try:
+    outward(backend,first,'org.freedesktop.impl.portal.Request','Close',None)
+except GLib.Error as err:
+    assert Gio.DBusError.get_remote_error(err)=='org.freedesktop.DBus.Error.AccessDenied'
+else:
+    raise AssertionError('backend accepted a direct application Close')
+assert window(), 'denied Close retired a valid frontend request'
 try:
     second=begin(**opts)
 except GLib.Error as err:
@@ -110,31 +118,28 @@ outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())
 assert handle not in responses or responses[handle][0] == 1  # Never return a grant on Close.
 handle = request()
-# Select the actual displayed row rather than timing text entry against GTK's
-# asynchronous folder completion. Full UI runs on the synthetic Xvfb display.
-def visible_node(name):
-    desktop = pyatspi.Registry.getDesktop(0)
-    for app in desktop:
+# Drive keyboard location entry, then the chooser's affirmative action. Do not
+# assume GTK3 and GTK4 export identical screen coordinates for row labels.
+def visible_node(check):
+    for app in pyatspi.Registry.getDesktop(0):
         try:
-            cell = pyatspi.findDescendant(app, lambda node: node.name == name and
-                                          node.getState().contains(pyatspi.STATE_SHOWING))
-            if cell:
-                rect = cell.queryComponent().getExtents(pyatspi.DESKTOP_COORDS)
-                if rect.width > 0 and rect.height > 0:
-                    return rect
-        except (RuntimeError, LookupError, NotImplementedError):
-            pass
-rect = wait('file row visible in GTK chooser', lambda: visible_node(path.name))
-subprocess.run(['xdotool', 'mousemove', str(rect.x + min(20, rect.width // 2)), str(rect.y + rect.height // 2),
-                'click', '--repeat', '2', '1'], check=True)
+            item = pyatspi.findDescendant(app, lambda n:n.getState().contains(pyatspi.STATE_SHOWING) and check(n))
+            if item: return item
+        except (RuntimeError, LookupError, NotImplementedError): pass
+wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
+subprocess.run(['xdotool','key','ctrl+l'],check=True)
+entry=wait('location entry',lambda:visible_node(lambda n:n.getState().contains(pyatspi.STATE_FOCUSED) and
+                                               n.getState().contains(pyatspi.STATE_EDITABLE)))
+assert entry.queryEditableText().setTextContents(str(path))
+subprocess.run(['xdotool','key','Return'],check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
 # Accept the prefilled save name in the synthetic folder. Selection is not a write.
 target = path.with_name('new-file.txt')
 handle = request('SaveFile', 'Save file', current_name=GLib.Variant('s', target.name))
-rect = wait('save accept button', lambda: visible_node('Save file'))
-subprocess.run(['xdotool', 'mousemove', str(rect.x + rect.width // 2), str(rect.y + rect.height // 2),
-                'click', '1'], check=True)
+button = wait('save accept button', lambda: visible_node(lambda n:n.name=='Save file' and
+              n.getRole()==pyatspi.ROLE_PUSH_BUTTON))
+assert button.queryAction().doAction(0)
 code, values = wait('user-authorized save destination', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [target.as_uri()] and not target.exists()
 try:

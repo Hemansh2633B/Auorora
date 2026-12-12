@@ -7,6 +7,7 @@ import re
 import tempfile
 from pathlib import Path
 import signal
+import socket
 from statistics import median
 import subprocess as sp
 import sys
@@ -16,6 +17,11 @@ from gi.repository import Gio, GLib
 os.environ['DBUS_SYSTEM_BUS_ADDRESS'] = os.environ['DBUS_SESSION_BUS_ADDRESS']
 bindir = Path(os.environ['AURORA_BUILD_BIN'])
 runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+variant=os.environ['AURORA_SOAK_VARIANT']
+reference=Path(os.environ['AURORA_REFERENCE_ROOT']) if variant=='reference' else Path.cwd()
+def program(native, legacy):
+    return bindir/native if variant=='candidate' else reference/legacy
+
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 con = Gio.DBusCallFlags.NONE
 processes = {}
@@ -35,8 +41,8 @@ def sample(pid):
 
 
 with ExitStack() as stack:
-    def start(key, exe, *args):
-        proc = sp.Popen([exe,*args], stdin=sp.DEVNULL, stdout=sp.DEVNULL)
+    def start(key, exe, *args, stdout=sp.DEVNULL):
+        proc = sp.Popen([exe,*args], stdin=sp.DEVNULL, stdout=stdout)
         processes[key] = proc.pid
         def stop():
             if proc.poll() is None:
@@ -57,10 +63,22 @@ with ExitStack() as stack:
     ready_ms=(time.monotonic()-launch)*1000
     os.environ.update(WAYLAND_DISPLAY=sockets[0].name.removeprefix('aurora-control-'), GDK_BACKEND='wayland')
     shell=start('shell', bindir/'aurora-shell')
-    start('notification', 'services/notifications/aurora-notifications')
-    start('settings', 'services/settings/aurora-settings')
-    start('portal', 'services/portal/aurora-portal')
-    start('history', '/usr/bin/python3', 'services/settings/clipboard_history.py')
+    start('notification', program('aurora-notifications','services/notifications/aurora-notifications'))
+    start('settings', program('aurora-settings','services/settings/aurora-settings'))
+    start('portal', program('aurora-portal','services/portal/aurora-portal'))
+    start('history', reference/'services/settings/clipboard_history.py' if variant=='reference' else bindir/'aurora-clipboard')
+    status_stream,writer=socket.socketpair();stack.callback(status_stream.close)
+    start('panel-status',program('aurora-status','services/settings/aurora-status'),stdout=writer);writer.close()
+    def network_state(expected):
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
+            status_stream.settimeout(max(.01, deadline-time.monotonic()))
+            frame=status_stream.recv(4,socket.MSG_WAITALL)
+            assert len(frame)==4
+            if frame[0]==expected:return
+        raise TimeoutError('panel provider state')
+    network_state(255)
+
     config = 'org.aurora.Settings1'
     call(config,'/org/aurora/Settings1',config,'Read')
     processes['configd'], = call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus',
@@ -71,6 +89,10 @@ with ExitStack() as stack:
         while not call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','NameHasOwner',GLib.Variant('(s)',(name,)))[0]:
             assert time.monotonic()<deadline, name
             time.sleep(.02)
+    profile_times=[]
+    for _ in range(100):
+        t=time.monotonic_ns();call(config,'/org/aurora/Settings1',config,'Read');profile_times.append((time.monotonic_ns()-t)/1e6)
+    first_pss={k:sample(pid)[0] for k,pid in processes.items()}
     durations=[]
     args=GLib.Variant('(susssasa{sv}i)',('Soak fixture',0,'','Synthetic toast','',[],{},250))
     for i in range(128):
@@ -127,10 +149,26 @@ with ExitStack() as stack:
             timing=next(l for l in (logs/'reader').read_text().splitlines() if l.startswith('transfer batch us='))
             batches.append(int(timing.split('=')[1]))
     print('::notice::Three restart/launch/copy/close cycles; four paired paste rounds per batch (us):',batches)
+    churn_pss={k:sample(pid)[0] for k,pid in processes.items()}
+    restart_ms=[]
+    for _ in range(2):
+        t=time.monotonic_ns()
+        # DBUS_SYSTEM_BUS_ADDRESS points at the private session bus, not the host.
+        provider=sp.Popen([sys.executable,'-m','dbusmock','-t','networkmanager'],stdout=sp.DEVNULL)
+        try:
+            deadline=time.monotonic()+8
+            while not call('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','NameHasOwner',GLib.Variant('(s)',('org.freedesktop.NetworkManager',)))[0]:
+                assert provider.poll() is None and time.monotonic()<deadline;time.sleep(.03)
+            call('org.freedesktop.NetworkManager','/org/freedesktop','org.freedesktop.DBus.Mock','SetGlobalConnectionState',GLib.Variant('(u)',(70,)))
+            network_state(70)
+            restart_ms.append((time.monotonic_ns()-t)/1e6)
+        finally:
+            provider.terminate();provider.wait(timeout=4)
+        network_state(255)
     time.sleep(2)
     before={k:sample(pid) for k,pid in processes.items()}
     t=time.monotonic(); time.sleep(int(sys.argv[1])); elapsed=time.monotonic()-t
-    report={'schema':1, 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
+    report={'schema':2, 'service_variant':variant,'initial_pss_kib':first_pss,'after_churn_pss_kib':churn_pss,'network_provider_ready_ms':restart_ms,'read_median_ms':median(profile_times),'read_p95_ms':sorted(profile_times)[94], 'environment':'Xvfb/llvmpipe synthetic desktop', 'kernel':platform.release(),
             'copy_batch_us':batches, 'shell_restarts':3, 'compositor_to_control_ms':ready_ms,'idle_seconds':elapsed,'notify_count':len(durations),
             'notify_median_ms':median(durations),'notify_p95_ms':sorted(durations)[121],'processes':{}}
     for k,pid in processes.items():
@@ -142,7 +180,7 @@ with ExitStack() as stack:
     call(names[0],'/org/freedesktop/Notifications',names[0],'GetCapabilities')
     report['sampled_total_pss_kib']=sum(p['pss_kib'] for p in report['processes'].values())
     report['sampled_total_cpu_percent']=sum(p['cpu_percent'] for p in report['processes'].values())
-    print(f"::notice::Sum of the seven measured process PSS samples: {report['sampled_total_pss_kib']} KiB")
+    print(f"::notice::Sum of the measured process PSS samples: {report['sampled_total_pss_kib']} KiB")
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=6)==0
     if output := os.environ.get('AURORA_SOAK_RESULT'):

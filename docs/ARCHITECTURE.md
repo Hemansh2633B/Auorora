@@ -1,5 +1,8 @@
 # Aurora Architecture
 
+For the 0.3.2 process and activation boundaries, see [Rust service architecture](RUST_SERVICE_ARCHITECTURE.md).
+
+
 ## Two backend drivers, one Wayland server
 
 `backend/server.rs` constructs the calloop/Wayland display, client limit, shutdown wakeup and v1 control endpoint. Winit and DRM build the same `AppState`; only DRM opens libseat/udev/input/GBM/EGL. `backend/drm/gpu.rs` owns graphics lifetimes, `render.rs` owns per-CRTC damage/flip state, and `input.rs` aggregates physical devices into the shared seat path. No hardware object enters `aurora-core` or `aurora-shell`. See [Native backend](NATIVE_BACKEND.md) and [seat lifecycles](SESSION_LIFECYCLE.md).
