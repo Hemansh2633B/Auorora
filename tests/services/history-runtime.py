@@ -53,11 +53,11 @@ def values():
     except FileNotFoundError:return []
 
 config(False)
-proc=sp.Popen([sys.argv[1]],stdin=sp.DEVNULL)
+proc=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),sys.argv[1]],stdin=sp.DEVNULL)
 try:
     def focus():
-        r=sp.run(['xdotool','search','--onlyvisible','--name','^Clipboard history$'],capture_output=True)
-        if not r.returncode:sp.run(['xdotool','windowfocus','--sync',r.stdout.splitlines()[-1]],check=True,timeout=3);return True
+        r=sp.run([os.environ.get('AURORA_TEST_XDOTOOL','xdotool'),'search','--onlyvisible','--name','^Clipboard history$'],capture_output=True)
+        if not r.returncode:sp.run([os.environ.get('AURORA_TEST_XDOTOOL','xdotool'),'windowfocus','--sync',r.stdout.splitlines()[-1]],check=True,timeout=3);return True
     wait(focus,'mapped window');wait(lambda:node('Keep current text'),'accessible Keep')
     offer(b'fixture');click('Keep current text');wait(lambda:node('Kept in history'),'explicit keep');assert not path.exists()
     config(True);wait(lambda:values()==['fixture'],'opt-in saves previous in-memory text')
@@ -67,7 +67,7 @@ try:
         offer(value.encode());click('Keep current text');wait(lambda:values()[:1]==[value],'saved manual selection')
     assert values()==['third','fixture'] and path.stat().st_mode & 0o777 == 0o600
     proc.terminate();proc.wait(timeout=4)
-    proc=sp.Popen([sys.argv[1]],stdin=sp.DEVNULL);wait(focus,'reopened window')
+    proc=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),sys.argv[1]],stdin=sp.DEVNULL);wait(focus,'reopened window')
     mime,text=json.loads(path.read_text())[0];offer(b'different owner text');click(text+' · '+mime)
     observed=[]
     def copied(c,res):observed.append(c.read_text_finish(res))

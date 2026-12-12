@@ -53,7 +53,7 @@ jobs:
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
           python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings
-          ! rpm -q aurora-desktop-ui-common
+          if rpm -q aurora-desktop-ui-common; then exit 1; fi
           test ! -e /usr/libexec/aurora/style.py
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
@@ -67,9 +67,9 @@ jobs:
       - name: Reinstall and exercise installed preview as a graphical user
         shell: bash
         run: |
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
-          install -m644 tests/services/installed-preview.py /tmp/installed-preview.py
+          install -m644 tests/services/{installed-preview,session-actions,history-runtime}.py /tmp/
           useradd -m aurora-test
           cd /tmp
           if ! runuser -u aurora-test -- xvfb-run -a env AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 /tmp/installed-preview.py >/tmp/preview.log 2>&1; then

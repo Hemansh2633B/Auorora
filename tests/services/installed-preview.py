@@ -1,6 +1,7 @@
 """Fedora installed-only preview gate. This Python harness is *not* in the component PATH."""
 from contextlib import ExitStack
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -28,7 +29,7 @@ def stop(proc):
 
 def executable(pid):
     try:return Path('/proc',str(pid),'exe').readlink()
-    except FileNotFoundError:return None
+    except (FileNotFoundError,ProcessLookupError):return None
 
 def child_pids(pid):
     try:kids=list(map(int,Path(f'/proc/{pid}/task/{pid}/children').read_text().split()))
@@ -49,7 +50,8 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     allowed=[*bindir.iterdir(),Path('/lib64/ld-linux-x86-64.so.2')]
     for pkg in ('aurora-desktop','aurora-desktop-settings','aurora-desktop-xwayland','aurora-desktop-config','aurora-desktop-portal','aurora-desktop-notifications'):
         allowed.extend(p for f in sp.check_output(['rpm','-ql',pkg],text=True).splitlines() if (p:=Path(f)).is_file() and os.access(p,os.X_OK) and not f.startswith('/usr/share/'))
-    allowed.extend(p for f in ('xdg-desktop-portal','xdg-document-portal','xdg-permission-store') if (p:=Path('/usr/libexec',f)).is_file())
+    allowed.extend(p for f in ('xdg-desktop-portal','xdg-document-portal','xdg-permission-store','at-spi-bus-launcher','at-spi2-registryd') if (p:=Path('/usr/libexec',f)).is_file())
+    allowed.extend(p for p in [Path('/usr/bin/dbus-broker-launch'),Path('/usr/bin/dbus-broker')] if p.is_file())
     domain=[os.environ['AURORA_TEST_DOMAIN'],*allowed,'--']
     assert sp.run([*domain,'/usr/bin/bash','-c','exit 0']).returncode==0
     assert sp.run([*domain,'/usr/bin/python3','-V']).returncode==126, 'absolute interpreter admitted'
@@ -96,6 +98,15 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     for p in child_pids(preview.pid):
         if exe:=executable(p):assert 'python' not in exe.name.lower(),exe
     for proc in clients:stop(proc)
+    # These are test drivers, not session children. Only the drivers may run
+    # Python; each GUI program they start enters the same restricted domain.
+    driver=dict(xclient,GTK_A11Y='atspi',GSETTINGS_BACKEND='memory',
+                AURORA_TEST_EXEC_PREFIX=json.dumps([str(i) for i in domain]))
+    harness=Path(__file__).resolve().parent
+    sp.run(['/usr/bin/python3',harness/'session-actions.py'],env=dict(driver,
+        DBUS_SYSTEM_BUS_ADDRESS=client['DBUS_SESSION_BUS_ADDRESS'],TEST_SETTINGS_BIN='/usr/bin/aurora-settings'),check=True,timeout=90)
+    sp.run(['/usr/bin/python3',harness/'history-runtime.py','/usr/libexec/aurora/aurora-clipboard'],
+        env=dict(driver,GDK_BACKEND='x11',AURORA_TEST_XDOTOOL='/usr/bin/xdotool'),check=True,timeout=75)
     preview.terminate();assert preview.wait(timeout=20)==143
     assert not list(run.iterdir()),'private runtime leaked'
 print('Installed GTK4 apps, service activation and shell restart/teardown with interpreter-free component PATH passed')

@@ -1,3 +1,21 @@
+# Aurora 0.3.3 qualification matrix — development, not release sign-off
+
+Baseline `5e3ffcb` includes `89e1718`. The [last 0.3.2 Rust run](https://github.com/Hemansh2633B/Auorora/actions/runs/48956806613) passed configuration, GUI, nested, supervision and both 300 s process-set tests. The [0.3.2 Fedora run](https://github.com/Hemansh2633B/Auorora/actions/runs/48956806577) passed with Python Settings still installed. Neither qualifies the new RPM transaction. The previously failing independent Wayland client assertion was observed at `f530fbc` ([failure](https://github.com/Hemansh2633B/Auorora/actions/runs/48955172544)); the merged base already isolates native clients from the test X display. The strengthened probe requires the *same* GTK client to complete a Wayland round trip after both restarts.
+
+| Component | Previous → new installed implementation | Exercised at 0.3.2 candidate | Gate beyond that evidence |
+|---|---|---|---|
+| Settings/profile | Python GTK3 → Rust GTK4; Settings1 Rust → Rust | External AT-SPI edits, stale revisions, restore/locking, two activated logins, interrupted write | Installed app and profile data across RPM upgrade |
+| Device controls | Python adapters → Rust GIO + bounded pactl | BlueZ confirmation/rejection and owner loss, login1 cancellation/denial/inhibitor fd, virtual mixer and four-byte provider stream | PowerProfiles and session diagnostics new; no real hardware or polkit-agent certification |
+| Clipboard | Rust → Rust | Two programs against an independent owner; opt-in capture, sensitive formats, limits, persistence, external restore | Installed X client/GTK actions |
+| Notifications | Rust → Rust | Paired layer-shell toasts, sender-scoped action/close, limits, role teardown | Installed libexec and center lifecycle |
+| File chooser | Rust → Rust | Real frontend Open/Save including user confirmation, request Close, restarts, deadlines | No Flatpak-grant or hardware-parent certification |
+| Display editor, XWayland | Rust → Rust | Private preview rollback; authenticated X11, bidirectional INCR and crash recovery | Exact installed binaries; physical modes/seat untested |
+| Launchers, shell, compositor | Bash + native → Bash + native | Shell restart/cleanup; independent client in nested compositor | Full installed preview with inherited executable-domain restrictions |
+
+**Performance methodology.** `AURORA_COMPARE_DIR=/absolute/path scripts/compare-services.sh` now builds the actual archived 0.3.2 tree and the current tree with the same Cargo toolchain and dev profile. Only the 0.3.2 Settings program is Python. Each variant uses a fresh profile, private buses and 1280×800 Xvfb/llvmpipe. The `desktop-soak` artifact contains two JSON reports: first observed desktop pixels, compositor readiness, per-process initial/after-churn/idle PSS, summed PSS, synthetic login tree PSS (including private bus and clients, excluding measurement driver and host Xvfb), 128 Notify calls, 100 Reads, three copy batches and restarts, two provider restarts and 300 s idle CPU. This is process-cold, not disk-cache-cold. Time to accessible loaded field and mapped chooser are measured separately. Do not substitute these for hardware frame latency or a complete display-manager login.
+
+Historical same-host comparison at `89e1718` (all-Python 0.3.1 *service set* versus all-native candidate, not new-vs-0.3.2): eight-process idle PSS 266553 → 200073 KiB; idle CPU 0.037 → 0.057% of one core; Notify median/p95 2.160/10.285 → 0.373/2.710 ms; warm Read median/p95 0.367/1.341 → 0.544/2.531 ms. A lower PSS did not improve every latency.
+
 # 0.3.2 migration evidence (draft)
 
 ## What ran

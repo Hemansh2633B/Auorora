@@ -1,4 +1,20 @@
-# Removing the installed Python runtime
+# 0.3.3 installed-path audit
+
+The base inspected for this change is merged `5e3ffcb`. This table follows RPM install sources, symlinks, D-Bus names and supervisor resolution; `.py` alone does not establish runtime use.
+
+| Split | 0.3.3 execution paths | Change from 0.3.2 |
+|---|---|---|
+| base | `/usr/bin/aurora-{compositor,shell}`; Bash nested, integrated and native session launchers plus sourced libexec session services | Smithay/calloop and SCTK unchanged; source preview resolves native Settings too |
+| config | `/usr/libexec/aurora-{configd,config-check}`; Settings1 activation starts configd | Unchanged, no interpreter or external validator in the daemon |
+| settings | `/usr/bin/aurora-settings` → `/usr/libexec/aurora/aurora-settings`; sibling `display-editor`, `aurora-clipboard`, `aurora-status` | Settings now ELF. GTK3 entry, audio, provider, pairing, style, profile-client modules no longer installed |
+| portal | `/usr/libexec/aurora-portal` via backend activation or private supervisor | Native GTK4/zbus backend; distribution frontend retains grants |
+| notifications | `/usr/libexec/aurora-notifications` from supervisor; desktop entry calls `gdbus …Show` | Native GTK4 layer-shell service |
+| xwayland | `/usr/libexec/aurora-xwayland` starts authenticated Xwayland/satellite and checks readiness via xdpyinfo | Native supervisor; optional external tools |
+| ui-common | No new package | Old Python helpers removed on 0.3.2 upgrade |
+
+The other desktop entries start Settings, clipboard, or the staged native session. There are no first-party systemd units. Twelve production workspace members: the executable crates above (config-check belongs to aurora-core), shared GTK `aurora-ui`, and GTK-independent `aurora-system-services` (also provides status). No GTK or Tokio runtime added to Smithay. Python below `services/` is reference code now. Tests, including `session-actions.py` and installed-preview/installed-payload drivers, and source-only `scripts/{native-report,sample-native-resources}.py` are not installed. The old entry points' imports are itemized below. Current limits and observed test levels are in [the migration matrix](MIGRATION_TEST_RESULTS.md).
+
+## Historical 0.3.1 inventory
 
 Baseline: `99de138` (merged 0.3.1). This is an inventory of the predecessor, not a claim that all rows have migrated. The four baseline Actions runs 48846736064, 48846735978, 48846735974 and 48846735114 passed. Classification uses file contents, launch paths and the Fedora `%install`/`%files` lists, not extensions. There are no first-party systemd units: Settings1 and the portal backend have D-Bus activation files. Notifications, panel status and the X adapter are session children. PyQt5 is a **test client only**.
 
