@@ -28,6 +28,7 @@ const NM: &str = "org.freedesktop.NetworkManager";
 const NET: &str = "/org/freedesktop/NetworkManager";
 const BLUE: &str = "org.bluez";
 const UP: &str = "org.freedesktop.UPower";
+const POWER_NOT_READY: &str = "UPower has not published its power-source state";
 const POWER: &str = "/org/freedesktop/UPower";
 #[derive(Clone, Copy)]
 pub enum Service {
@@ -330,7 +331,11 @@ impl State {
         self.busy.set(false);
         // An owner may acquire its name just before exporting objects. Retry
         // only read-only discovery, bounded per unique owner. Never replay Set.
-        if r.as_ref().err().is_some_and(|e| missing_object(e)) && self.startup_retries.get() < 3 {
+        if r.as_ref()
+            .err()
+            .is_some_and(|e| missing_object(e) || e == POWER_NOT_READY)
+            && self.startup_retries.get() < 3
+        {
             self.startup_retries.set(self.startup_retries.get() + 1);
             self.schedule();
             return;
@@ -408,6 +413,11 @@ impl State {
                 move |r| match r
                     .and_then(|v| v.get::<(Props,)>().ok_or("Invalid power response".into()))
                 {
+                    // Name acquisition can precede property publication. A
+                    // successful empty GetAll is not an external-power report.
+                    Ok((root,)) if prop::<bool>(&root, "OnBattery").is_none() => {
+                        s.finish(Err(POWER_NOT_READY.into()))
+                    }
                     Ok((root,)) => next.call(
                         "/org/freedesktop/UPower/devices/DisplayDevice",
                         PROPS,

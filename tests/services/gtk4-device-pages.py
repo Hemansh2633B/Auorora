@@ -116,7 +116,13 @@ class Devices(dbusmock.DBusTestCase):
         nm.AddEthernetDevice('dev1','eth0',100);expect('Wired · Active')
         proc.terminate();proc.wait(timeout=4);expect('org.freedesktop.NetworkManager unavailable')
         press('Power');expect('org.freedesktop.UPower unavailable')
-        proc,_=self.spawn_server_template('upower',{'OnBattery':True},stdout=subprocess.DEVNULL)
-        self.addCleanup(proc.wait,4);self.addCleanup(proc.terminate);expect('On battery')
+        proc,obj=self.spawn_server_template('upower',{'OnBattery':dbus.Boolean(True)},stdout=subprocess.DEVNULL)
+        self.addCleanup(proc.wait,4);self.addCleanup(proc.terminate)
+        power='org.freedesktop.UPower'
+        # Check the fixture has actually exported the typed provider property.
+        on_battery=dbus.Interface(obj,dbus.PROPERTIES_IFACE).Get(power,'OnBattery')
+        self.assertIsInstance(on_battery,dbus.Boolean);self.assertTrue(on_battery);expect('On battery')
+        dbus.Interface(obj,dbusmock.MOCK_IFACE).UpdateProperties(power,{'OnBattery':dbus.Boolean(False)})
+        expect('External power')
 
 if __name__=='__main__':unittest.main()

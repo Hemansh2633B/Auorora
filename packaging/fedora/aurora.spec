@@ -13,7 +13,7 @@ BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pk
 %if %{with native}
 BuildRequires:  pkgconfig(libdrm) pkgconfig(gbm) pkgconfig(libinput) pkgconfig(libudev) pkgconfig(libseat)
 %endif
-Requires:       bash mesa-libEGL libxkbcommon xkeyboard-config
+Requires:       bash mesa-libEGL libxkbcommon libxkbcommon-x11 xkeyboard-config
 
 %description
 A nested Wayland desktop preview and optional experimental single-card DRM backend.
