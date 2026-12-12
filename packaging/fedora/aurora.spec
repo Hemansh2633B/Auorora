@@ -8,7 +8,7 @@ License:        GPL-3.0-only
 URL:            https://github.com/Hemansh2633B/Auorora
 Source0:        aurora-%{upstream}.tar.gz
 Source1:        aurora-vendor.tar.gz
-BuildRequires:  cargo rust gcc pkgconf-pkg-config
+BuildRequires:  cargo rust gcc pkgconf-pkg-config pkgconfig(gtk4)
 BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pkgconfig(gl) pkgconfig(x11-xcb)
 %if %{with native}
 BuildRequires:  pkgconfig(libdrm) pkgconfig(gbm) pkgconfig(libinput) pkgconfig(libudev) pkgconfig(libseat)
@@ -55,7 +55,7 @@ Unprivileged graphical settings, a serialized profile service and shared Rust va
 
 %package xwayland
 Summary:        Optional authenticated rootless X11 adapter
-Requires:       python3 xwayland-satellite xorg-x11-server-Xwayland /usr/bin/xdpyinfo
+Requires:       xwayland-satellite xorg-x11-server-Xwayland /usr/bin/xdpyinfo
 
 %description xwayland
 Rootless X11 compatibility using the existing Wayland window policy.
@@ -78,10 +78,10 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
-install -Dm755 services/x11/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
+install -Dm755 target/release/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
-install -Dm755 services/settings/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
+install -Dm755 target/release/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
 install -Dm755 services/settings/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
 install -Dm755 services/settings/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
 install -Dm644 services/settings/pairing.py %{buildroot}%{_libexecdir}/aurora/pairing.py

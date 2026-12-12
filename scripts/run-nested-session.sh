@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 args=()
 if [[ $# == 2 && $1 == --config ]]; then args=(--config "$(realpath -- "$2")"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell
+  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland
   bin=${CARGO_TARGET_DIR:-target}/debug
 else bin=$here; fi
 umask 077

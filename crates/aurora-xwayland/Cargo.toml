@@ -1,0 +1,11 @@
+[package]
+name = "aurora-xwayland"
+description = "Private rootless X11 adapter supervisor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+rustix = {version="1",features=["event","process","fs","system","net"]}
+[lints]
+workspace = true

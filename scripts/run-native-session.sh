@@ -14,7 +14,7 @@ fi
 args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell -p aurora-xwayland)
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 umask 077

@@ -91,12 +91,9 @@ impl AppState {
                 )
                 .map_err(io::Error::other)?;
             let editor = if cfg!(debug_assertions) {
-                concat!(
-                    env!("CARGO_MANIFEST_DIR"),
-                    "/../../services/settings/display-editor"
-                )
+                std::env::current_exe()?.with_file_name("display-editor")
             } else {
-                "/usr/libexec/aurora/display-editor"
+                "/usr/libexec/aurora/display-editor".into()
             };
             match Command::new(editor)
                 .env("WAYLAND_DISPLAY", &self.displays.socket)

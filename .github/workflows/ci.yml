@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            build-essential pkg-config \
+            build-essential libgtk-4-dev pkg-config \
             libwayland-dev libxkbcommon-dev \
             libegl-dev libgl-dev \
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
