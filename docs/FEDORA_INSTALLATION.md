@@ -1,6 +1,6 @@
 # Fedora build and experimental installation
 
-In the 0.3.2 draft, shared Python UI modules move from `-config` to `-ui-common`. Install matching-version subpackages in one transaction. See [runtime policy and installed-package checks](PYTHON_RUNTIME_POLICY.md).
+In 0.3.3 the native Settings RPM obsoletes the 0.3.2 `-ui-common` split. Install matching-version subpackages in one transaction. See [runtime policy and installed-package checks](PYTHON_RUNTIME_POLICY.md).
 
 
 The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
@@ -19,11 +19,11 @@ AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh
 AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --without native
 ```
 
-The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon, Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
+The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon (including libxkbcommon-x11 for winit under X11), Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
 
 ## Optional desktop packages (0.3 development)
 
-The base RPM does **not** require the integration packages. The same build produces `aurora-desktop-{config,settings,notifications,portal,xwayland}`. Install desired local RPMs with DNF together with their local `-config` dependency. Settings can show “unavailable” without a Bluetooth adapter, PipeWire or other provider; install `pulseaudio-utils` only to use the optional PipeWire mixer client. Nothing changes system network or power policy on install. The session file is still staged. CI installs and removes all packages on Fedora 44 and uploads unsigned binary artifacts. Keep `.rpm` and `.service` files for the same revision together.
+The base RPM does **not** require the integration packages. The same build produces `aurora-desktop-{config,settings,notifications,portal,xwayland}`. Install desired local RPMs with DNF together with their local `-config` dependency. Settings can show “unavailable” without a Bluetooth adapter, PipeWire or other provider; the Settings split uses `pulseaudio-utils` for its optional PipeWire mixer client. Nothing changes system network or power policy on install. The session file is still staged. CI installs and removes all packages on Fedora 44 and uploads unsigned binary artifacts. Keep `.rpm` and `.service` files for the same revision together.
 
 ## Install and remove
 

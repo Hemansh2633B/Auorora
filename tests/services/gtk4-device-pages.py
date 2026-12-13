@@ -96,7 +96,33 @@ class Devices(dbusmock.DBusTestCase):
                 self.assertNotEqual(expect('Pair'),previous)
         press('Trust device');press('Cancel');expect('Trust device')
         press('Trust device');confirm('Trust device');expect('Stop trusting device')
+        # Verify the action reached Device1, then publish the property transition
+        # (some dbusmock releases only emit the signal in Connect()).
+        press('Connect');prop_iface='org.bluez.Device1'
+        end=time.monotonic()+5
+        while not control.GetMethodCalls('Connect') and time.monotonic()<end:time.sleep(.05)
+        self.assertTrue(control.GetMethodCalls('Connect'));control.UpdateProperties(prop_iface,{'Connected':dbus.Boolean(True)})
+        press('Disconnect')
+        end=time.monotonic()+5
+        while not control.GetMethodCalls('Disconnect') and time.monotonic()<end:time.sleep(.05)
+        self.assertTrue(control.GetMethodCalls('Disconnect'))
         old.terminate();old.wait(timeout=4);expect('org.bluez unavailable')
         bluez();expect('No Bluetooth adapter')
+        # Same fake devices and states used by the GTK3 system-pages oracle.
+        press('Network');expect('org.freedesktop.NetworkManager unavailable')
+        proc,obj=self.spawn_server_template('networkmanager',{},stdout=subprocess.DEVNULL)
+        self.addCleanup(proc.wait,4);self.addCleanup(proc.terminate)
+        nm=dbus.Interface(obj,dbusmock.MOCK_IFACE);expect('No wired or Wi-Fi adapter')
+        nm.AddEthernetDevice('dev1','eth0',100);expect('Wired · Active')
+        proc.terminate();proc.wait(timeout=4);expect('org.freedesktop.NetworkManager unavailable')
+        press('Power');expect('org.freedesktop.UPower unavailable')
+        proc,obj=self.spawn_server_template('upower',{'OnBattery':dbus.Boolean(True)},stdout=subprocess.DEVNULL)
+        self.addCleanup(proc.wait,4);self.addCleanup(proc.terminate)
+        power='org.freedesktop.UPower'
+        # Check the fixture has actually exported the typed provider property.
+        on_battery=dbus.Interface(obj,dbus.PROPERTIES_IFACE).Get(power,'OnBattery')
+        self.assertIsInstance(on_battery,dbus.Boolean);self.assertTrue(on_battery);expect('On battery')
+        dbus.Interface(obj,dbusmock.MOCK_IFACE).UpdateProperties(power,{'OnBattery':dbus.Boolean(False)})
+        expect('External power')
 
 if __name__=='__main__':unittest.main()

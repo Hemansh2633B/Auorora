@@ -263,6 +263,14 @@ impl Topology {
         m.work = r;
         Ok(changed)
     }
+    /// Placement preference is independent of keyboard/pointer focus. Ignore
+    /// missing or disabled connectors (including during a preview rollback).
+    pub fn placement_output(&self, preferred: &str) -> Option<OutputId> {
+        self.iter()
+            .find(|(_, m)| m.name == preferred)
+            .map(|(id, _)| id)
+            .or(self.active)
+    }
     pub fn select(&mut self, id: OutputId) -> Result<(), OutputError> {
         if !self.get(id)?.enabled {
             return Err(OutputError::Invalid);
@@ -409,12 +417,15 @@ mod tests {
         let b = t.register("B".into(), Rect { x: 640, ..r }, 2).unwrap();
         assert_eq!(t.get(b).unwrap().mode(), (1280, 960));
         t.point(820., 111.);
+        assert_eq!(t.placement_output("A"), Some(a));
+        assert_eq!(t.placement_output("unplugged"), Some(b));
         assert_eq!(t.active, Some(b));
         assert_eq!(t.get(b).unwrap().pointer, (180., 111.));
         t.orient(b, Orientation::Right).unwrap();
         assert_eq!(t.get(b).unwrap().mode(), (960, 1280));
         t.enable(b, false).unwrap();
         assert_eq!(t.active, Some(a));
+        assert_eq!(t.placement_output("B"), Some(a));
         assert!(t.select(b).is_err());
         t.enable(b, true).unwrap();
         let mut w = r;

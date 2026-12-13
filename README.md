@@ -1,8 +1,8 @@
 # Aurora
 
-## 0.3.2 service migration · draft
+## 0.3.3 native desktop integration · development
 
-Settings1, the private display editor, clipboard history, portal, panel status helper and Xwayland supervisor now have Rust RPM payloads. The full desktop still requires Python. See the [process map](docs/RUST_SERVICE_ARCHITECTURE.md), [remaining interpreters](docs/PYTHON_RUNTIME_POLICY.md) and [verified scope](docs/MIGRATION_TEST_RESULTS.md) before using this branch as a replacement for 0.3.1.
+The optional Fedora Settings package now launches a Rust GTK4 client. The compositor, shell, Settings1, display editor, clipboard history, notification center, file chooser, status reader and Xwayland supervisor remain separate native executables. No production UI helper needs the old Python `ui-common` package. This is an implementation change, **not release sign-off**: see the [qualification matrix](docs/MIGRATION_TEST_RESULTS.md), [package inventory](docs/RUST_MIGRATION_AUDIT.md) and [interpreter policy](docs/PYTHON_RUNTIME_POLICY.md).
 
 ## 0.3.1 reliability preview
 

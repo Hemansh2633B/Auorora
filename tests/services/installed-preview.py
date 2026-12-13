@@ -1,6 +1,7 @@
 """Fedora installed-only preview gate. This Python harness is *not* in the component PATH."""
 from contextlib import ExitStack
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -18,7 +19,13 @@ def until(predicate, description, seconds=15):
         result=predicate()
         if result:return result
         time.sleep(.06)
-    raise AssertionError(description)
+    # The supervisor removes the private logs during teardown. Preserve just
+    # the component startup errors from this synthetic profile before then.
+    evidence=[]
+    for log in sorted(run.glob('*/runtime/*/*.log')):
+        with log.open('rb') as f:
+            f.seek(max(0,log.stat().st_size-640));evidence.append(log.name+': '+f.read(640).decode(errors='replace'))
+    raise AssertionError(description+'; '+' | '.join(evidence))
 
 def stop(proc):
     if proc.poll() is None:
@@ -28,24 +35,36 @@ def stop(proc):
 
 def executable(pid):
     try:return Path('/proc',str(pid),'exe').readlink()
-    except FileNotFoundError:return None
+    except (FileNotFoundError,ProcessLookupError):return None
 
 def child_pids(pid):
     try:kids=list(map(int,Path(f'/proc/{pid}/task/{pid}/children').read_text().split()))
     except FileNotFoundError:return []
     return kids+[n for k in kids for n in child_pids(k)]
 
-with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
+with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as cleanup:
     root=Path(work); bindir=root/'bin'; bindir.mkdir(); run=root/'runtime';run.mkdir(mode=0o700); home=root/'home';home.mkdir()
-    for name in ('bash','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
-                 'dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
+    for name in ('bash','env','sh','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
+                 'xkbcomp','dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
         if exe:=shutil.which(name): (bindir/name).symlink_to(exe)
     assert not shutil.which('python3',path=str(bindir))
     env=dict(os.environ,PATH=str(bindir),HOME=str(home),XDG_RUNTIME_DIR=str(run),XDG_DATA_DIRS='/usr/share',
-             XDG_CONFIG_DIRS='/etc/xdg',LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='none',
+             XDG_CONFIG_DIRS='/etc/xdg',LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='atspi',LC_ALL='C.UTF-8',
              DBUS_SYSTEM_BUS_ADDRESS='unix:path='+str(root/'no-system-bus'),PULSE_SERVER='unix:'+str(root/'no-pulse'))
     for k in ('PYTHONHOME','PYTHONPATH','WAYLAND_DISPLAY','WAYLAND_SOCKET','DBUS_SESSION_BUS_ADDRESS'):env.pop(k,None)
-    preview=sp.Popen(['/usr/bin/aurora-integrated-preview'],cwd=work,env=env,start_new_session=True);cleanup.callback(stop,preview)
+    # Grant individual executable inodes, never /usr/bin as a directory.
+    allowed=[*bindir.iterdir(),Path('/lib64/ld-linux-x86-64.so.2')]
+    for pkg in ('aurora-desktop','aurora-desktop-settings','aurora-desktop-xwayland','aurora-desktop-config','aurora-desktop-portal','aurora-desktop-notifications'):
+        allowed.extend(p for f in sp.check_output(['rpm','-ql',pkg],text=True).splitlines() if (p:=Path(f)).is_file() and os.access(p,os.X_OK) and not f.startswith('/usr/share/'))
+    allowed.extend(p for f in ('xdg-desktop-portal','xdg-document-portal','xdg-permission-store','at-spi-bus-launcher','at-spi2-registryd') if (p:=Path('/usr/libexec',f)).is_file())
+    allowed.extend(p for p in [Path('/usr/bin/dbus-broker-launch'),Path('/usr/bin/dbus-broker')] if p.is_file())
+    domain=[os.environ['AURORA_TEST_DOMAIN'],*allowed,'--']
+    assert sp.run([*domain,'/usr/bin/bash','-c','exit 0']).returncode==0
+    assert sp.run([*domain,'/usr/bin/python3','-V']).returncode==126, 'absolute interpreter admitted'
+    probe=root/'shebang';probe.write_text('#!/usr/bin/python3\nraise SystemExit(42)\n');probe.chmod(0o700)
+    assert sp.run([*domain[:-1],probe,'--',probe]).returncode==126, 'absolute Python shebang ran'
+    config=root/'session.toml';config.write_text('xwayland=true\n')
+    preview=sp.Popen([*domain,'/usr/bin/aurora-integrated-preview','--config',config],cwd=work,env=env,start_new_session=True);cleanup.callback(stop,preview)
     sock=until(lambda:next(run.glob('*/runtime/*/aurora-control-wayland-*'),None),'installed compositor',45); runtime=sock.parent
     outer=runtime.parent.parent
     client=dict(env,XDG_RUNTIME_DIR=str(runtime),WAYLAND_DISPLAY=sock.name.removeprefix('aurora-control-'),GDK_BACKEND='wayland',
@@ -66,9 +85,23 @@ with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
     require('org.freedesktop.impl.portal.desktop.aurora','/usr/libexec/aurora-portal')
     front='org.freedesktop.portal.Desktop'
     assert 'uint32' in call(front,'/org/freedesktop/portal/desktop','org.freedesktop.portal.Settings.Read','org.freedesktop.appearance','color-scheme')
+    # Driver input targets the host Xvfb, not the nested Xwayland display.
+    harness=Path(__file__).resolve().parent
+    gui=dict(client,AURORA_TEST_NESTED_PORTAL='1',AURORA_PORTAL_TEST_BACKEND='/usr/libexec/aurora-portal')
+    sp.run(['/usr/bin/python3',harness/'portal-client.py'],env=gui,check=True,timeout=120)
     clients=[]
     for exe,busname in [('/usr/bin/aurora-settings','org.aurora.Settings'),('/usr/libexec/aurora/aurora-clipboard','org.aurora.ClipboardHistory')]:
-        proc=sp.Popen([exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
+        proc=sp.Popen([*domain,exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
+    # The optional X server is separate from the Xvfb hosting the compositor.
+    marker=until(lambda:next(runtime.glob('aurora-x11-*/display'),None),'X11 credentials',25)
+    xclient=dict(client,DISPLAY=':'+marker.read_text().strip(),XAUTHORITY=str(marker.parent/'authority'))
+    sp.run([*domain,'/usr/bin/xdpyinfo'],env=xclient,stdout=sp.DEVNULL,check=True,timeout=5)
+    sp.run(['/usr/bin/notify-send','-t','250','Installed libnotify client'],env=client,check=True,timeout=5)
+    assert 'uint32' in call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.freedesktop.Notifications.Notify','Fixture','0','','Installed toast','','[]','{}','250')
+    call('org.freedesktop.Notifications','/org/freedesktop/Notifications','org.aurora.NotificationCenter1.Show')
+    old=require(name,'/usr/libexec/aurora-configd');os.kill(old,signal.SIGTERM)
+    until(lambda:not executable(old),'old configd stopped')
+    assert 'true' in call(name,'/org/aurora/Settings1',name+'.Read') and require(name,'/usr/libexec/aurora-configd')!=old
     def child(name):return next((p for p in child_pids(preview.pid) if executable(p)==Path(name)),None)
     until(lambda:child('/usr/libexec/aurora/aurora-status'),'installed status stream')
     shell=until(lambda:child('/usr/bin/aurora-shell'),'installed shell');os.kill(shell,signal.SIGKILL)
@@ -76,6 +109,14 @@ with tempfile.TemporaryDirectory() as work, ExitStack() as cleanup:
     for p in child_pids(preview.pid):
         if exe:=executable(p):assert 'python' not in exe.name.lower(),exe
     for proc in clients:stop(proc)
+    # These are test drivers, not session children. Only the drivers may run
+    # Python; each GUI program they start enters the same restricted domain.
+    driver=dict(xclient,GTK_A11Y='atspi',GSETTINGS_BACKEND='memory',
+                AURORA_TEST_EXEC_PREFIX=json.dumps([str(i) for i in domain]))
+    sp.run(['/usr/bin/python3',harness/'session-actions.py'],env=dict(driver,
+        DBUS_SYSTEM_BUS_ADDRESS=client['DBUS_SESSION_BUS_ADDRESS'],TEST_SETTINGS_BIN='/usr/bin/aurora-settings'),check=True,timeout=90)
+    sp.run(['/usr/bin/python3',harness/'history-runtime.py','/usr/libexec/aurora/aurora-clipboard'],
+        env=dict(driver,GDK_BACKEND='x11',AURORA_TEST_XDOTOOL='/usr/bin/xdotool'),check=True,timeout=75)
     preview.terminate();assert preview.wait(timeout=20)==143
     assert not list(run.iterdir()),'private runtime leaked'
 print('Installed GTK4 apps, service activation and shell restart/teardown with interpreter-free component PATH passed')

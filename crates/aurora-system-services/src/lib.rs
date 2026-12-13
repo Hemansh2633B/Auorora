@@ -17,6 +17,8 @@ use network::snapshot as network;
 use power::snapshot as power;
 mod pairing;
 pub use pairing::Prompt;
+const PPD: &str = "org.freedesktop.UPower.PowerProfiles";
+const PPD_PATH: &str = "/org/freedesktop/UPower/PowerProfiles";
 const LOGIN: &str = "org.freedesktop.login1";
 const MANAGER: &str = "org.freedesktop.login1.Manager";
 const LOGIN_PATH: &str = "/org/freedesktop/login1";
@@ -26,11 +28,13 @@ const NM: &str = "org.freedesktop.NetworkManager";
 const NET: &str = "/org/freedesktop/NetworkManager";
 const BLUE: &str = "org.bluez";
 const UP: &str = "org.freedesktop.UPower";
+const POWER_NOT_READY: &str = "UPower has not published its power-source state";
 const POWER: &str = "/org/freedesktop/UPower";
 #[derive(Clone, Copy)]
 pub enum Service {
     Network,
     Bluetooth,
+    Profiles,
     Power,
     Session,
 }
@@ -40,6 +44,7 @@ impl Service {
             Self::Network => NM,
             Self::Bluetooth => BLUE,
             Self::Power => UP,
+            Self::Profiles => PPD,
             Self::Session => LOGIN,
         }
     }
@@ -88,6 +93,14 @@ type Props = BTreeMap<String, Variant>;
 type Objects = BTreeMap<ObjectPath, BTreeMap<String, Props>>;
 fn prop<T: glib::variant::FromVariant>(p: &Props, k: &str) -> Option<T> {
     p.get(k)?.get()
+}
+fn missing_object(name: &str) -> bool {
+    matches!(
+        name,
+        "org.freedesktop.DBus.Error.UnknownMethod"
+            | "org.freedesktop.DBus.Error.UnknownInterface"
+            | "org.freedesktop.DBus.Error.UnknownObject"
+    )
 }
 fn clean(s: &str) -> String {
     s.chars().take(96).filter(|c| !c.is_control()).collect()
@@ -152,6 +165,7 @@ struct State {
     scheduled: RefCell<Option<glib::SourceId>>,
     generation: Cell<u64>,
     action_pending: Cell<bool>,
+    startup_retries: Cell<u8>,
     update: Box<dyn Fn(Result<View, String>, Permit)>,
     inhibitor: RefCell<Option<gio::UnixFDList>>,
     agent: RefCell<Option<Rc<pairing::Agent>>>,
@@ -268,6 +282,7 @@ impl Permit {
 }
 impl State {
     fn invalidate(&self) {
+        self.startup_retries.set(0);
         self.agent.take();
         self.inhibitor.take();
         if let Some(e) = self.endpoint.take() {
@@ -314,6 +329,17 @@ impl State {
     }
     fn finish(self: &Rc<Self>, r: Result<View, String>) {
         self.busy.set(false);
+        // An owner may acquire its name just before exporting objects. Retry
+        // only read-only discovery, bounded per unique owner. Never replay Set.
+        if r.as_ref()
+            .err()
+            .is_some_and(|e| missing_object(e) || e == POWER_NOT_READY)
+            && self.startup_retries.get() < 3
+        {
+            self.startup_retries.set(self.startup_retries.get() + 1);
+            self.schedule();
+            return;
+        }
         if self.dirty.replace(false) {
             self.schedule()
         } else {
@@ -361,6 +387,21 @@ impl State {
                 })
             }
             self.finish(Ok(v));
+        } else if matches!(self.service, Service::Profiles) {
+            ep.call(
+                PPD_PATH,
+                PROPS,
+                "GetAll",
+                Some(&(PPD,).to_variant()),
+                false,
+                move |r| {
+                    s.finish(r.and_then(|v| {
+                        v.get::<(Props,)>()
+                            .map(|(p,)| power::profiles(p))
+                            .ok_or("Invalid power profiles".into())
+                    }));
+                },
+            );
         } else if matches!(self.service, Service::Power) {
             let next = ep.clone();
             ep.call(
@@ -372,6 +413,11 @@ impl State {
                 move |r| match r
                     .and_then(|v| v.get::<(Props,)>().ok_or("Invalid power response".into()))
                 {
+                    // Name acquisition can precede property publication. A
+                    // successful empty GetAll is not an external-power report.
+                    Ok((root,)) if prop::<bool>(&root, "OnBattery").is_none() => {
+                        s.finish(Err(POWER_NOT_READY.into()))
+                    }
                     Ok((root,)) => next.call(
                         "/org/freedesktop/UPower/devices/DisplayDevice",
                         PROPS,
@@ -379,11 +425,18 @@ impl State {
                         Some(&("org.freedesktop.UPower.Device",).to_variant()),
                         false,
                         move |r| {
-                            s.finish(r.and_then(|v| {
+                            let battery = r.and_then(|v| {
                                 v.get::<(Props,)>()
-                                    .map(|(b,)| power(root, b))
+                                    .map(|(b,)| b)
                                     .ok_or("Invalid battery response".into())
-                            }))
+                            });
+                            match battery {
+                                Ok(b) => s.finish(Ok(power(root, b))),
+                                Err(e) if missing_object(&e) => {
+                                    s.finish(Ok(power(root, Props::new())))
+                                }
+                                Err(e) => s.finish(Err(e)),
+                            }
                         },
                     ),
                     Err(e) => s.finish(Err(e)),
@@ -422,6 +475,19 @@ impl Drop for Watch {
         }
     }
 }
+/// Passive diagnostics. Never activate an optional service to paint a label.
+pub fn session_presence(name: &'static str, update: impl Fn(bool) + 'static) -> Watch {
+    let found = Rc::new(update);
+    let lost = found.clone();
+    let id = gio::bus_watch_name(
+        gio::BusType::Session,
+        name,
+        gio::BusNameWatcherFlags::NONE,
+        move |_, _, _| found(true),
+        move |_, _| lost(false),
+    );
+    Watch(Some(Box::new(move || gio::bus_unwatch_name(id))))
+}
 pub fn watch(service: Service, update: impl Fn(Result<View, String>, Permit) + 'static) -> Watch {
     watch_interactive(service, None, update)
 }
@@ -442,6 +508,7 @@ pub fn watch_interactive(
         scheduled: RefCell::default(),
         generation: Cell::default(),
         action_pending: Cell::default(),
+        startup_retries: Cell::default(),
         update: Box::new(update),
     });
     let s = state.clone();

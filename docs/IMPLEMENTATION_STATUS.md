@@ -1,6 +1,6 @@
 # Implementation status
 
-The 0.3.2 work is staged: [migration evidence and remaining gates](MIGRATION_TEST_RESULTS.md).
+0.3.3 installs native Settings and removes transitional first-party Python from the package manifests. Installation, behavior, measurement, and physical qualification are separate gates: [migration evidence and remaining gates](MIGRATION_TEST_RESULTS.md).
 
 
 ## 0.3.1 reliability work

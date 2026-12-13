@@ -56,10 +56,7 @@ fn source_preview() -> bool {
 }
 pub(super) fn settings_program() -> &'static str {
     if source_preview() {
-        concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../services/settings/aurora-settings"
-        )
+        "aurora-settings" // private preview PATH contains the sibling Rust binary
     } else {
         "/usr/bin/aurora-settings"
     }

@@ -206,8 +206,14 @@ impl Page {
         for i in 0..list.n_items().min(32) {
             if let Some(m) = list.item(i).and_downcast::<gtk::gdk::Monitor>() {
                 let g = m.geometry();
+                let rate = m.refresh_rate();
+                let refresh = if rate > 0 {
+                    format!("{:.2} Hz", f64::from(rate) / 1000.)
+                } else {
+                    "refresh unavailable".into()
+                };
                 text.push(format!(
-                    "{} · {}×{} logical at {}, {} · scale {}",
+                    "{} · {}×{} logical at {}, {} · scale {} · {refresh}",
                     m.model().as_deref().unwrap_or("Output"),
                     g.width(),
                     g.height(),
@@ -324,6 +330,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         "Network",
         "Bluetooth",
         "Power",
+        "Session",
         "Notifications",
         "Privacy",
         "About",
@@ -356,9 +363,16 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);
-    pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.2 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
+    pages["About"].append(&gtk::Label::builder().label("Aurora 0.3.3 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
     let kernel = gtk::Label::builder().xalign(0.).build();
     pages["About"].append(&kernel);
+    pages["Power"].append(
+        &gtk::Label::builder()
+            .xalign(0.)
+            .wrap(true)
+            .label("For sleep inhibition, suspend, restart and shutdown, open Session.")
+            .build(),
+    );
     glib::spawn_future_local(async move {
         if let Ok(Ok(release)) =
             gio::spawn_blocking(|| std::fs::read_to_string("/proc/sys/kernel/osrelease")).await
@@ -393,15 +407,33 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         actions.insert(&b, -1);
         b
     });
-    let _providers = [
+    let mut _providers: Vec<_> = [
         ("Network", aurora_system_services::Service::Network),
         ("Bluetooth", aurora_system_services::Service::Bluetooth),
         ("Power", aurora_system_services::Service::Power),
-        ("Power", aurora_system_services::Service::Session),
+        ("Power", aurora_system_services::Service::Profiles),
+        ("Session", aurora_system_services::Service::Session),
     ]
     .into_iter()
     .map(|(title, service)| devices::attach(window.upcast_ref(), &pages[title], service))
     .collect();
+    for (label, name) in [
+        ("Profile service", "org.aurora.Settings1"),
+        ("Notification center", "org.freedesktop.Notifications"),
+        ("Public portal", "org.freedesktop.portal.Desktop"),
+    ] {
+        let state = gtk::Label::builder().xalign(0.).build();
+        pages["About"].append(&state);
+        _providers.push(aurora_system_services::session_presence(
+            name,
+            move |present| {
+                state.set_text(&format!(
+                    "{label}: {}",
+                    if present { "running" } else { "not running" }
+                ));
+            },
+        ));
+    }
     let p = Rc::new(Page {
         _audio: devices::audio(&pages["Audio"]),
         _providers,
@@ -430,6 +462,9 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         .monitors()
         .connect_items_changed(move |_, _, _, _| {
             if let Some(p) = weak.upgrade() {
+                for input in &p.inputs {
+                    input.refresh_outputs();
+                }
                 p.monitors()
             }
         });

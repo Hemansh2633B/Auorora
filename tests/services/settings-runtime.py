@@ -37,6 +37,8 @@ call('Apply',GLib.Variant('(ss)', (call('Read')[0],original)))
 start=time.monotonic_ns()
 child = subprocess.Popen([sys.argv[1]],stdin=subprocess.DEVNULL)
 try:
+    wait(lambda:not subprocess.run(['xdotool','search','--onlyvisible','--name','^Aurora Settings$'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode,'mapped editor')
+    print('::notice::%s Settings spawn to mapped window %.1f ms' % (sys.argv[1],(time.monotonic_ns()-start)/1e6))
     def height(): return node('Panel height',pyatspi.ROLE_SPIN_BUTTON)
     wait(lambda:height() and height().queryValue().currentValue==34,'initial revision')
     print('::notice::%s Settings spawn to accessible loaded field %.1f ms' % (sys.argv[1],(time.monotonic_ns()-start)/1e6))
