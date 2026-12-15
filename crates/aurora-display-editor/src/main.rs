@@ -62,6 +62,10 @@ fn parse_inventory(text: &str) -> Option<(bool, Vec<Output>)> {
     Some((native, outputs))
 }
 struct Editor {
+    generation: Cell<u64>,
+    native: Cell<bool>,
+    primary: gtk::ComboBoxText,
+    stage: gtk::Button,
     peer: UnixDatagram,
     done: glib::MainLoop,
     name: gtk::ComboBoxText,
@@ -87,6 +91,7 @@ impl Editor {
     }
     fn pending(&self, sequence: Option<u64>) {
         self.sequence.set(sequence);
+        self.stage.set_sensitive(sequence.is_none());
         self.preview
             .set_sensitive(sequence.is_none() && self.name.active().is_some());
         self.keep.set_sensitive(sequence.is_some());
@@ -109,23 +114,80 @@ impl Editor {
         self.rotation.set_active(Some(o.rotation));
         self.scale.grab_focus();
     }
+    fn stage(&self) -> Option<()> {
+        let idx = self.name.active()? as usize;
+        let mut rows = self.outputs.borrow_mut();
+        let o = rows.get_mut(idx)?;
+        let idx = self.mode.active()? as usize;
+        o.modes.swap(0, idx);
+        o.on = self.on.is_active();
+        o.rotation = self.rotation.active()?;
+        o.scale = self.scale.value_as_int();
+        o.x = self.x.value_as_int();
+        o.y = self.y.value_as_int();
+        drop(rows);
+        self.select();
+        let summary = self
+            .outputs
+            .borrow()
+            .iter()
+            .map(Self::row)
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.note.set_text(&summary);
+        Some(())
+    }
+    fn row(o: &Output) -> String {
+        format!(
+            "{} {} {} {} {} {} {}",
+            o.name,
+            u8::from(o.on),
+            o.modes[0],
+            o.scale,
+            o.x,
+            o.y,
+            ROTATIONS[o.rotation as usize]
+        )
+    }
     fn apply(&self) {
-        if let (Some(name), Some(mode), Some(rot)) = (
-            self.name.active_text(),
-            self.mode.active_text(),
-            self.rotation.active_text(),
-        ) {
+        if self.stage().is_none() {
+            return;
+        }
+        let outputs = self.outputs.borrow();
+        if self.native.get() && outputs.len() == 1 {
+            self.send(&format!("try {}", Self::row(&outputs[0])));
+            return;
+        }
+        if let Some(primary) = self.primary.active_text() {
+            let lines = outputs.iter().map(Self::row).collect::<Vec<_>>().join("\n");
             self.send(&format!(
-                "try {name} {} {mode} {} {} {} {rot}",
-                u8::from(self.on.is_active()),
-                self.scale.value_as_int(),
-                self.x.value_as_int(),
-                self.y.value_as_int()
-            ))
+                "batch {} {primary}\n{lines}",
+                self.generation.get()
+            ));
         }
     }
     fn receive(self: &Rc<Self>, text: &str) {
-        if let Some((native, rows)) = parse_inventory(text) {
+        let inventory = text.split_once('\n').and_then(|(h, body)| {
+            let mut h = h.strip_prefix("inventory ")?.split_whitespace();
+            Some((
+                h.next()?.parse::<u64>().ok()?,
+                h.next()?,
+                parse_inventory(body)?,
+            ))
+        });
+        if let Some((generation, primary, (native, rows))) = inventory {
+            self.generation.set(generation);
+            self.native.set(native);
+            self.primary.remove_all();
+            for r in &rows {
+                self.primary.append_text(&r.name)
+            }
+            self.primary.set_active(
+                rows.iter()
+                    .position(|r| r.name == primary)
+                    .or_else(|| rows.iter().position(|r| r.on))
+                    .map(|i| i as u32),
+            );
             self.name.remove_all();
             for row in &rows {
                 self.name.append_text(&row.name)
@@ -160,17 +222,22 @@ impl Editor {
                     if let Some(ui) = weak.upgrade() {
                         ui.deadline.take();
                         ui.pending(None);
-                        ui.send("list")
+                        ui.send("list2")
                     }
                 },
             )));
         } else if matches!(text, "kept" | "reverted" | "stale") {
             self.cancel_timer();
             self.pending(None);
-            self.send("list")
+            self.send("list2")
         } else {
-            self.note
-                .set_text("Rejected: check mode, overlap, presentation and seat focus.")
+            self.note.set_text(
+                if text.starts_with("unsupported:") || text.starts_with("invalid:") {
+                    text
+                } else {
+                    "Rejected: check mode, overlap, presentation and seat focus."
+                },
+            )
         }
     }
     fn cancel_timer(&self) {
@@ -198,6 +265,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build();
     window.set_child(Some(&grid));
     let ui = Rc::new(Editor {
+        primary: gtk::ComboBoxText::new(),
+        stage: gtk::Button::with_label("Stage connector"),
+        generation: Cell::default(),
+        native: Cell::default(),
         peer,
         done: glib::MainLoop::new(None, false),
         name: gtk::ComboBoxText::new(),
@@ -225,6 +296,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("Orientation", ui.rotation.upcast_ref()),
         ("Logical X", ui.x.upcast_ref()),
         ("Logical Y", ui.y.upcast_ref()),
+        ("Primary output", ui.primary.upcast_ref()),
     ]
     .into_iter()
     .enumerate()
@@ -233,19 +305,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grid.attach(&l, 0, i as i32, 1, 1);
         grid.attach(w, 1, i as i32, 1, 1)
     }
-    grid.attach(&ui.on, 1, 6, 1, 1);
+    grid.attach(&ui.on, 1, 7, 1, 1);
     ui.note.set_wrap(true);
     ui.note.set_max_width_chars(42);
-    grid.attach(&ui.note, 0, 7, 2, 1);
+    grid.attach(&ui.note, 0, 8, 2, 1);
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    for b in [&ui.preview, &ui.keep, &ui.revert] {
+    for b in [&ui.stage, &ui.preview, &ui.keep, &ui.revert] {
         buttons.append(b)
     }
-    grid.attach(&buttons, 0, 8, 2, 1);
+    grid.attach(&buttons, 0, 9, 2, 1);
     let weak = Rc::downgrade(&ui);
     ui.name.connect_changed(move |_| {
         if let Some(ui) = weak.upgrade() {
             ui.select()
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    ui.stage.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            ui.stage();
         }
     });
     let weak = Rc::downgrade(&ui);
@@ -300,7 +378,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     );
     window.present();
-    ui.send("list");
+    ui.send("list2");
     ui.done.run();
     watch.remove();
     ui.cancel_timer();

@@ -49,6 +49,10 @@ impl AppState {
         if !(1..=16384).contains(&size.0) || !(1..=16384).contains(&size.1) {
             return;
         }
+        if self.canvas != size {
+            self.revert_display();
+        }
+        self.displays.invalidate();
         self.canvas = size;
         if let Some(id) = self.dragging {
             self.cancel_drag(id)

@@ -82,6 +82,7 @@ impl Gpu {
         ))
     }
     pub fn scan(&mut self, s: &mut AppState) -> NativeResult<()> {
+        s.displays.invalidate();
         let res = self.drm.resource_handles()?;
         s.displays.modes.clear();
         let mut connected = vec![];

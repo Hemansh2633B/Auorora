@@ -21,7 +21,8 @@ struct Target {
     mode: Mode,
 }
 struct Preview {
-    target: Target,
+    targets: Vec<Target>,
+    old_primary: String,
     before: Vec<Connector>,
     scale: u8,
     secondary: Option<u8>,
@@ -46,11 +47,16 @@ pub(crate) struct Displays {
     socket: String,
     listed: Option<String>,
     sequence: u64,
+    generation: u64,
 }
 impl Displays {
     pub fn setup(&mut self, handle: LoopHandle<'static, AppState>, name: &str) {
         self.handle = Some(handle);
         self.socket = name.to_owned();
+    }
+    pub fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.listed = None;
     }
     pub fn wait(&self) -> Option<Duration> {
         self.preview
@@ -66,7 +72,7 @@ impl AppState {
         let Some(handle) = self.displays.handle.clone() else {
             return;
         };
-        self.displays.listed = None;
+        self.displays.invalidate();
         self.revert_display();
         let start = || -> io::Result<Editor> {
             let (socket, peer) = UnixDatagram::pair()?;
@@ -75,7 +81,7 @@ impl AppState {
                 .insert_source(
                     Generic::new(socket, Interest::READ, PollMode::Level),
                     |_, sock, state| {
-                        let mut buf = [0u8; 257];
+                        let mut buf = [0u8; 4097];
                         match sock.recv(&mut buf) {
                             Ok(n) if n > 0 && n < buf.len() => {
                                 let reply = std::str::from_utf8(&buf[..n])
@@ -174,6 +180,21 @@ impl AppState {
     }
     fn display_command(&mut self, cmd: &str) -> Option<String> {
         self.check_display_timeout();
+        if cmd == "list2" {
+            let list = self.inventory();
+            self.displays.listed = Some(list.clone());
+            return Some(format!(
+                "{} {} {}\n{}",
+                "inventory",
+                self.displays.generation,
+                if self.config.outputs.primary_output.is_empty() {
+                    "-"
+                } else {
+                    &self.config.outputs.primary_output
+                },
+                list
+            ));
+        }
         if cmd == "list" {
             let list = self.inventory();
             self.displays.listed = Some(list.clone());
@@ -201,6 +222,9 @@ impl AppState {
         }
         if !self.host_focused || self.displays.preview.is_some() {
             return None;
+        }
+        if cmd.starts_with("batch ") {
+            return self.batch(cmd);
         }
         let parts = cmd.split_ascii_whitespace().collect::<Vec<_>>();
         let ["try", name, on, mode, scale, x, y, rotation] = parts.as_slice() else {
@@ -244,7 +268,8 @@ impl AppState {
             return None;
         }
         let preview = Preview {
-            target: Target {
+            old_primary: self.config.outputs.primary_output.clone(),
+            targets: vec![Target {
                 name: (*name).into(),
                 enabled,
                 scale,
@@ -254,7 +279,7 @@ impl AppState {
                     size: (w, h).into(),
                     refresh: r,
                 },
-            },
+            }],
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
             secondary: self.config.outputs.secondary_scale,
@@ -331,21 +356,155 @@ impl AppState {
         self.displays.sequence = self.displays.sequence.wrapping_add(1);
         Some(format!("preview {}", self.displays.sequence))
     }
+    fn batch(&mut self, cmd: &str) -> Option<String> {
+        use aurora_core::display_plan::{plan, Timings};
+        let mut lines = cmd.lines();
+        let mut header = lines.next()?.split_whitespace();
+        header.next()?;
+        let generation = header.next()?.parse().ok()?;
+        let primary = header.next()?;
+        if header.next().is_some() {
+            return None;
+        }
+        let mut heads = vec![];
+        let mut targets = vec![];
+        let mut inventory = Timings::new();
+        for line in lines {
+            let words: Vec<_> = line.split_ascii_whitespace().collect();
+            let [name, on, mode, scale, x, y, rot] = words.as_slice() else {
+                return None;
+            };
+            if heads.len() == 8 {
+                return None;
+            }
+            let enabled = match *on {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            };
+            let (dims, refresh) = mode.split_once('@')?;
+            let refresh = refresh.parse().ok()?;
+            let (w, h) = dims.split_once('x')?;
+            let (w, h) = (w.parse::<i32>().ok()?, h.parse::<i32>().ok()?);
+            let scale = scale.parse().ok()?;
+            let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+            let rotation = match *rot {
+                "Normal" => Orientation::Normal,
+                "Inverted" => Orientation::Inverted,
+                "Left" => Orientation::Left,
+                "Right" => Orientation::Right,
+                _ => return None,
+            };
+            heads.push(Connector {
+                name: (*name).into(),
+                enabled,
+                scale,
+                x: Some(x),
+                y: Some(y),
+                transform: rotation,
+                mode: dims.into(),
+                refresh_mhz: Some(refresh),
+            });
+            targets.push(Target {
+                name: (*name).into(),
+                enabled,
+                scale,
+                position: (x, y),
+                rotation,
+                mode: Mode {
+                    size: (w, h).into(),
+                    refresh,
+                },
+            });
+        }
+        if generation != self.displays.generation {
+            return Some("stale".into());
+        }
+        if self.native {
+            for (name, modes) in &self.displays.modes {
+                inventory.insert(
+                    name.clone(),
+                    modes
+                        .iter()
+                        .map(|m| (m.size.w, m.size.h, m.refresh))
+                        .collect(),
+                );
+            }
+        } else {
+            for (id, m) in self.topology.iter() {
+                let current = self.monitors[&id].output.current_mode()?;
+                let t = targets.iter().find(|t| t.name == m.name)?;
+                if !t.enabled
+                    || t.position != (m.bounds.x, m.bounds.y)
+                    || t.rotation != m.orientation
+                    || t.mode != current
+                {
+                    return Some("unsupported: Winit previews scale and placement preference on a fixed canvas".into());
+                }
+                // Winit synthesizes pixel modes from the fixed host regions and the requested scale.
+                let (w, h) = (
+                    current.size.w / i32::from(m.scale) * i32::from(t.scale),
+                    current.size.h / i32::from(m.scale) * i32::from(t.scale),
+                );
+                heads.iter_mut().find(|p| p.name == m.name)?.mode = format!("{w}x{h}");
+                inventory.insert(m.name.clone(), vec![(w, h, current.refresh)]);
+            }
+        }
+        let proposal = match plan(
+            generation,
+            self.displays.generation,
+            &inventory,
+            &heads,
+            primary,
+        ) {
+            Ok(p) => p,
+            Err(e) => return Some(format!("invalid: {e}")),
+        };
+        if self.native {
+            return Some(
+                "unsupported: per-CRTC swapchains cannot commit a device-wide atomic batch".into(),
+            );
+        }
+        let p = Preview {
+            old_primary: self.config.outputs.primary_output.clone(),
+            before: self.config.native.outputs.clone(),
+            scale: self.config.outputs.scale,
+            secondary: self.config.outputs.secondary_scale,
+            expected: proposal.bounds.keys().cloned().collect(),
+            targets,
+            deadline: Instant::now() + Duration::from_secs(15),
+            presented: false,
+        };
+        for h in heads {
+            if h.name == self.config.outputs.primary_name {
+                self.config.outputs.scale = h.scale
+            } else {
+                self.config.outputs.secondary_scale = Some(h.scale)
+            }
+        }
+        self.config.outputs.primary_output = proposal.primary;
+        self.resize_output(self.canvas);
+        self.displays.preview = Some(p);
+        self.displays.listed = None;
+        self.displays.sequence = self.displays.sequence.checked_add(1)?;
+        Some(format!("preview {}", self.displays.sequence))
+    }
     pub(crate) fn display_presented(&mut self) {
         if let Some(p) = self.displays.preview.as_mut() {
-            let t = &p.target;
-            let target_ok = self.topology.iter().find(|(_, m)| m.name == t.name).map_or(
-                !t.enabled,
-                |(id, m)| {
-                    t.enabled
-                        && m.scale == t.scale
-                        && m.orientation == t.rotation
-                        && (m.bounds.x, m.bounds.y) == t.position
-                        && (!self.native
-                            || self.monitors.get(&id).and_then(|v| v.output.current_mode())
-                                == Some(t.mode))
-                },
-            );
+            let target_ok = p.targets.iter().all(|t| {
+                self.topology.iter().find(|(_, m)| m.name == t.name).map_or(
+                    !t.enabled,
+                    |(id, m)| {
+                        t.enabled
+                            && m.scale == t.scale
+                            && m.orientation == t.rotation
+                            && (m.bounds.x, m.bounds.y) == t.position
+                            && (!self.native
+                                || self.monitors.get(&id).and_then(|v| v.output.current_mode())
+                                    == Some(t.mode))
+                    },
+                )
+            });
             p.presented = target_ok
                 && self.topology.iter().count() == p.expected.len()
                 && p.expected
@@ -362,6 +521,7 @@ impl AppState {
         let Some(p) = self.displays.preview.take() else {
             return false;
         };
+        self.config.outputs.primary_output = p.old_primary;
         self.config.native.outputs = p.before;
         self.config.outputs.scale = p.scale;
         self.config.outputs.secondary_scale = p.secondary;
