@@ -348,7 +348,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                                 }
                             }
                             e.topology_card = Some(d);
-                            if let Err(err) = gpu.scan(&mut state) {
+                            if let Err(err) = gpu.scan(&mut state, ready) {
                                 reason =
                                     format!("{}: connector discovery failed: {err}", p.display());
                                 tracing::warn!(%reason);
@@ -432,7 +432,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     if scan_step(e.scan_at, Instant::now(), g.owner.pending()) == ScanStep::Discover
                     {
                         e.scan_at = None;
-                        if let Err(err) = g.scan(&mut state) {
+                        if let Err(err) = g.scan(&mut state, true) {
                             if state.revert_display() {
                                 tracing::warn!(%err,"rejected candidate; verifying prior layout");
                                 return Ok(());

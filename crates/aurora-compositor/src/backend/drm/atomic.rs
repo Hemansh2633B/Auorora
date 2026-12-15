@@ -194,6 +194,7 @@ impl Card {
         gbm: &GbmDevice<DrmDeviceFd>,
         renderer: &mut GlesRenderer,
         state: &mut AppState,
+        allow_empty: bool,
     ) -> NativeResult<()> {
         if self.pending() || !drm.is_active() || !self.live.get() {
             return Err("busy or revoked card".into());
@@ -227,9 +228,11 @@ impl Card {
             }
         }
         let mut inventory = BTreeMap::new();
+        let mut identity = Vec::new();
         let proposed = state.displays.atomic_proposal();
         for h in res.connectors() {
             let c = fd.get_connector(*h, true)?;
+            identity.push((*h, c.state(), c.modes().to_vec(), c.encoders().to_vec()));
             let ps = props(fd, *h)?;
             set(&mut req, (*h).into(), &ps, "CRTC_ID", 0)?;
             if c.state() != connector::State::Connected {
@@ -323,6 +326,9 @@ impl Card {
             })
         {
             return Err("connector disappeared during proposal".into());
+        }
+        if !allow_empty && heads.is_empty() {
+            return Err("no enabled output on startup candidate".into());
         }
         let routes = assign(&choices)?;
         let mut pipes = BTreeMap::new();
@@ -471,6 +477,22 @@ impl Card {
                 Ok(())
             },
             || {
+                // calloop is single-threaded: a hotplug notification may still be
+                // queued while TEST_ONLY was in the driver. Re-read the actual
+                // card before the real ioctl, not just our published counter.
+                let current = fd.resource_handles()?;
+                if current.connectors() != res.connectors()
+                    || current.crtcs() != res.crtcs()
+                    || current.encoders() != res.encoders()
+                {
+                    return Err("card resources changed after test".into());
+                }
+                for (handle, status, modes, encoders) in &identity {
+                    let c = fd.get_connector(*handle, false)?;
+                    if c.state() != *status || c.modes() != modes || c.encoders() != encoders {
+                        return Err("connector changed after test".into());
+                    }
+                }
                 if !self.live.get()
                     || !drm.is_active()
                     || generation != state.displays.generation()

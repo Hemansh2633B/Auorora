@@ -80,9 +80,9 @@ impl Gpu {
             notifier,
         ))
     }
-    pub fn scan(&mut self, s: &mut AppState) -> NativeResult<()> {
+    pub fn scan(&mut self, s: &mut AppState, allow_empty: bool) -> NativeResult<()> {
         self.owner
-            .discover(&self.drm, &self.gbm, &mut self.renderer, s)?;
+            .discover(&self.drm, &self.gbm, &mut self.renderer, s, allow_empty)?;
         s.shm_state.update_formats(self.renderer.shm_formats());
         Ok(())
     }

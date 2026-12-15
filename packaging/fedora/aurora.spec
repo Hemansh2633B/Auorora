@@ -84,6 +84,7 @@ directory = "vendor"
 CFG
 
 %build
+%{?aurora_revision:export AURORA_BUILD_REVISION=%{aurora_revision}}
 %if %{with native}
 cargo build --offline --locked --workspace --release
 %else

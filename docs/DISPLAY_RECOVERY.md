@@ -9,3 +9,5 @@ Physical test: save work, have a second login VT ready, change only scale, do **
 ## 0.5 development
 
 **0.5 staged update:** the single-connector limitation above describes 0.4. [Batch previews on Winit](MULTI_OUTPUT_TRANSACTIONS.md) keep one prior layout and transaction; the native per-CRTC backend rejects complete batch requests without applying any head.
+
+**0.8 development:** the native editor now requires `batch` even for one connector. Stage explicit timings, integer scale, transform and placement on each row; select the enabled primary, Preview, then Keep only after all scene frames are acknowledged. A stale list needs a fresh inventory. No kept file is applied automatically. See [transactions](MULTI_OUTPUT_TRANSACTIONS.md) and [limits](KNOWN_LIMITATIONS.md).
