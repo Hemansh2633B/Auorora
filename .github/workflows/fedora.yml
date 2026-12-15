@@ -4,10 +4,17 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      replay_run:
+        description: 'Optional successful RPM build run ID in this repository (installed replay only)'
+        type: string
+        required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   rpm:
+    if: ${{ !inputs.replay_run }}
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
@@ -118,6 +125,7 @@ jobs:
           test ! -e /usr/libexec/aurora-portal
   installed:
     needs: rpm
+    if: ${{ !cancelled() && (needs.rpm.result == 'success' || inputs.replay_run) }}
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
@@ -129,6 +137,8 @@ jobs:
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.replay_run || github.run_id }}
       - name: Collect this run's candidate payload
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
@@ -152,10 +162,18 @@ jobs:
         shell: bash
         run: |
           dnf install -y python3-pillow
-          install -m644 tests/apps/shell_review.py tests/services/installed-gtk-shell.py /tmp/
+          install -m644 tests/apps/{shell_review,host_frame}.py tests/services/installed-gtk-shell.py /tmp/
+          install -d -o aurora-test -m700 /tmp/installed-review
           cd /tmp
-          if ! runuser -u aurora-test -- xvfb-run -a env AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >/tmp/gtk-shell.log 2>&1; then
+          if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' env AURORA_REVIEW_DIR=/tmp/installed-review AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >/tmp/gtk-shell.log 2>&1; then
             tail -c 3800 /tmp/gtk-shell.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
           cat /tmp/gtk-shell.log
+      - name: Preserve installed host frames and metrics, including failed first frame
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-gtk-review
+          path: /tmp/installed-review
+          if-no-files-found: warn

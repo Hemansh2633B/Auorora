@@ -84,5 +84,5 @@ run(
     lambda text: x("type", "--delay", "3", text),
     SimpleNamespace(pid=int(sys.argv[1])),
     descendants,
-    Path(os.environ["HOME"]),
+    Path(os.environ["AURORA_REVIEW_DIR"]),
 )

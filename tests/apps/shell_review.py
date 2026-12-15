@@ -7,7 +7,7 @@ import signal
 import re
 import subprocess as sp
 from pathlib import Path
-from PIL import ImageGrab
+from host_frame import geometry, observe
 
 
 def run(
@@ -100,21 +100,34 @@ def run(
     areas = wait(zones, "both panels reserve the configured edge")
     metrics["panel_rectangles"] = areas
 
-    def visible_panels():
-        frame = ImageGrab.grab().convert("RGB")
-        return (
-            frame
-            if all(
-                frame.crop((x + 4, y + 2, x + w // 2, y + height - 2)).getcolors(4)
-                is None
-                for x, y, w, height in areas
-            )
-            else None
-        )
+    host_box = geometry()
+    last = {}
 
-    wait(visible_panels, "rendered panel pixels on both outputs").save(
-        out / "gtk-panels.png"
+    def visible_panels():
+        frame, colors = observe(areas, host_box)
+        last.update(frame=frame, colors=colors)
+        return frame if all(n > 4 for n in colors) else None
+
+    try:
+        pixels = wait(visible_panels, "rendered panel pixels on both outputs")
+    except Exception:
+        if "frame" in last:
+            last["frame"].save(out / "failed-first-frame.png")
+        print(
+            f"host XYWH={host_box} panel XYWH={areas} distinct probe colors={last.get('colors')}",
+            flush=True,
+        )
+        raise
+    pixels.save(out / "gtk-panels.png")
+    metrics["panel_pixels_ms_since_process_start"] = round(
+        1000
+        * (
+            time.clock_gettime(time.CLOCK_BOOTTIME)
+            - start_ticks / os.sysconf("SC_CLK_TCK")
+        ),
+        2,
     )
+    metrics.update(host_xywh=host_box, panel_probe_colors=last["colors"])
     key("Super_L+F10")
     wait(
         lambda: node(
@@ -145,7 +158,7 @@ def run(
     metrics["shortcut_to_launcher_focus_ms"] = elapsed(start)
     type_text("Aurora Terminal")
     wait(lambda: named("Aurora Terminal"), "search result by accessible name")
-    ImageGrab.grab().save(out / "gtk-launcher.png")
+    observe(areas, host_box)[0].save(out / "gtk-launcher.png")
     key("Return")
 
     def terminal_ready():
@@ -163,7 +176,7 @@ def run(
         "task identity",
     )
     metrics["shortcut_to_switcher_task_ms"] = elapsed(start)
-    ImageGrab.grab().save(out / "gtk-switcher.png")
+    observe(areas, host_box)[0].save(out / "gtk-switcher.png")
     key("Escape")
     wait(lambda: not named("Switch windows"), "task chooser dismissed")
     # Verify input actually returns to the pre-existing PTY.
