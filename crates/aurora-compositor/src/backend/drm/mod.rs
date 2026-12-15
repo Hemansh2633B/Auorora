@@ -1,19 +1,14 @@
 //! Single selected card, seat-brokered devices, per-CRTC composited swapchains.
+mod atomic;
 mod gpu;
 mod input;
 mod render;
 use crate::state::AppState;
-use aurora_core::{
-    config::Config,
-    native::{FrameGate, SeatPhase},
-    output::OutputId,
-};
+use aurora_core::{config::Config, native::SeatPhase, output::OutputId};
 use smithay::{
     backend::{
         allocator::gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
-        drm::{
-            DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, GbmBufferedSurface,
-        },
+        drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::gles::GlesRenderer,
         session::{libseat::LibSeatSession, Event as SeatEvent, Session},
@@ -26,7 +21,7 @@ use smithay::{
 };
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
     sync::atomic::Ordering,
@@ -42,7 +37,7 @@ struct Events {
     card_removed: bool,
     scan_at: Option<Instant>,
     reopen: bool,
-    flips: HashMap<crtc::Handle, Option<DrmEventMetadata>>,
+    flips: Vec<(u64, crtc::Handle, Option<DrmEventMetadata>)>,
     card_error: Option<String>,
     fault: Option<String>,
 }
@@ -142,6 +137,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     // Invalidate an editor immediately, but coalesce connector-change
                     // storms into one bounded discovery pass, without delaying flips.
                     state.displays.invalidate();
+                    state.displays.atomic_ready = false;
                     state.revert_display();
                     e.scan_at.get_or_insert_with(|| {
                         Instant::now() + std::time::Duration::from_millis(80)
@@ -152,6 +148,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 e.cards.remove(&device_id);
                 if e.topology_card == Some(device_id) {
                     state.displays.invalidate();
+                    state.displays.atomic_ready = false;
                     state.revert_display();
                     e.card_removed = true;
                     e.reopen = true
@@ -233,6 +230,7 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
     })?;
     let mut card: Option<gpu::Gpu> = None;
+    let mut epoch = 0u64;
     let mut ready = false;
     let mut recovery = Recovery::default();
     let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
@@ -240,11 +238,13 @@ pub fn run(config: Config) -> NativeResult<()> {
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
         let rescan = e.scan_at.is_some_and(|t| Instant::now() >= t);
-        if rescan || e.reopen {
+        if e.reopen {
             state.revert_display();
         }
         state.check_display_timeout();
-        e.reopen |= std::mem::take(&mut state.displays.recreate);
+        if std::mem::take(&mut state.displays.recreate) {
+            e.scan_at = Some(Instant::now());
+        }
         if let Some(reason) = e.fault.take() {
             return Err(reason.into());
         }
@@ -275,11 +275,14 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
             e.scan_at = None;
             if let Some(mut g) = card.take() {
+                g.owner.revoke();
                 if !session.is_active() {
                     g.drm.pause();
                 }
                 drop(g);
             }
+            state.displays.invalidate();
+            state.displays.atomic_ready = false;
             state.displays.modes.clear();
             e.selected = None;
             e.flips.clear();
@@ -295,7 +298,9 @@ pub fn run(config: Config) -> NativeResult<()> {
                 choices.sort_by_key(|(_, p)| Some(p) != preferred.as_ref());
                 let mut reason = "no selected DRM device is available".to_owned();
                 for (d, p) in choices {
-                    match gpu::Gpu::open(&p, session.clone()) {
+                    epoch = epoch.checked_add(1).ok_or("seat epoch exhausted")?;
+                    let source_epoch = epoch;
+                    match gpu::Gpu::open(&p, session.clone(), epoch) {
                         Ok((mut gpu, src)) => {
                             if e.topology_card.is_some_and(|old| old != d) {
                                 state.displays.invalidate();
@@ -322,7 +327,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                                 }
                                 continue;
                             }
-                            if !ready && gpu.heads.is_empty() {
+                            if !ready && !gpu.owner.has_outputs() {
                                 reason=format!("{} has no usable connected output (check mode, CRTC and GBM/EGL diagnostics)",p.display());
                                 drop(src);
                                 continue;
@@ -334,7 +339,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                                     match v {
                                         DrmEvent::VBlank(c) => {
                                             tracing::trace!(?c, ?meta, "KMS vblank");
-                                            e.flips.insert(c, *meta);
+                                            e.flips.push((source_epoch, c, *meta));
                                         }
                                         DrmEvent::Error(err) => {
                                             e.card_error = Some(format!("DRM event error: {err}"))
@@ -385,67 +390,39 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
         if phase.get().can_present() && session.is_active() {
             if let Some(g) = card.as_mut() {
-                for (c, meta) in std::mem::take(&mut e.flips) {
-                    if let Some(h) = g.heads.get_mut(&c) {
-                        if let Err(err) = h.finish(started.elapsed(), meta) {
-                            recovery.fault(&mut state, &err)?;
-                            e.reopen = true;
-                            break;
+                let advance = (|| -> NativeResult<()> {
+                    if e.scan_at.is_some() {
+                        g.owner.rescan = true;
+                    }
+                    for (source, c, meta) in std::mem::take(&mut e.flips) {
+                        g.owner
+                            .finish(source, c, meta, started.elapsed(), &mut state)?;
+                    }
+                    if scan_step(e.scan_at, Instant::now(), g.owner.pending()) == ScanStep::Discover
+                    {
+                        e.scan_at = None;
+                        if let Err(err) = g.scan(&mut state) {
+                            if state.revert_display() {
+                                tracing::warn!(%err,"rejected candidate; verifying prior layout");
+                                return Ok(());
+                            }
+                            return Err(err);
                         }
                     }
-                }
-                if !e.reopen
-                    && !g.heads.is_empty()
-                    && g.heads.values().all(|h| h.last_flip.is_some())
-                {
-                    if !state.displays.recreate && state.displays.restoring.take().is_some() {
-                        tracing::info!(
-                            outputs = g.heads.len(),
-                            "surviving restored scanouts presented"
-                        );
+                    if state.dirty {
+                        state.flush_layout();
+                        state.refresh_pointer();
+                        state.flush_resize();
                     }
-                    state.display_presented();
-                }
-                let now = Instant::now();
-                let step = scan_step(
-                    e.scan_at,
-                    now,
-                    g.heads.values().any(|h| h.gate.wait(now).is_some()),
-                );
-                if step == ScanStep::Discover && !e.reopen {
-                    e.scan_at = None;
-                    if let Err(err) = g.scan(&mut state) {
-                        recovery.fault(&mut state, &format_args!("connector rescan: {err}"))?;
-                        e.reopen = true;
-                    }
-                }
-                if state.dirty {
-                    state.flush_layout();
-                    state.refresh_pointer();
-                    state.flush_resize();
-                    for h in g.heads.values_mut() {
-                        h.gate.invalidate();
-                    }
+                    g.owner.draw(&g.drm, &mut g.renderer, &state, &cursor)?;
                     state.dirty = false;
+                    Ok(())
+                })();
+                if let Err(err) = advance {
+                    recovery.fault(&mut state, &err)?;
+                    e.reopen = true;
                 }
-                for h in g.heads.values_mut() {
-                    if e.reopen {
-                        break;
-                    }
-                    let result = if h.gate.wait(Instant::now()) == Some(std::time::Duration::ZERO) {
-                        Err("page flip timed out".into())
-                    } else if step == ScanStep::Drain {
-                        continue; // dirty bits survive; watchdog still applies
-                    } else {
-                        h.render(&mut g.renderer, &state, &cursor)
-                    };
-                    if let Err(err) = result {
-                        recovery.fault(&mut state, &format_args!("{}: {err}", h.name))?;
-                        e.reopen = true;
-                        break;
-                    }
-                }
-                if !ready && !e.reopen && g.heads.values().any(|h| h.last_flip.is_some()) {
+                if !ready && !e.reopen && g.owner.presented {
                     println!("AURORA_READY={socket_name}");
                     ready = true;
                 }
@@ -482,11 +459,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .into_iter()
                     .chain(state.displays.wait())
                     .chain(scan_wait)
-                    .chain(
-                        card.iter()
-                            .flat_map(|g| g.heads.values())
-                            .filter_map(|h| h.gate.wait(Instant::now())),
-                    )
+                    .chain(card.iter().filter_map(|g| g.owner.wait()))
                     .min()
             },
             &mut state,

@@ -89,6 +89,7 @@ impl Drop for Editor {
 pub(crate) struct Displays {
     pub modes: BTreeMap<String, Vec<Mode>>,
     pub recreate: bool,
+    pub atomic_ready: bool,
     pub restoring: Option<Vec<Connector>>,
     preview: Option<Preview>,
     editor: Option<Editor>,
@@ -107,6 +108,22 @@ impl Displays {
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.listed = None;
+    }
+    #[cfg(feature = "native")]
+    pub fn previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+    #[cfg(feature = "native")]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    #[cfg(feature = "native")]
+    pub fn atomic_proposal(&self) -> Option<Vec<Connector>> {
+        self.restoring.clone().or_else(|| {
+            self.preview
+                .as_ref()
+                .map(|p| p.targets.iter().map(Target::policy).collect())
+        })
     }
     #[cfg(feature = "native")]
     pub fn changing_scanout(&self) -> bool {
@@ -294,6 +311,9 @@ impl AppState {
         if cmd.starts_with("batch ") {
             return self.batch(cmd, sequence, started);
         }
+        if self.native {
+            return Some("unsupported: send complete native layout".into());
+        }
         // V1 scale previews cannot describe an already-custom virtual layout.
         if self.displays.custom_canvas {
             return Some("unsupported: use complete layout proposal".into());
@@ -337,61 +357,27 @@ impl AppState {
             expected,
             presented: false,
         };
-        if self.native {
-            if !self
-                .displays
-                .modes
-                .get(name)?
-                .iter()
-                .any(|m| m.size.w == w && m.size.h == h && m.refresh == r)
-            {
-                return None;
-            }
-            let mut native = self.config.native.clone();
-            native.outputs.retain(|p| p.name != name);
-            native.outputs.push(target.policy());
-            native.validate().ok()?;
-            if enabled {
-                let (w, h) = if matches!(transform, Orientation::Left | Orientation::Right) {
-                    (h, w)
-                } else {
-                    (w, h)
-                };
-                let bounds = Rect {
-                    x,
-                    y,
-                    width: (w as u32).div_ceil(scale.into()),
-                    height: (h as u32).div_ceil(scale.into()),
-                };
-                self.topology
-                    .place(active.map(|v| v.0), bounds, scale, true)
-                    .ok()?;
-            }
-            self.config.native.outputs = native.outputs;
-            self.displays.recreate = true;
-        } else {
-            let (id, m) = active?;
-            let current = self.monitors[&id].output.current_mode()?;
-            if !enabled
-                || x != m.bounds.x
-                || y != m.bounds.y
-                || transform != m.orientation
-                || current.size.w != w
-                || current.size.h != h
-                || current.refresh != r
-            {
-                return None;
-            }
-            if name == self.config.outputs.primary_name {
-                if self.config.outputs.secondary_scale.is_none() {
-                    self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
-                }
-                self.config.outputs.scale = scale;
-            } else {
-                self.config.outputs.secondary_scale = Some(scale);
-            }
-            self.resize_output(self.canvas);
+        let (id, m) = active?;
+        let current = self.monitors[&id].output.current_mode()?;
+        if !enabled
+            || x != m.bounds.x
+            || y != m.bounds.y
+            || transform != m.orientation
+            || current.size.w != w
+            || current.size.h != h
+            || current.refresh != r
+        {
+            return None;
         }
+        if name == self.config.outputs.primary_name {
+            if self.config.outputs.secondary_scale.is_none() {
+                self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
+            }
+            self.config.outputs.scale = scale;
+        } else {
+            self.config.outputs.secondary_scale = Some(scale);
+        }
+        self.resize_output(self.canvas);
         self.displays.preview = Some(preview);
         self.displays.listed = None;
         self.displays.sequence = sequence;
@@ -474,13 +460,11 @@ impl AppState {
             Ok(p) => p,
             Err(e) => return Some(format!("invalid: {e}")),
         };
-        if self.native {
-            return Some(
-                "unsupported: per-CRTC swapchains cannot commit a device-wide atomic batch".into(),
-            );
+        if self.native && !self.displays.atomic_ready {
+            return Some("unsupported: no acquired atomic card".into());
         }
         let mut layout = vec![];
-        for t in targets.iter().filter(|t| t.enabled) {
+        for t in targets.iter().filter(|t| t.enabled && !self.native) {
             let bounds = proposal.bounds[&t.name];
             if bounds.x + i32::try_from(bounds.width).ok()? > self.canvas.0
                 || bounds.y + i32::try_from(bounds.height).ok()? > self.canvas.1
@@ -501,7 +485,7 @@ impl AppState {
         }
         let p = Preview {
             was_custom: self.displays.custom_canvas,
-            virtual_before: Some(
+            virtual_before: (!self.native).then(|| {
                 self.topology
                     .iter()
                     .map(|(_, m)| aurora_core::output::HeadLayout {
@@ -510,8 +494,8 @@ impl AppState {
                         scale: m.scale,
                         transform: m.orientation,
                     })
-                    .collect(),
-            ),
+                    .collect()
+            }),
             old_primary: self.config.outputs.primary_output.clone(),
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
@@ -523,14 +507,19 @@ impl AppState {
             deadline: started + Duration::from_secs(15),
             presented: false,
         };
-        self.replace_virtual(&layout).ok()?;
-        self.displays.custom_canvas = true;
-        self.displays.invalidate();
-        for h in heads {
-            if h.name == self.config.outputs.primary_name {
-                self.config.outputs.scale = h.scale
-            } else {
-                self.config.outputs.secondary_scale = Some(h.scale)
+        if self.native {
+            self.config.native.outputs = heads;
+            self.displays.recreate = true;
+        } else {
+            self.replace_virtual(&layout).ok()?;
+            self.displays.custom_canvas = true;
+            self.displays.invalidate();
+            for h in heads {
+                if h.name == self.config.outputs.primary_name {
+                    self.config.outputs.scale = h.scale
+                } else {
+                    self.config.outputs.secondary_scale = Some(h.scale)
+                }
             }
         }
         self.config.outputs.primary_output = proposal.primary;

@@ -267,6 +267,23 @@ pub(super) fn leave_tree(o: &Output, s: &WlSurface) {
 
 #[cfg(feature = "native")]
 impl AppState {
+    pub(crate) fn prepare_physical_layout(
+        &mut self,
+        layout: &[aurora_core::output::HeadLayout],
+    ) -> Result<(), aurora_core::output::OutputError> {
+        let next = self.topology.projected(layout)?;
+        let gone = self
+            .topology
+            .iter()
+            .filter(|(id, _)| next.get(*id).is_err())
+            .map(|(id, _)| id)
+            .collect::<Vec<_>>();
+        for id in gone {
+            self.withdraw(id);
+        }
+        self.topology = next;
+        Ok(())
+    }
     /// Publish the chosen physical mode unchanged (do not derive it from a rounded logical size).
     pub(crate) fn physical_output(
         &mut self,
@@ -276,40 +293,24 @@ impl AppState {
         all: &[Mode],
     ) -> Result<OutputId, Box<dyn std::error::Error>> {
         use aurora_core::output::Orientation;
-        let old = self
-            .topology
-            .iter()
-            .find(|(_, m)| m.name == p.name)
-            .map(|(i, m)| (i, m.bounds));
         let trans = match p.transform {
             Orientation::Normal => Transform::Normal,
             Orientation::Left => Transform::_270,
             Orientation::Right => Transform::_90,
             Orientation::Inverted => Transform::_180,
         };
-        let size = trans.transform_size(mode.size);
-        let scale = i32::from(p.scale);
-        let previous = self.windows.focused();
-        let bounds = Rect {
-            x: p.x.unwrap_or(0),
-            y: p.y.unwrap_or(0),
-            width: ((size.w + scale - 1) / scale) as u32,
-            height: ((size.h + scale - 1) / scale) as u32,
-        };
-        let bounds = self
+        let (id, bounds) = self
             .topology
-            .place(old.map(|v| v.0), bounds, p.scale, p.x.is_some())?;
-        let id = if let Some((id, _)) = old {
-            self.topology.update(id, bounds, p.scale)?;
-            id
-        } else {
-            let id = self.topology.register(p.name.clone(), bounds, p.scale)?;
+            .iter()
+            .find(|(_, m)| m.name == p.name)
+            .map(|(id, m)| (id, m.bounds))
+            .ok_or("head missing from projected layout")?;
+        let scale = i32::from(p.scale);
+        self.monitors.entry(id).or_insert_with(|| {
             let output = Output::new(p.name.clone(), props);
             let global = output.create_global::<Self>(&self.display_handle);
-            self.monitors.insert(id, Published { output, global });
-            id
-        };
-        self.topology.orient(id, p.transform)?;
+            Published { output, global }
+        });
         let output = &self.monitors[&id].output;
         for m in all {
             output.add_mode(*m);
@@ -335,18 +336,27 @@ impl AppState {
                 }
             }
         }
+        Ok(id)
+    }
+    pub(crate) fn finish_physical_layout(&mut self) {
+        let previous = self.windows.focused();
         self.canvas = self.topology.iter().fold((1, 1), |(w, h), (_, m)| {
             (
                 w.max(m.bounds.x + m.bounds.width as i32),
                 h.max(m.bounds.y + m.bounds.height as i32),
             )
         });
-        for w in self.windows.members_on(None) {
-            self.move_to(w, Some(id));
+        if let Some(id) = self.topology.active {
+            for w in self.windows.members_on(None) {
+                self.move_to(w, Some(id));
+            }
         }
         self.arrange_layers();
-        self.area_changed(id);
+        for id in self.topology.iter().map(|(id, _)| id).collect::<Vec<_>>() {
+            self.area_changed(id);
+        }
         self.sync_focus(previous, SERIAL_COUNTER.next_serial());
-        Ok(id)
+        self.reconcile_pointer();
+        self.dirty = true;
     }
 }
