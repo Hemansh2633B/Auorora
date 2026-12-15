@@ -1,3 +1,4 @@
+mod listing;
 mod manager;
 mod transfer;
 use gtk::{gio, glib, prelude::*};
@@ -40,7 +41,9 @@ struct View {
     back: RefCell<VecDeque<gio::File>>,
     forward: RefCell<Vec<gio::File>>,
     generation: Cell<u64>,
-    items: RefCell<Vec<Item>>,
+    items: RefCell<Arc<Vec<Item>>>,
+    revision: Cell<u64>,
+    rendering: Cell<bool>,
     visible: RefCell<Vec<Item>>,
     grid: gtk::FlowBox,
     search: gtk::SearchEntry,
@@ -99,7 +102,7 @@ impl View {
                 .set_text("Only local files and locally mounted volumes are supported");
             return;
         }
-        if remember && self.cwd.borrow().ne(&file) {
+        if remember && !self.cwd.borrow().equal(&file) {
             let mut back = self.back.borrow_mut();
             if back.len() == 64 {
                 back.pop_front();
@@ -133,9 +136,13 @@ impl View {
         }
         self.location.set_text(&file.parse_name());
         self.cwd.replace(file.clone());
-        self.items.borrow_mut().clear();
+        self.items.replace(Default::default());
+        self.revision.set(self.revision.get().wrapping_add(1));
+        self.visible.borrow_mut().clear();
+        while let Some(c) = self.grid.first_child() {
+            self.grid.remove(&c)
+        }
         self.page.set(0);
-        self.render();
         self.status.set_text("Loading…");
         let gen = self.generation.get().wrapping_add(1);
         self.generation.set(gen);
@@ -145,7 +152,7 @@ impl View {
             if gen == view.generation.get() {
                 match result {
                     Ok(items) => {
-                        view.items.replace(items);
+                        view.items.replace(Arc::new(items));
                         view.render()
                     }
                     Err(e) => view.status.set_text(&e.to_string()),
@@ -157,50 +164,54 @@ impl View {
         let f = self.cwd.borrow().clone();
         self.go(f, false)
     }
-    fn render(&self) {
+    fn render(self: &Rc<Self>) {
+        self.revision.set(self.revision.get().wrapping_add(1));
+        if self.rendering.replace(true) {
+            return;
+        }
+        let v = self.clone();
+        glib::spawn_future_local(async move {
+            loop {
+                let rev = v.revision.get();
+                let generation = v.generation.get();
+                let items = v.items.borrow().clone();
+                let query = v.search.text().to_lowercase();
+                let hidden = v.hidden.is_active();
+                let size = v.size.is_active();
+                let number = v.page.get();
+                let reveal = v.reveal.borrow().iter().filter_map(|f| f.path()).collect();
+                let result = gio::spawn_blocking(move || {
+                    listing::page(&items, &query, hidden, size, number, &reveal)
+                })
+                .await;
+                if generation != v.generation.get() && v.items.borrow().is_empty() {
+                    break;
+                }
+                if rev != v.revision.get() {
+                    continue;
+                }
+                if let Ok(p) = result {
+                    v.draw(p)
+                }
+                break;
+            }
+            v.rendering.set(false);
+        });
+    }
+    fn draw(&self, result: listing::Page) {
         while let Some(c) = self.grid.first_child() {
             self.grid.remove(&c)
         }
-        let q = self.search.text().to_lowercase();
-        let mut rows: Vec<_> = self
-            .items
-            .borrow()
-            .iter()
-            .filter(|i| {
-                (self.hidden.is_active() || !i.hidden) && i.name.to_lowercase().contains(&q)
-            })
-            .cloned()
-            .collect();
-        rows.sort_by(|a, b| {
-            b.dir
-                .cmp(&a.dir)
-                .then_with(|| {
-                    if self.size.is_active() {
-                        b.bytes.cmp(&a.bytes)
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-                .then_with(|| a.name.cmp(&b.name))
-        });
-        let n = rows.len();
-        let pending = if rows.is_empty() {
-            Vec::new()
-        } else {
-            self.reveal.take()
-        };
-        let offset = rows
-            .iter()
-            .position(|i| pending.contains(&i.file))
-            .map(|i| i / PAGE);
-        let page = offset
-            .unwrap_or(self.page.get())
-            .min(n.saturating_sub(1) / PAGE);
+        let listing::Page {
+            rows,
+            number: page,
+            count: n,
+        } = result;
+        let pending = self.reveal.take();
         self.page.set(page);
         let icons = self.icons.is_active();
         self.grid
             .set_max_children_per_line(if icons { 8 } else { 1 });
-        let rows: Vec<_> = rows.into_iter().skip(page * PAGE).take(PAGE).collect();
         for i in &rows {
             let row = gtk::Box::new(
                 if icons {
@@ -229,7 +240,7 @@ impl View {
         }
         let mut focused = false;
         for (i, item) in rows.iter().enumerate() {
-            if pending.contains(&item.file) {
+            if pending.iter().any(|p| p.equal(&item.file)) {
                 if let Some(child) = self.grid.child_at_index(i as i32) {
                     if !focused {
                         child.grab_focus();
@@ -697,7 +708,7 @@ fn reuse(dir: &gio::File, reveal: &[gio::File]) -> bool {
         views
             .iter()
             .filter_map(|w| w.upgrade())
-            .find(|v| v.win.upgrade().is_some() && *v.cwd.borrow() == *dir)
+            .find(|v| v.win.upgrade().is_some() && v.cwd.borrow().equal(dir))
     });
     if let Some(v) = view {
         v.reveal.replace(reveal.to_vec());
@@ -773,6 +784,8 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
         forward: Default::default(),
         generation: Default::default(),
         items: Default::default(),
+        revision: Default::default(),
+        rendering: Default::default(),
         visible: Default::default(),
         grid,
         search,
@@ -897,7 +910,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
             let root = mount.root();
             let lost = {
                 let cwd = v.cwd.borrow();
-                *cwd == root || cwd.has_prefix(&root)
+                cwd.equal(&root) || cwd.has_prefix(&root)
             };
             if lost {
                 v.cancel.store(true, Ordering::Relaxed);
@@ -986,6 +999,14 @@ mod tests {
                 symlink("/missing", dir.join("dangling")).unwrap();
                 let found = enumerate(&f, &g, 1).await.unwrap();
                 assert_eq!(found.len(), 1026);
+                let target = std::collections::HashSet::from([dir.join("900.txt")]);
+                let page = listing::page(&found, "", false, false, 0, &target);
+                assert!(page.number > 0);
+                assert!(page
+                    .rows
+                    .iter()
+                    .any(|i| i.file.equal(&gio::File::for_path(dir.join("900.txt")))));
+                assert_eq!(page.count, 1025);
                 assert!(found
                     .iter()
                     .any(|i| i.name == ".雪" && i.hidden && i.bytes == 2));

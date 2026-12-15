@@ -22,6 +22,10 @@ pub(super) fn file_manager(app: &gtk::Application) {
                 inv.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Expected URIs");
                 return;
             };
+            if uris.len() > 128 {
+                inv.return_dbus_error("org.freedesktop.DBus.Error.LimitsExceeded", "Too many URIs");
+                return;
+            }
             let mut groups = std::collections::BTreeMap::<PathBuf, Vec<gio::File>>::new();
             for uri in uris {
                 let f = gio::File::for_uri(&uri);

@@ -6,7 +6,7 @@ use std::{
     io::{self, Read, Write},
     os::{
         fd::AsRawFd,
-        unix::fs::{DirBuilderExt, OpenOptionsExt},
+        unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -80,6 +80,18 @@ fn copy(
     }
     Ok(())
 }
+/// Before publishing, make sure the user's location still designates the
+/// pinned directory (a volume may disappear while a copy is in flight).
+fn same_directory(path: &Path, pinned: &Path) -> io::Result<()> {
+    let now = fs::symlink_metadata(path)?;
+    let original = fs::metadata(pinned)?;
+    if !now.is_dir() || (now.dev(), now.ino()) != (original.dev(), original.ino()) {
+        return Err(io::Error::other(
+            "Folder was removed or replaced during transfer",
+        ));
+    }
+    Ok(())
+}
 pub fn run(
     src: &Path,
     dir: &Path,
@@ -92,6 +104,16 @@ pub fn run(
     let name = src
         .file_name()
         .ok_or_else(|| io::Error::other("Cannot transfer filesystem root"))?;
+    let parent = src
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing source parent"))?;
+    let parent_fd = open(
+        parent,
+        OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let pinned_parent = PathBuf::from(format!("/proc/self/fd/{}", parent_fd.as_raw_fd()));
+    let source = pinned_parent.join(name);
     let dest_dir = open(
         dir,
         OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
@@ -100,22 +122,24 @@ pub fn run(
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", dest_dir.as_raw_fd()));
     let stage;
     if !cut
-        && fs::symlink_metadata(src)?.is_dir()
-        && fs::canonicalize(&pinned)?.starts_with(fs::canonicalize(src)?)
+        && fs::symlink_metadata(&source)?.is_dir()
+        && fs::canonicalize(&pinned)?.starts_with(fs::canonicalize(&source)?)
     {
         return Err(io::Error::other("Destination is inside source"));
     }
     let item = if cut {
-        src.to_path_buf()
+        source
     } else {
         stage = tempfile::Builder::new()
             .prefix(".aurora-copy-")
             .tempdir_in(&pinned)?;
         let dest = stage.path().join("data");
-        copy(src, &dest, c, bytes, 0, &mut 0)?;
+        copy(&source, &dest, c, bytes, 0, &mut 0)?;
         dest
     };
     check(c)?;
+    same_directory(parent, &pinned_parent)?;
+    same_directory(dir, &pinned)?;
     for i in 0..=999 {
         let n = if i == 0 {
             name.to_owned()
@@ -141,6 +165,42 @@ mod tests {
             assert!(!leaf(n))
         }
         assert!(leaf("雨.txt"))
+    }
+    #[test]
+    fn disappeared_or_replaced_volume_fails_closed() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("volume");
+        fs::create_dir(&p).unwrap();
+        let fd = open(&p, OFlags::DIRECTORY | OFlags::RDONLY, Mode::empty()).unwrap();
+        let pinned = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
+        same_directory(&p, &pinned).unwrap();
+        fs::rename(&p, t.path().join("detached")).unwrap();
+        assert!(same_directory(&p, &pinned).is_err());
+        fs::create_dir(&p).unwrap();
+        assert!(same_directory(&p, &pinned).is_err());
+        assert!(fs::read_dir(p).unwrap().next().is_none());
+    }
+    #[test]
+    fn partial_tree_leaves_no_published_or_staged_files() {
+        use std::os::unix::net::UnixListener;
+        let t = tempfile::tempdir().unwrap();
+        let a = t.path().join("a");
+        let b = t.path().join("b");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        fs::write(a.join("valid"), b"keep").unwrap();
+        let _socket = UnixListener::bind(a.join("special")).unwrap();
+        assert!(run(
+            &a,
+            &b,
+            false,
+            false,
+            &AtomicBool::new(false),
+            &AtomicU64::new(0)
+        )
+        .is_err());
+        assert!(fs::read_dir(&b).unwrap().next().is_none());
+        assert_eq!(fs::read(a.join("valid")).unwrap(), b"keep");
     }
     #[test]
     fn tree_and_conflicts() {
