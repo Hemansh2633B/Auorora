@@ -569,7 +569,6 @@ impl AppState {
                     .map(|(surface, origin)| (id, (surface, origin.to_f64())))
             })
     }
-    #[cfg(feature = "native")]
     pub fn reconcile_pointer(&mut self) {
         let pos = self.pointer.current_location();
         if !self
@@ -577,11 +576,13 @@ impl AppState {
             .iter()
             .any(|(_, m)| m.bounds.contains(pos.x, pos.y))
         {
-            self.move_pointer(pos, self.pointer_time.unwrap_or(0));
+            if let Some((x, y)) = self.topology.nearest(pos.x, pos.y) {
+                self.move_pointer((x, y).into(), self.pointer_time.unwrap_or(0));
+            }
         }
     }
     fn move_pointer(&mut self, loc: Point<f64, Logical>, time: u32) {
-        let loc = if self.native {
+        let loc = if self.native || self.displays.custom_canvas {
             let Some((x, y)) = self.topology.nearest(loc.x, loc.y) else {
                 return;
             };

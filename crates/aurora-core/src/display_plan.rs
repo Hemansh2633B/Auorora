@@ -30,6 +30,9 @@ pub fn plan(
     let mut topology = Topology::default();
     let mut bounds = BTreeMap::new();
     for o in outputs {
+        if !crate::output::valid_name(&o.name) {
+            return Err("invalid connector name");
+        }
         let Some(modes) = inventory.get(&o.name) else {
             return Err("unknown connector");
         };

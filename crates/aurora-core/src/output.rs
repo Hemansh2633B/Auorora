@@ -153,16 +153,19 @@ impl Topology {
         };
         for head in layout {
             let old = self.iter().find(|(_, m)| m.name == head.name);
-            let id = staged.register(head.name.clone(), head.bounds, head.scale)?;
+            let id = staged.insert(
+                head.name.clone(),
+                head.bounds,
+                head.scale,
+                old.map(|(id, _)| id),
+            )?;
             staged.orient(id, head.transform)?;
-            if let Some((prior, m)) = old {
-                let mut h = staged.items.remove(&id).unwrap();
+            if let Some((_, m)) = old {
+                let h = staged.items.get_mut(&id).unwrap();
                 h.pointer = (
                     m.pointer.0.clamp(0., f64::from(h.bounds.width - 1)),
                     m.pointer.1.clamp(0., f64::from(h.bounds.height - 1)),
                 );
-                staged.items.insert(prior, h);
-                staged.next -= 1;
             }
         }
         staged.active = self
@@ -239,6 +242,15 @@ impl Topology {
         Err(OutputError::Conflict)
     }
     pub fn register(&mut self, name: String, r: Rect, scale: u8) -> Result<OutputId, OutputError> {
+        self.insert(name, r, scale, None)
+    }
+    fn insert(
+        &mut self,
+        name: String,
+        r: Rect,
+        scale: u8,
+        existing: Option<OutputId>,
+    ) -> Result<OutputId, OutputError> {
         self.validate(None, r, scale)?;
         if !valid_name(&name) {
             return Err(OutputError::Invalid);
@@ -249,8 +261,13 @@ impl Topology {
         if self.items.len() >= 8 {
             return Err(OutputError::Limit);
         }
-        self.next = self.next.checked_add(1).ok_or(OutputError::Limit)?;
-        let id = OutputId(self.next);
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                self.next = self.next.checked_add(1).ok_or(OutputError::Limit)?;
+                OutputId(self.next)
+            }
+        };
         self.items.insert(
             id,
             Monitor {

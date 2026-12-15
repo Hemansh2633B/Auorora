@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+#[derive(Clone)]
 struct Target {
     name: String,
     enabled: bool,
@@ -19,6 +20,49 @@ struct Target {
     position: (i32, i32),
     rotation: Orientation,
     mode: Mode,
+}
+impl Target {
+    fn parse(row: &str) -> Option<Self> {
+        let fields: Vec<_> = row.split_ascii_whitespace().collect();
+        let [name, on, timing, scale, x, y, rotation] = fields.as_slice() else {
+            return None;
+        };
+        let (size, refresh) = timing.split_once('@')?;
+        let (w, h) = size.split_once('x')?;
+        Some(Self {
+            name: (*name).into(),
+            enabled: match *on {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            },
+            scale: scale.parse().ok()?,
+            position: (x.parse().ok()?, y.parse().ok()?),
+            rotation: match *rotation {
+                "Normal" => Orientation::Normal,
+                "Left" => Orientation::Left,
+                "Right" => Orientation::Right,
+                "Inverted" => Orientation::Inverted,
+                _ => return None,
+            },
+            mode: Mode {
+                size: (w.parse::<i32>().ok()?, h.parse::<i32>().ok()?).into(),
+                refresh: refresh.parse().ok()?,
+            },
+        })
+    }
+    fn policy(&self) -> Connector {
+        Connector {
+            name: self.name.clone(),
+            enabled: self.enabled,
+            mode: format!("{}x{}", self.mode.size.w, self.mode.size.h),
+            refresh_mhz: Some(self.mode.refresh),
+            x: Some(self.position.0),
+            y: Some(self.position.1),
+            scale: self.scale,
+            transform: self.rotation,
+        }
+    }
 }
 struct Preview {
     targets: Vec<Target>,
@@ -241,38 +285,23 @@ impl AppState {
         {
             return None;
         }
+        let sequence = self.displays.sequence.checked_add(1)?;
         if cmd.starts_with("batch ") {
-            return self.batch(cmd);
+            return self.batch(cmd, sequence);
         }
         // V1 scale previews cannot describe an already-custom virtual layout.
         if self.displays.custom_canvas {
             return Some("unsupported: use complete layout proposal".into());
         }
-        let parts = cmd.split_ascii_whitespace().collect::<Vec<_>>();
-        let ["try", name, on, mode, scale, x, y, rotation] = parts.as_slice() else {
-            return None;
-        };
-        let enabled = match *on {
-            "1" => true,
-            "0" => false,
-            _ => return None,
-        };
-        let (size, refresh) = mode.split_once('@')?;
-        let (w, h) = size.split_once('x')?;
-        let (w, h, r): (i32, i32, i32) = (w.parse().ok()?, h.parse().ok()?, refresh.parse().ok()?);
-        let scale: u8 = scale.parse().ok()?;
-        let (x, y): (i32, i32) = (x.parse().ok()?, y.parse().ok()?);
-        let transform = match *rotation {
-            "Normal" => Orientation::Normal,
-            "Inverted" => Orientation::Inverted,
-            "Left" => Orientation::Left,
-            "Right" => Orientation::Right,
-            _ => return None,
-        };
+        let target = Target::parse(cmd.strip_prefix("try ")?)?;
+        let name = target.name.as_str();
+        let (enabled, scale, transform) = (target.enabled, target.scale, target.rotation);
+        let (x, y) = target.position;
+        let (w, h, r) = (target.mode.size.w, target.mode.size.h, target.mode.refresh);
         let active = self
             .topology
             .iter()
-            .find(|(_, m)| m.name == *name)
+            .find(|(_, m)| m.name == name)
             .map(|(id, m)| (id, m.clone()));
         if !(1..=4).contains(&scale) {
             return None;
@@ -281,10 +310,10 @@ impl AppState {
             .topology
             .iter()
             .map(|(_, m)| m.name.clone())
-            .filter(|n| n.as_str() != *name)
+            .filter(|n| n.as_str() != name)
             .collect::<Vec<_>>();
         if enabled {
-            expected.push((*name).to_owned())
+            expected.push(name.to_owned())
         }
         if expected.is_empty() {
             return None;
@@ -293,17 +322,7 @@ impl AppState {
             was_custom: self.displays.custom_canvas,
             virtual_before: None,
             old_primary: self.config.outputs.primary_output.clone(),
-            targets: vec![Target {
-                name: (*name).into(),
-                enabled,
-                scale,
-                position: (x, y),
-                rotation: transform,
-                mode: Mode {
-                    size: (w, h).into(),
-                    refresh: r,
-                },
-            }],
+            targets: vec![target.clone()],
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
@@ -316,24 +335,15 @@ impl AppState {
             if !self
                 .displays
                 .modes
-                .get(*name)?
+                .get(name)?
                 .iter()
                 .any(|m| m.size.w == w && m.size.h == h && m.refresh == r)
             {
                 return None;
             }
             let mut native = self.config.native.clone();
-            native.outputs.retain(|p| p.name != *name);
-            native.outputs.push(Connector {
-                name: (*name).into(),
-                mode: size.into(),
-                refresh_mhz: Some(r),
-                enabled,
-                x: Some(x),
-                y: Some(y),
-                scale,
-                transform,
-            });
+            native.outputs.retain(|p| p.name != name);
+            native.outputs.push(target.policy());
             native.validate().ok()?;
             if enabled {
                 let (w, h) = if matches!(transform, Orientation::Left | Orientation::Right) {
@@ -366,7 +376,7 @@ impl AppState {
             {
                 return None;
             }
-            if *name == self.config.outputs.primary_name {
+            if name == self.config.outputs.primary_name {
                 if self.config.outputs.secondary_scale.is_none() {
                     self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
                 }
@@ -378,7 +388,7 @@ impl AppState {
         }
         self.displays.preview = Some(preview);
         self.displays.listed = None;
-        self.displays.sequence = self.displays.sequence.wrapping_add(1);
+        self.displays.sequence = sequence;
         Some(format!("preview {}", self.displays.sequence))
     }
     fn scanout_snapshot(&self) -> Vec<Connector> {
@@ -415,7 +425,7 @@ impl AppState {
         }
         Ok(())
     }
-    fn batch(&mut self, cmd: &str) -> Option<String> {
+    fn batch(&mut self, cmd: &str, sequence: u64) -> Option<String> {
         use aurora_core::display_plan::{plan, Timings};
         let mut lines = cmd.lines();
         let mut header = lines.next()?.split_whitespace();
@@ -429,52 +439,12 @@ impl AppState {
         let mut targets = vec![];
         let mut inventory = Timings::new();
         for line in lines {
-            let words: Vec<_> = line.split_ascii_whitespace().collect();
-            let [name, on, mode, scale, x, y, rot] = words.as_slice() else {
-                return None;
-            };
             if heads.len() == 8 {
                 return None;
             }
-            let enabled = match *on {
-                "0" => false,
-                "1" => true,
-                _ => return None,
-            };
-            let (dims, refresh) = mode.split_once('@')?;
-            let refresh = refresh.parse().ok()?;
-            let (w, h) = dims.split_once('x')?;
-            let (w, h) = (w.parse::<i32>().ok()?, h.parse::<i32>().ok()?);
-            let scale = scale.parse().ok()?;
-            let (x, y) = (x.parse().ok()?, y.parse().ok()?);
-            let rotation = match *rot {
-                "Normal" => Orientation::Normal,
-                "Inverted" => Orientation::Inverted,
-                "Left" => Orientation::Left,
-                "Right" => Orientation::Right,
-                _ => return None,
-            };
-            heads.push(Connector {
-                name: (*name).into(),
-                enabled,
-                scale,
-                x: Some(x),
-                y: Some(y),
-                transform: rotation,
-                mode: dims.into(),
-                refresh_mhz: Some(refresh),
-            });
-            targets.push(Target {
-                name: (*name).into(),
-                enabled,
-                scale,
-                position: (x, y),
-                rotation,
-                mode: Mode {
-                    size: (w, h).into(),
-                    refresh,
-                },
-            });
+            let target = Target::parse(line)?;
+            heads.push(target.policy());
+            targets.push(target);
         }
         if generation != self.displays.generation {
             return Some("stale".into());
@@ -559,7 +529,7 @@ impl AppState {
         self.config.outputs.primary_output = proposal.primary;
         self.displays.preview = Some(p);
         self.displays.listed = None;
-        self.displays.sequence = self.displays.sequence.checked_add(1)?;
+        self.displays.sequence = sequence;
         Some(format!("preview {}", self.displays.sequence))
     }
     pub(crate) fn display_presented(&mut self) {

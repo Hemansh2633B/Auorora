@@ -142,6 +142,7 @@ impl AppState {
         for out in ids {
             self.area_changed(out);
         }
+        self.reconcile_pointer();
         self.dirty = true;
         Ok(())
     }
