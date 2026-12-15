@@ -555,6 +555,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             if elapsed < 300
             else "activity" if elapsed < 300 + args.activity_seconds else "soak"
         )
+    if args.seconds == 0 or expected_shell == "aurora-gtk-shell":
+        import monitor_decay
+
+        monitor_decay.run(
+            apps["system-monitor"].pid, out, choose_task, click, key, wait, named
+        )
     for p in apps.values():
         stop(p)
     supervisor.terminate()
