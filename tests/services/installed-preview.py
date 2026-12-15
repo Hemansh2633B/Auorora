@@ -58,7 +58,7 @@ def run_driver(path,argv,env,timeout):
 with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as cleanup:
     root=Path(work); bindir=root/'bin'; bindir.mkdir(); run=root/'runtime';run.mkdir(mode=0o700); home=root/'home';home.mkdir()
     for name in ('bash','env','sh','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
-                 'xkbcomp','dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
+                 'gio','xkbcomp','dbus-daemon','gdbus','xdg-open','pactl','xdpyinfo','Xwayland','xwayland-satellite','aurora-settings'):
         if exe:=shutil.which(name): (bindir/name).symlink_to(exe)
     assert not shutil.which('python3',path=str(bindir))
     env=dict(os.environ,PATH=str(bindir),HOME=str(home),XDG_RUNTIME_DIR=str(run),XDG_DATA_DIRS='/usr/share',
@@ -109,6 +109,12 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     require('org.freedesktop.impl.portal.desktop.aurora','/usr/libexec/aurora-portal')
     front='org.freedesktop.portal.Desktop'
     assert 'uint32' in call(front,'/org/freedesktop/portal/desktop','org.freedesktop.portal.Settings.Read','org.freedesktop.appearance','color-scheme')
+    if not Path('/dev/fuse').exists():
+        documents='org.freedesktop.portal.Documents'
+        denied=sp.run(['/usr/bin/gdbus','call','--session','--timeout','8','--dest',documents,'--object-path','/org/freedesktop/portal/documents','--method',documents+'.GetMountPoint'],env=client,capture_output=True,text=True,timeout=12)
+        assert denied.returncode and not (runtime/'doc').is_mount(), 'no-FUSE test must not claim a mounted document grant'
+        print('No /dev/fuse: Settings.Read worked; document export unavailable as expected')
+    info=sp.check_output(['/usr/bin/aurora-session-info'],env=client,text=True);assert 'backend=winit enabled_outputs=1' in info and 'org.freedesktop.Notifications: owned' in info,info
     # Driver input targets the host Xvfb, not the nested Xwayland display.
     harness=Path(__file__).resolve().parent
     gui=dict(client,AURORA_TEST_NESTED_PORTAL='1',AURORA_PORTAL_TEST_BACKEND='/usr/libexec/aurora-portal')

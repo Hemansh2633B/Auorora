@@ -38,6 +38,10 @@ fn tab(n: &gtk::Notebook, cwd: PathBuf) {
     term.grab_focus();
     let status = label.clone();
     term.connect_child_exited(move |_, code| status.set_text(&format!("Exited ({code})")));
+    spawn(&term, label, cwd);
+}
+fn spawn(term: &vte4::Terminal, label: gtk::Label, cwd: PathBuf) {
+    label.set_text("Shell");
     let weak = term.downgrade();
     glib::spawn_future_local(async move {
         let shell = gio::spawn_blocking(|| {
@@ -93,6 +97,7 @@ fn main() -> glib::ExitCode {
         for (name, text, keys) in [
             ("new", "New tab", vec!["<Control><Shift>t"]),
             ("close", "Close tab", vec!["<Control><Shift>w"]),
+            ("restart", "Restart exited shell", vec!["<Control><Shift>r"]),
             ("copy", "Copy", vec!["<Control><Shift>c"]),
             ("paste", "Paste", vec!["<Control><Shift>v"]),
             ("larger", "Larger text", vec!["<Control>plus"]),
@@ -102,7 +107,24 @@ fn main() -> glib::ExitCode {
             aurora_ui::action(&w, name, &keys, move || {
                 let t = current(&pages);
                 match name {
-                    "new" => tab(&pages, glib::home_dir()),
+                    "new" => tab(
+                        &pages,
+                        t.as_ref()
+                            .and_then(|t| t.current_directory_uri())
+                            .and_then(|u| gio::File::for_uri(&u).path())
+                            .unwrap_or_else(glib::home_dir),
+                    ),
+                    "restart" => {
+                        if let Some(t) = t {
+                            if let Some(l) = pages.tab_label(&t).and_downcast::<gtk::Label>() {
+                                if l.text().starts_with("Exited (")
+                                    || l.text().starts_with("Shell unavailable:")
+                                {
+                                    spawn(&t, l, glib::home_dir())
+                                }
+                            }
+                        }
+                    }
                     "close" => {
                         if pages.n_pages() > 0 {
                             pages.remove_page(pages.current_page());
@@ -140,6 +162,9 @@ fn main() -> glib::ExitCode {
         let pages = n.clone();
         search.connect_activate(move |s| {
             if let Some(t) = current(&pages) {
+                if s.text().len() > 4096 {
+                    return;
+                }
                 let pattern = glib::Regex::escape_string(s.text());
                 if let Ok(re) = vte4::Regex::for_search(&pattern, 0x400) {
                     t.search_set_regex(Some(&re), 0);

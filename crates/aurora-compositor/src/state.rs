@@ -184,6 +184,14 @@ impl AppState {
             )
         })
     }
+    pub(crate) fn session_info(&self) -> String {
+        format!(
+            "backend={} enabled_outputs={} workspace={}",
+            if self.native { "drm" } else { "winit" },
+            self.topology.iter().count(),
+            self.active_workspace()
+        )
+    }
     pub fn active_workspace(&self) -> u8 {
         self.windows.active().0
     }

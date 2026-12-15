@@ -40,6 +40,13 @@ jobs:
           test ! -e /usr/libexec/aurora-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
           dnf remove -y aurora-desktop
+          for app in files terminal system-monitor; do
+            dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-"$app"-0*.rpm
+            test -x "/usr/bin/aurora-$app"
+            test ! -e /usr/bin/aurora-compositor
+            dnf remove -y "aurora-desktop-$app"
+            test ! -e "/usr/bin/aurora-$app"
+          done
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
           mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}

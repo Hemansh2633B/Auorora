@@ -1,3 +1,4 @@
+mod manager;
 mod transfer;
 use gtk::{gio, glib, prelude::*};
 use std::{
@@ -55,6 +56,38 @@ struct View {
     marks: RefCell<Vec<String>>,
     volume: gio::VolumeMonitor,
 }
+async fn enumerate(
+    file: &gio::File,
+    generation: &Cell<u64>,
+    expected: u64,
+) -> Result<Vec<Item>, glib::Error> {
+    let attrs="standard::name,standard::display-name,standard::type,standard::is-symlink,standard::size,standard::is-hidden";
+    let en = file
+        .enumerate_children_future(
+            attrs,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT,
+        )
+        .await?;
+    let mut found = vec![];
+    while generation.get() == expected && found.len() < 32768 {
+        let batch = en.next_files_future(128, glib::Priority::DEFAULT).await?;
+        if batch.is_empty() {
+            break;
+        }
+        for info in batch {
+            found.push(Item {
+                file: en.child(&info),
+                name: info.display_name().into(),
+                dir: info.file_type() == gio::FileType::Directory,
+                link: info.is_symlink(),
+                hidden: info.is_hidden(),
+                bytes: info.size(),
+            })
+        }
+    }
+    Ok(found)
+}
 impl View {
     fn go(self: &Rc<Self>, file: gio::File, remember: bool) {
         if !file.is_native() {
@@ -104,7 +137,7 @@ impl View {
         self.generation.set(gen);
         let view = self.clone();
         glib::spawn_future_local(async move {
-            let result=async{let en=file.enumerate_children_future("standard::name,standard::display-name,standard::type,standard::is-symlink,standard::size,standard::is-hidden",gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,glib::Priority::DEFAULT).await?;let mut found=vec![];while gen==view.generation.get(){let batch=en.next_files_future(128,glib::Priority::DEFAULT).await?;if batch.is_empty(){break}for i in batch{found.push(Item{file:en.child(&i),name:i.display_name().into(),dir:i.file_type()==gio::FileType::Directory,link:i.is_symlink(),hidden:i.is_hidden(),bytes:i.size()});}if found.len()>=32768{break}}Ok::<_,glib::Error>(found)}.await;
+            let result = enumerate(&file, &view.generation, gen).await;
             if gen == view.generation.get() {
                 match result {
                     Ok(items) => {
@@ -833,7 +866,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
 }
 fn main() -> glib::ExitCode {
     let app = aurora_ui::application("org.aurora.Files", gio::ApplicationFlags::HANDLES_OPEN);
-    app.connect_startup(file_manager);
+    app.connect_startup(manager::file_manager);
     app.connect_activate(|a| {
         if let Some(w) = a.active_window() {
             w.present()
@@ -849,77 +882,42 @@ fn main() -> glib::ExitCode {
     app.run()
 }
 
-fn file_manager(app: &gtk::Application) {
-    const NAME: &str = "org.freedesktop.FileManager1";
-    let Some(bus) = app.dbus_connection() else {
-        return;
-    };
-    let xml = gio::DBusNodeInfo::for_xml(include_str!("file-manager.xml"))
-        .expect("static FileManager1 XML");
-    let weak = app.downgrade();
-    let result = bus
-        .register_object("/org/freedesktop/FileManager1", &xml.interfaces()[0])
-        .method_call(move |_, _, _, _, method, args, inv| {
-            let Some(app) = weak.upgrade() else { return };
-            if args.size() > 32768 {
-                inv.return_dbus_error(
-                    "org.freedesktop.DBus.Error.LimitsExceeded",
-                    "Request too large",
-                );
-                return;
-            }
-            let Some((uris, _)) = args.get::<(Vec<String>, String)>() else {
-                inv.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Expected URIs");
-                return;
-            };
-            let mut groups = std::collections::BTreeMap::<PathBuf, Vec<gio::File>>::new();
-            for uri in uris {
-                let f = gio::File::for_uri(&uri);
-                let Some(p) = f.path().filter(|p| p.is_absolute()) else {
-                    inv.return_dbus_error(
-                        "org.freedesktop.DBus.Error.InvalidArgs",
-                        "Local URI required",
-                    );
-                    return;
-                };
-                let folder = if method == "ShowItems" {
-                    p.parent().unwrap_or(&p).to_owned()
-                } else {
-                    p
-                };
-                groups.entry(folder).or_default().push(f);
-            }
-            if groups.len() > 8 || app.windows().len() + groups.len() > 16 {
-                inv.return_dbus_error(
-                    "org.freedesktop.DBus.Error.LimitsExceeded",
-                    "Too many windows",
-                );
-                return;
-            }
-            for (p, items) in groups {
-                open_at(
-                    &app,
-                    gio::File::for_path(p),
-                    if method == "ShowItems" { items } else { vec![] },
-                );
-            }
-            inv.return_value(None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn enumerate_local_fixture() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("fixture");
+        std::fs::create_dir(&dir).unwrap();
+        let f = gio::File::for_path(&dir);
+        let ctx = glib::MainContext::new();
+        let g = Cell::new(1);
+        ctx.with_thread_default(|| {
+            ctx.block_on(async {
+                assert!(enumerate(&f, &g, 1).await.unwrap().is_empty());
+                for i in 0..1024 {
+                    std::fs::write(dir.join(format!("{i}.txt")), b"x").unwrap()
+                }
+                std::fs::write(dir.join(".雪"), b"hi").unwrap();
+                symlink("/missing", dir.join("dangling")).unwrap();
+                let found = enumerate(&f, &g, 1).await.unwrap();
+                assert_eq!(found.len(), 1026);
+                assert!(found
+                    .iter()
+                    .any(|i| i.name == ".雪" && i.hidden && i.bytes == 2));
+                assert!(found.iter().any(|i| i.link && !i.dir));
+                assert!(enumerate(&f, &g, 0).await.unwrap().is_empty());
+                std::fs::remove_file(dir.join("0.txt")).unwrap();
+                assert!(enumerate(&f.child("0.txt"), &g, 1).await.is_err());
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0)).unwrap();
+                if !rustix::process::getuid().is_root() {
+                    assert!(enumerate(&f, &g, 1).await.is_err())
+                }
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            })
         })
-        .build();
-    if let Ok(reg) = result {
-        let owner = gio::bus_own_name_on_connection(
-            &bus,
-            NAME,
-            gio::BusNameOwnerFlags::DO_NOT_QUEUE,
-            |_, _| {},
-            |_, _| {},
-        );
-        let owned = RefCell::new(Some((reg, owner)));
-        app.connect_shutdown(move |_| {
-            if let Some((reg, id)) = owned.take() {
-                gio::bus_unown_name(id);
-                let _ = bus.unregister_object(reg);
-            }
-        });
+        .unwrap();
     }
 }

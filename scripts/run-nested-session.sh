@@ -26,6 +26,14 @@ cleanup(){
     kill -TERM "$session_bus" 2>/dev/null || :; wait "$session_bus" || :
     if mountpoint -q "$work/doc"; then fusermount3 -uz "$work/doc" || :; fi
   fi
+  # Optional explicit destination, outside the temporary runtime. No profile,
+  # clipboard, terminal contents, authority files or sockets are copied.
+  if [[ -n ${AURORA_PREVIEW_LOG_DIR:-} ]]; then
+    mkdir -p -- "$AURORA_PREVIEW_LOG_DIR"
+    for f in compositor shell notifications portal portal-frontend; do
+      if [[ -f $work/$f.log ]]; then cp -- "$work/$f.log" "$AURORA_PREVIEW_LOG_DIR/$f.log"; fi
+    done
+  fi
   rm -rf --one-file-system -- "$work"
 }
 trap cleanup EXIT

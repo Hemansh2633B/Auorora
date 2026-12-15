@@ -15,7 +15,14 @@ permissions:
 
 jobs:
   rust:
-    name: Wayland applications and 30-minute soak
+    strategy:
+      fail-fast: false
+      matrix:
+        seconds: [0, 1800]
+    name: Wayland suite (${{ matrix.seconds }}s)
+    concurrency:
+      group: suite-${{ github.ref }}-${{ matrix.seconds }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
@@ -45,13 +52,22 @@ jobs:
         run: cargo build --workspace --no-default-features --locked
       - name: Exercise applications and capture rendered windows
         run: |
-          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds 1800 > /tmp/apps.log 2>&1; then
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds ${{ matrix.seconds }} > /tmp/apps.log 2>&1; then
             tail -100 /tmp/apps.log
             detail=$(tail -c 3600 /tmp/apps.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
+      - name: Publish files visual review thumbnail
+        if: always() && matrix.seconds == 0
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"
+      - name: Publish terminal visual review thumbnail
+        if: always() && matrix.seconds == 0
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/terminal.png"
+      - name: Publish system-monitor visual review thumbnail
+        if: always() && matrix.seconds == 0
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-applications
+          name: native-applications-${{ matrix.seconds }}
           path: ${{ runner.temp }}/suite/
           if-no-files-found: error

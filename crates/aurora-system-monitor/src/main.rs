@@ -86,6 +86,8 @@ fn window(app: &gtk::Application) {
     }
     order.set_active(Some(0));
     tools.append(&order);
+    let mine = gtk::CheckButton::with_label("My processes");
+    tools.append(&mine);
     let list = gtk::ListBox::new();
     body.append(
         &gtk::ScrolledWindow::builder()
@@ -97,6 +99,25 @@ fn window(app: &gtk::Application) {
     notice.set_wrap(true);
     body.append(&notice);
     let rows = Rc::new(RefCell::new(Vec::<Proc>::new()));
+    let detail = gtk::Button::with_label("Details");
+    tools.append(&detail);
+    let (targets, table, label) = (rows.clone(), list.clone(), notice.clone());
+    detail.connect_clicked(move |_| {
+        if let Some(p) = table
+            .selected_row()
+            .and_then(|r| targets.borrow().get(r.index() as usize).cloned())
+        {
+            label.set_text(&format!(
+                "{} · PID {} · UID {} · state {} · start {:.1} s after boot · RSS {} KiB",
+                p.name,
+                p.pid,
+                p.uid,
+                p.state,
+                p.start as f64 / rustix::param::clock_ticks_per_second() as f64,
+                p.rss / 1024
+            ));
+        }
+    });
     for (title, force) in [("Terminate", false), ("Force terminate", true)] {
         let b = gtk::Button::with_label(title);
         tools.append(&b);
@@ -174,8 +195,10 @@ fn window(app: &gtk::Application) {
                         .map(|p| (p.pid, p.start))
                 });
                 let q = search.text().to_lowercase();
-                s.processes
-                    .retain(|p| p.name.to_lowercase().contains(&q) || p.pid.to_string() == q);
+                s.processes.retain(|p| {
+                    (!mine.is_active() || p.uid == rustix::process::getuid().as_raw())
+                        && (p.name.to_lowercase().contains(&q) || p.pid.to_string() == q)
+                });
                 match order.active() {
                     Some(1) => s.processes.sort_by_key(|p| std::cmp::Reverse(p.rss)),
                     Some(2) => s.processes.sort_by_key(|p| p.pid),

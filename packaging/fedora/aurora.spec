@@ -14,7 +14,7 @@ BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pk
 %if %{with native}
 BuildRequires:  pkgconfig(libdrm) pkgconfig(gbm) pkgconfig(libinput) pkgconfig(libudev) pkgconfig(libseat)
 %endif
-Requires:       bash mesa-libEGL libxkbcommon libxkbcommon-x11 xkeyboard-config
+Requires:       bash /usr/bin/gio mesa-libEGL libxkbcommon libxkbcommon-x11 xkeyboard-config
 
 %description
 A nested Wayland desktop preview and optional experimental single-card DRM backend.
@@ -91,6 +91,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
 install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
 install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop
 install -Dm755 target/release/aurora-terminal %{buildroot}%{_bindir}/aurora-terminal
@@ -140,6 +141,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %license LICENSE crates/aurora-shell/NOTICE
 %license %{_licensedir}/%{name}/vendor
 %doc README.md docs
+%{_bindir}/aurora-session-info
 %{_bindir}/aurora-compositor
 %{_bindir}/aurora-shell
 %{_bindir}/aurora-nested-session

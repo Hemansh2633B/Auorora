@@ -14,6 +14,7 @@ pub struct App {
     pub description: String,
     pub search: String,
     argv: Vec<String>,
+    entry: PathBuf,
     cwd: Option<PathBuf>,
 }
 fn unescape(s: &str) -> Option<String> {
@@ -196,6 +197,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         name,
         description: desc,
         argv,
+        entry: path.to_owned(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
@@ -267,7 +269,14 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
 }
 impl App {
     pub fn launch(&self) -> std::io::Result<Child> {
-        let mut cmd = Command::new(&self.argv[0]);
+        if !executable(&self.argv[0]) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Desktop entry program unavailable",
+            ));
+        }
+        let mut cmd = Command::new("/usr/bin/gio");
+        cmd.arg("launch").arg(&self.entry);
         // Never accidentally launch an X11 client on Winit's *host* display.
         cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");
         if let (Some(runtime), Ok(socket)) =
@@ -286,7 +295,7 @@ impl App {
                 }
             }
         }
-        cmd.args(&self.argv[1..]);
+
         if let Some(dir) = self.cwd.clone().or_else(|| {
             env::var_os("HOME")
                 .map(PathBuf::from)

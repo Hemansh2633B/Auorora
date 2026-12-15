@@ -85,6 +85,11 @@ impl Control {
                     let Ok(cmd) = std::str::from_utf8(&buf[..n]) else {
                         continue;
                     };
+                    if cmd == "2 info" {
+                        let info = state.session_info();
+                        let _ = sock.send_to(info.as_bytes(), peer);
+                        continue;
+                    }
                     let mut sub = sub.borrow_mut();
                     if matches!(cmd, "1 hello" | "2 hello") {
                         sub.v2 = cmd == "2 hello";
