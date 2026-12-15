@@ -63,6 +63,70 @@ fn parse_inventory(text: &str) -> Option<(bool, Vec<Output>)> {
     }
     Some((native, outputs))
 }
+/// Stage a saved layout only after validating all rows against today's modes.
+/// The compositor independently repeats validation before any live mutation.
+fn restore_rows(live: &[Output], primary: &str, body: &str) -> Result<Vec<Output>, &'static str> {
+    use aurora_core::{
+        display_plan::{plan, Timings},
+        native::Connector,
+        output::Orientation,
+    };
+    if !body
+        .lines()
+        .all(|l| l.split_ascii_whitespace().count() == 7)
+    {
+        return Err("invalid saved row");
+    }
+    let (_, saved) = parse_inventory(&format!("winit\n{body}")).ok_or("invalid layout")?;
+    let mut rows = live.to_vec();
+    let mut inventory = Timings::new();
+    let mut targets = Vec::new();
+    for r in &mut rows {
+        let mut timings = Vec::new();
+        for m in &r.modes {
+            let (size, refresh) = m.split_once('@').ok_or("invalid timing")?;
+            let (w, h) = size.split_once('x').ok_or("invalid size")?;
+            timings.push((
+                w.parse().map_err(|_| "width")?,
+                h.parse().map_err(|_| "height")?,
+                refresh.parse().map_err(|_| "refresh")?,
+            ));
+        }
+        inventory.insert(r.name.clone(), timings);
+        let o = saved
+            .iter()
+            .find(|o| o.name == r.name)
+            .ok_or("connector set changed")?;
+        let i = r
+            .modes
+            .iter()
+            .position(|m| m == &o.modes[0])
+            .ok_or("mode is no longer available")?;
+        r.modes.swap(0, i);
+        (r.on, r.scale, r.rotation, r.x, r.y) = (o.on, o.scale, o.rotation, o.x, o.y);
+        let (size, refresh) = r.modes[0].split_once('@').ok_or("invalid timing")?;
+        targets.push(Connector {
+            name: r.name.clone(),
+            enabled: r.on,
+            mode: size.into(),
+            refresh_mhz: Some(refresh.parse().map_err(|_| "refresh")?),
+            scale: r.scale.try_into().map_err(|_| "scale")?,
+            x: Some(r.x),
+            y: Some(r.y),
+            transform: match ROTATIONS[r.rotation as usize] {
+                "Right" => Orientation::Right,
+                "Left" => Orientation::Left,
+                "Inverted" => Orientation::Inverted,
+                _ => Orientation::Normal,
+            },
+        });
+    }
+    if saved.len() != live.len() {
+        return Err("connector set changed");
+    }
+    plan(0, 0, &inventory, &targets, primary)?;
+    Ok(rows)
+}
 struct Editor {
     generation: Cell<u64>,
     native: Cell<bool>,
@@ -161,28 +225,7 @@ impl Editor {
     fn load_layout(&self) -> Result<(), String> {
         let record = kept::read().map_err(|e| e.to_string())?;
         let (primary, body) = record.split_once('\n').ok_or("missing layout")?;
-        let (_, saved) = parse_inventory(&format!("winit\n{body}")).ok_or("invalid layout")?;
-        let mut rows = self.outputs.borrow().clone();
-        if rows.len() != saved.len() || !saved.iter().any(|r| r.name == primary && r.on) {
-            return Err("connector set or primary has changed".into());
-        }
-        for r in &mut rows {
-            let old = saved
-                .iter()
-                .find(|o| o.name == r.name)
-                .ok_or("connector set changed")?;
-            let index = r
-                .modes
-                .iter()
-                .position(|m| m == &old.modes[0])
-                .ok_or("mode is no longer available")?;
-            r.modes.swap(0, index);
-            r.on = old.on;
-            r.scale = old.scale;
-            r.rotation = old.rotation;
-            r.x = old.x;
-            r.y = old.y;
-        }
+        let rows = restore_rows(&self.outputs.borrow(), primary, body)?;
         self.primary.set_active(
             rows.iter()
                 .position(|r| r.name == primary)
@@ -501,6 +544,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn invalid_record_or_new_connector_timings_never_partially_stage() {
+        let record = "A 1 640x480@60000 1 0 0 Normal\nB 1 640x480@60000 1 640 0 Normal";
+        let (_, live) = parse_inventory(&format!("winit\n{record}")).unwrap();
+        assert!(restore_rows(&live, "A", record).is_ok());
+        for bad in [
+            record.replace(" 640 0", " 10 0"),
+            record.replace("B 1", "A 1"),
+            record.replace("1 640 0", "5 640 0"),
+            format!("{record} extra"),
+        ] {
+            assert!(restore_rows(&live, "A", &bad).is_err());
+        }
+        let mut reconnected = live;
+        reconnected[1].modes = vec!["640x480@59940".into()];
+        assert!(restore_rows(&reconnected, "A", record).is_err());
+        assert_eq!(reconnected[1].modes[0], "640x480@59940");
+    }
     #[test]
     fn inventory() {
         let (native, rows) =

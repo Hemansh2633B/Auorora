@@ -344,6 +344,7 @@ dependencies = [
 name = "aurora-display-editor"
 version = "0.5.0-dev.1"
 dependencies = [
+ "aurora-core",
  "aurora-ui",
  "gtk4",
 ]

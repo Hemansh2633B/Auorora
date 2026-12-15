@@ -173,6 +173,7 @@ jobs:
             if [[ $variant != default ]]; then opts=(-s '-screen 0 1280x800x24 -noreset -nolisten tcp'); fi
             if [[ $variant == calibrated || $variant == xtest ]]; then driver=(/tmp/xvfb-host.sh); fi
             runuser -u aurora-test -- xvfb-run -a "${opts[@]}" env AURORA_REVIEW_DIR="$dir" AURORA_TEST_DOMAIN=/tmp/exec-domain AURORA_REPLAY_PROBE=1 AURORA_GTK_SHELL=1 "${driver[@]}" >"/tmp/$variant.log" 2>&1 || tail -c 1200 "/tmp/$variant.log"
+            if [[ $variant == xtest ]]; then python3 -c 'import json,sys,re; d=json.load(open(sys.argv[1])); assert len(d["probe_colors"])==2 and min(d["probe_colors"])>4 and re.search(r"panel_keyboard=[1-9]",d["state"]),d' "$dir/probe.json"; fi
             detail=$(cat "$dir"/{geometry.json,probe.json,synthetic-chord.txt,host-before.txt,host-after.txt} 2>/dev/null | head -c 3400) || :
             echo "::notice title=RPM replay $variant::${detail//$'\n'/'%0A'}"
           done
@@ -183,7 +184,7 @@ jobs:
           dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo
           install -m755 tests/services/xvfb-host.sh /tmp/
 
-          install -m644 tests/apps/{shell_review,host_frame}.py tests/services/installed-gtk-shell.py /tmp/
+          install -m644 tests/apps/{shell_review,host_frame}.py tests/services/{installed-gtk-shell,panel_chord}.py /tmp/
           install -d -o aurora-test -m700 /tmp/installed-review
           cd /tmp
           if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -noreset -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR=/tmp/installed-review AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /tmp/xvfb-host.sh >/tmp/gtk-shell.log 2>&1; then

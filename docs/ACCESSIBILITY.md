@@ -11,3 +11,5 @@ GTK Settings binds visible field labels to widgets and names editable controls. 
 ## 0.5 development
 
 The [GTK panel and chooser](GTK4_SHELL.md) are staged; the [AT-SPI contract and manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md) specify separate automated, keyboard-only and listening gates.
+
+The GTK panel window name includes the connector, e.g. “Aurora panel · aurora-1”. Applications remains the first named interactive control. Automated tests match live shell PID, showing state, output name and keyboard focus rather than counting stale windows after a restart. [Automated versus human qualification](QUALIFICATION_0.5.md).

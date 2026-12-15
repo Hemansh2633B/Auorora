@@ -10,7 +10,7 @@ def panel_chord():
     x.XOpenDisplay.argtypes = [C.c_char_p]
     x.XOpenDisplay.restype = ptr
     x.XKeysymToKeycode.argtypes = [ptr, C.c_ulong]
-    x.XKeysymToKeycode.restype = C.c_uint
+    x.XKeysymToKeycode.restype = C.c_ubyte
     x.XkbKeycodeToKeysym.argtypes = [ptr, C.c_uint, C.c_int, C.c_int]
     x.XkbKeycodeToKeysym.restype = C.c_ulong
     x.XSync.argtypes = [ptr, C.c_int]

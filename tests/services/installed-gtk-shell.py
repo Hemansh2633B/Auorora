@@ -72,17 +72,12 @@ def descendants(pid):
 
 def x(*args):
     if args == ("key", "--clearmodifiers", "Super_L+F10"):
-        with (Path(os.environ["AURORA_REVIEW_DIR"]) / "synthetic-chord.txt").open(
-            "w"
-        ) as trace:
-            sp.run(
-                ["/usr/bin/xdotool", *args],
-                check=True,
-                timeout=5,
-                env=dict(os.environ, DEBUG="1"),
-                stdout=trace,
-                stderr=trace,
-            )
+        # Fedora's symbolic injection left panel_keyboard=0 on the same RPM
+        # and keymap for which XTEST physical Super/F10 set it to the active
+        # output. No Wayland control command, widget activation or retry.
+        from panel_chord import panel_chord
+
+        panel_chord()
     else:
         sp.run(["/usr/bin/xdotool", *args], check=True, timeout=5)
 

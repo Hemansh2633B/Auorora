@@ -217,6 +217,16 @@ with tempfile.TemporaryDirectory(
         pass
     else:
         raise AssertionError("common domain admits Python")
+    # dconf-service is a host preference writer, not an installed Aurora
+    # component. This private activation domain deliberately does not grant it.
+    writer = Path("/usr/libexec/dconf-service")
+    if writer.exists():
+        try:
+            sp.run([writer], timeout=2)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("isolated domain admits dconf writer")
     config = root / "session.toml"
     gtk_shell = os.environ.get("AURORA_GTK_SHELL") == "1"
     config.write_text(
@@ -301,10 +311,7 @@ with tempfile.TemporaryDirectory(
         "color-scheme",
     )
     if gtk_shell:
-        assert any(
-            executable(p) == Path("/usr/bin/aurora-gtk-shell")
-            for p in child_pids(preview.pid)
-        ) or until(
+        until(
             lambda: any(
                 executable(p) == Path("/usr/bin/aurora-gtk-shell")
                 for p in child_pids(preview.pid)

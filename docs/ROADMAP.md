@@ -249,3 +249,5 @@ These features may be reconsidered through an architecture decision, but they ar
 ## 0.5 development
 
 0.5 work in progress: staged GTK shell and complete virtual topology previews. Release gates still include device-wide KMS ownership, manual Orca and physical recovery. See [transaction boundaries](MULTI_OUTPUT_TRANSACTIONS.md).
+
+0.5 promotion tracks the [candidate qualification ledger](QUALIFICATION_0.5.md). A future card-scoped KMS owner is a [separate design](KMS_CARD_OWNER_DESIGN.md), not a deliverable implied by the nested editor.
