@@ -80,6 +80,7 @@ jobs:
         run: |
           dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
+          cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
           install -m644 tests/services/{installed-preview,session-actions,history-runtime,portal-client}.py /tmp/
           # The container has no boot-time tmpfiles service. Create the host
           # socket directory exactly as on a Fedora graphical boot.

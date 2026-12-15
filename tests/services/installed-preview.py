@@ -1,7 +1,10 @@
 """Fedora installed-only preview gate. This Python harness is *not* in the component PATH."""
 from contextlib import ExitStack
 from pathlib import Path
-import json
+import ctypes
+import multiprocessing
+import runpy
+import sys
 import os
 import re
 import shutil
@@ -42,6 +45,16 @@ def child_pids(pid):
     except FileNotFoundError:return []
     return kids+[n for k in kids for n in child_pids(k)]
 
+def run_driver(path,argv,env,timeout):
+    # Fork before importing GI. The observer is not a session child. Its
+    # inherited interpreter can drive AT-SPI; no interpreter can be exec'd.
+    def drive():
+        os.environ.clear();os.environ.update(env);sys.argv=[str(path),*argv]
+        runpy.run_path(str(path),run_name='__main__')
+    p=multiprocessing.get_context('fork').Process(target=drive);p.start();p.join(timeout)
+    if p.is_alive():p.kill();p.join();raise TimeoutError(path)
+    assert p.exitcode==0,(path,p.exitcode)
+
 with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as cleanup:
     root=Path(work); bindir=root/'bin'; bindir.mkdir(); run=root/'runtime';run.mkdir(mode=0o700); home=root/'home';home.mkdir()
     for name in ('bash','env','sh','dirname','stat','mktemp','mkdir','realpath','sleep','cat','rm','mountpoint','fusermount3',
@@ -63,6 +76,17 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     assert sp.run([*domain,'/usr/bin/python3','-V']).returncode==126, 'absolute interpreter admitted'
     probe=root/'shebang';probe.write_text('#!/usr/bin/python3\nraise SystemExit(42)\n');probe.chmod(0o700)
     assert sp.run([*domain[:-1],probe,'--',probe]).returncode==126, 'absolute Python shebang ran'
+    # Enter ONE Landlock hierarchy before forking either the frontend or its
+    # clients. A frontend in a child domain cannot inspect an ancestor/sibling
+    # caller's procfs root for app identification, even with the same UID.
+    allowed.extend(map(Path,('/usr/bin/notify-send','/usr/bin/xdotool')))
+    lib=ctypes.CDLL(os.environ['AURORA_TEST_DOMAIN']+'.so');enter=lib.enter_domain
+    enter.argtypes=[ctypes.c_int,ctypes.POINTER(ctypes.c_char_p)];enter.restype=None
+    enter(len(allowed),(ctypes.c_char_p*len(allowed))(*map(os.fsencode,allowed)))
+    domain=[] # inherited on every fork/exec, never nest a sibling domain
+    try:sp.run(['/usr/bin/python3','-V'])
+    except PermissionError:pass
+    else:raise AssertionError('common domain admits Python')
     config=root/'session.toml';config.write_text('xwayland=true\n')
     preview=sp.Popen([*domain,'/usr/bin/aurora-integrated-preview','--config',config],cwd=work,env=env,start_new_session=True);cleanup.callback(stop,preview)
     sock=until(lambda:next(run.glob('*/runtime/*/aurora-control-wayland-*'),None),'installed compositor',45); runtime=sock.parent
@@ -88,7 +112,7 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     # Driver input targets the host Xvfb, not the nested Xwayland display.
     harness=Path(__file__).resolve().parent
     gui=dict(client,AURORA_TEST_NESTED_PORTAL='1',AURORA_PORTAL_TEST_BACKEND='/usr/libexec/aurora-portal')
-    sp.run(['/usr/bin/python3',harness/'portal-client.py'],env=gui,check=True,timeout=120)
+    run_driver(harness/'portal-client.py',[],gui,120)
     clients=[]
     for exe,busname in [('/usr/bin/aurora-settings','org.aurora.Settings'),('/usr/libexec/aurora/aurora-clipboard','org.aurora.ClipboardHistory')]:
         proc=sp.Popen([*domain,exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
@@ -111,12 +135,13 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     for proc in clients:stop(proc)
     # These are test drivers, not session children. Only the drivers may run
     # Python; each GUI program they start enters the same restricted domain.
-    driver=dict(xclient,GTK_A11Y='atspi',GSETTINGS_BACKEND='memory',
-                AURORA_TEST_EXEC_PREFIX=json.dumps([str(i) for i in domain]))
-    sp.run(['/usr/bin/python3',harness/'session-actions.py'],env=dict(driver,
-        DBUS_SYSTEM_BUS_ADDRESS=client['DBUS_SESSION_BUS_ADDRESS'],TEST_SETTINGS_BIN='/usr/bin/aurora-settings'),check=True,timeout=90)
-    sp.run(['/usr/bin/python3',harness/'history-runtime.py','/usr/libexec/aurora/aurora-clipboard'],
-        env=dict(driver,GDK_BACKEND='x11',AURORA_TEST_XDOTOOL='/usr/bin/xdotool'),check=True,timeout=75)
+    driver=dict(xclient,GTK_A11Y='atspi',GSETTINGS_BACKEND='memory')
+    run_driver(harness/'session-actions.py',[],dict(driver,
+        DBUS_SYSTEM_BUS_ADDRESS=client['DBUS_SESSION_BUS_ADDRESS'],TEST_SETTINGS_BIN='/usr/bin/aurora-settings'),90)
+    run_driver(harness/'history-runtime.py',['/usr/libexec/aurora/aurora-clipboard'],dict(driver,
+        GDK_BACKEND='x11',AURORA_TEST_XDOTOOL='/usr/bin/xdotool'),75)
+    old=require('org.freedesktop.Notifications','/usr/libexec/aurora-notifications');os.kill(old,signal.SIGKILL)
+    until(lambda:(p:=owner('org.freedesktop.Notifications')) and p!=old,'notification restart')
     preview.terminate();assert preview.wait(timeout=20)==143
     assert not list(run.iterdir()),'private runtime leaked'
 print('Installed GTK4 apps, service activation and shell restart/teardown with interpreter-free component PATH passed')
