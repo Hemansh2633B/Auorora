@@ -1,13 +1,14 @@
 %bcond_without native
-%global upstream 0.3.3-dev.1
+%global upstream 0.4.0-dev.1
 Name:           aurora-desktop
-Version:        0.3.3~dev.1
+Version:        0.4.0~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
 URL:            https://github.com/Hemansh2633B/Auorora
 Source0:        aurora-%{upstream}.tar.gz
 Source1:        aurora-vendor.tar.gz
+BuildRequires:  pkgconfig(vte-2.91-gtk4)
 BuildRequires:  cargo rust gcc pkgconf-pkg-config pkgconfig(gtk4) pkgconfig(gtk4-layer-shell-0)
 BuildRequires:  pkgconfig(wayland-server) pkgconfig(xkbcommon) pkgconfig(egl) pkgconfig(gl) pkgconfig(x11-xcb)
 %if %{with native}
@@ -54,6 +55,24 @@ Requires:       xwayland-satellite xorg-x11-server-Xwayland /usr/bin/xdpyinfo
 %description xwayland
 Rootless X11 compatibility using the existing Wayland window policy.
 
+%package files
+Summary: Browse folders and manage files
+
+%description files
+Browse folders and manage files using a native GTK4 application.
+
+%package terminal
+Summary: Open an interactive shell
+
+%description terminal
+Open an interactive shell using a native GTK4 application.
+
+%package system-monitor
+Summary: Inspect processes and system resources
+
+%description system-monitor
+Inspect processes and system resources using a native GTK4 application.
+
 %prep
 %autosetup -n aurora-%{upstream} -a 1
 mkdir -p .cargo
@@ -72,6 +91,12 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
+install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop
+install -Dm755 target/release/aurora-terminal %{buildroot}%{_bindir}/aurora-terminal
+install -Dm644 crates/aurora-terminal/org.aurora.Terminal.desktop %{buildroot}%{_datadir}/applications/org.aurora.Terminal.desktop
+install -Dm755 target/release/aurora-system-monitor %{buildroot}%{_bindir}/aurora-system-monitor
+install -Dm644 crates/aurora-system-monitor/org.aurora.SystemMonitor.desktop %{buildroot}%{_datadir}/applications/org.aurora.SystemMonitor.desktop
 install -Dm755 target/release/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
@@ -124,6 +149,21 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-native-session
 %endif
 %{_datadir}/aurora/
+
+%files files
+%license LICENSE
+%{_bindir}/aurora-files
+%{_datadir}/applications/org.aurora.Files.desktop
+
+%files terminal
+%license LICENSE
+%{_bindir}/aurora-terminal
+%{_datadir}/applications/org.aurora.Terminal.desktop
+
+%files system-monitor
+%license LICENSE
+%{_bindir}/aurora-system-monitor
+%{_datadir}/applications/org.aurora.SystemMonitor.desktop
 
 %files portal
 %license LICENSE
