@@ -1,3 +1,4 @@
+mod clipboard;
 mod listing;
 mod manager;
 mod transfer;
@@ -53,7 +54,7 @@ struct View {
     icons: gtk::CheckButton,
     size: gtk::CheckButton,
     page: Cell<usize>,
-    clip: RefCell<(bool, Vec<PathBuf>)>,
+    reading_clip: Cell<bool>,
     busy: Cell<bool>,
     cancel: Arc<AtomicBool>,
     both: gtk::CheckButton,
@@ -529,8 +530,10 @@ impl View {
             "copy" | "cut" => {
                 let p: Vec<_> = sel.iter().filter_map(|i| i.file.path()).collect();
                 let n = p.len();
-                v.clip.replace((key == "cut", p));
-                v.status.set_text(&format!("{n} items ready to paste"))
+                match clipboard::write(&v.grid.clipboard(), p, key == "cut") {
+                    Ok(()) => v.status.set_text(&format!("{n} items ready to paste")),
+                    Err(e) => v.status.set_text(&e),
+                }
             }
             "paths" => v.grid.clipboard().set_text(
                 &sel.iter()
@@ -597,24 +600,50 @@ impl View {
                     .join(" · "),
             ),
             "paste" => {
-                let (cut, files) = v.clip.borrow().clone();
-                let Some(dest) = dir.path() else { return };
-                if v.queue.borrow().len() + files.len() > 256 {
-                    v.status.set_text("Transfer queue full");
+                if v.reading_clip.replace(true) {
                     return;
                 }
-                for src in files {
-                    v.queue.borrow_mut().push_back(Job {
-                        src,
-                        dest: dest.clone(),
-                        cut,
-                        both: v.both.is_active(),
-                    });
-                }
-                if cut {
-                    v.clip.borrow_mut().1.clear()
-                }
-                v.start_queue();
+                let Some(dest) = dir.path() else {
+                    v.reading_clip.set(false);
+                    return;
+                };
+                glib::spawn_future_local(async move {
+                    let board = v.grid.clipboard();
+                    let result =
+                        glib::future_with_timeout(Duration::from_secs(4), clipboard::read(&board))
+                            .await;
+                    v.reading_clip.set(false);
+                    let (cut, files) = match result {
+                        Ok(Ok(v)) => v,
+                        Ok(Err(e)) => {
+                            v.status.set_text(&e);
+                            return;
+                        }
+                        Err(_) => {
+                            v.status.set_text("Clipboard read timed out");
+                            return;
+                        }
+                    };
+                    if v.win.upgrade().is_none() {
+                        return;
+                    }
+                    if v.queue.borrow().len() + files.len() > 256 {
+                        v.status.set_text("Transfer queue full");
+                        return;
+                    }
+                    for src in files {
+                        v.queue.borrow_mut().push_back(Job {
+                            src,
+                            dest: dest.clone(),
+                            cut,
+                            both: v.both.is_active(),
+                        });
+                    }
+                    if cut {
+                        clipboard::consume_cut(&board)
+                    }
+                    v.start_queue();
+                });
             }
             _ => {
                 glib::spawn_future_local(async move {
@@ -795,7 +824,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
         icons,
         size,
         page: Default::default(),
-        clip: Default::default(),
+        reading_clip: Default::default(),
         busy: Default::default(),
         cancel: Default::default(),
         both,

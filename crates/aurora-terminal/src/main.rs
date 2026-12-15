@@ -37,7 +37,11 @@ fn tab(n: &gtk::Notebook, cwd: PathBuf) {
     n.set_current_page(Some(i));
     term.grab_focus();
     let status = label.clone();
-    term.connect_child_exited(move |_, code| status.set_text(&format!("Exited ({code})")));
+    term.connect_child_exited(move |_, code| {
+        use std::os::unix::process::ExitStatusExt;
+        let result = std::process::ExitStatus::from_raw(code);
+        status.set_text(&format!("Exited ({result})"))
+    });
     spawn(&term, label, cwd);
 }
 fn spawn(term: &vte4::Terminal, label: gtk::Label, cwd: PathBuf) {
@@ -94,6 +98,7 @@ fn main() -> glib::ExitCode {
         n.set_scrollable(true);
         n.set_vexpand(true);
         body.append(&n);
+        let menu = gio::Menu::new();
         for (name, text, keys) in [
             ("new", "New tab", vec!["<Control><Shift>t"]),
             ("close", "Close tab", vec!["<Control><Shift>w"]),
@@ -102,6 +107,10 @@ fn main() -> glib::ExitCode {
             ("paste", "Paste", vec!["<Control><Shift>v"]),
             ("larger", "Larger text", vec!["<Control>plus"]),
             ("smaller", "Smaller text", vec!["<Control>minus"]),
+            ("compact-history", "Limit scrollback to 1,000 lines", vec![]),
+            ("normal-history", "Limit scrollback to 10,000 lines", vec![]),
+            ("next-match", "Next search match", vec!["F3"]),
+            ("previous-match", "Previous search match", vec!["<Shift>F3"]),
         ] {
             let pages = n.clone();
             aurora_ui::action(&w, name, &keys, move || {
@@ -130,6 +139,25 @@ fn main() -> glib::ExitCode {
                             pages.remove_page(pages.current_page());
                         }
                     }
+                    "compact-history" | "normal-history" => {
+                        if let Some(t) = t {
+                            t.set_scrollback_lines(if name == "compact-history" {
+                                1000
+                            } else {
+                                10000
+                            });
+                        }
+                    }
+                    "next-match" | "previous-match" => {
+                        if let Some(t) = t {
+                            if name == "next-match" {
+                                t.search_find_next();
+                            } else {
+                                t.search_find_previous();
+                            }
+                            t.grab_focus();
+                        }
+                    }
                     "copy" => {
                         if let Some(t) = t {
                             t.copy_clipboard_format(vte4::Format::Text)
@@ -150,12 +178,19 @@ fn main() -> glib::ExitCode {
                     }
                 }
             });
+            menu.append(Some(text), Some(&format!("win.{name}")));
             if matches!(name, "new" | "close") {
                 let b = gtk::Button::with_label(text);
                 b.set_action_name(Some(&format!("win.{name}")));
                 header.pack_start(&b)
             }
         }
+        header.pack_end(
+            &gtk::MenuButton::builder()
+                .label("Actions")
+                .menu_model(&menu)
+                .build(),
+        );
         let search = gtk::SearchEntry::new();
         search.set_placeholder_text(Some("Find in terminal"));
         header.pack_end(&search);
@@ -171,6 +206,12 @@ fn main() -> glib::ExitCode {
                     t.search_set_wrap_around(true);
                     t.search_find_next();
                 }
+            }
+        });
+        let pages = n.clone();
+        search.connect_stop_search(move |_| {
+            if let Some(t) = current(&pages) {
+                t.grab_focus();
             }
         });
         aurora_ui::action(&w, "find", &["<Control><Shift>f"], move || {

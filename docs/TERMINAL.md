@@ -11,3 +11,5 @@ Install `aurora-desktop-terminal` and launch `aurora-terminal`. Each tab has a V
 | Ctrl+Shift+R | Restart an exited or failed shell |
 
 Ctrl+C is PTY interrupt, not Copy. EOF exits the shell; the tab displays exit status instead of a respawn loop. Closing drops the terminal/PTy; independently daemonized jobs are not a supervised application tree. Aurora does not record commands, terminal contents or scrollback. Search is bounded to 4 KiB input. GTK4/VTE, locale, a reachable graphical session and an executable login shell are required. Missing or invalid shells produce a tab error. No custom escape parser, remote shell facility or persistent transcript.
+
+The **Actions** menu also exposes restart, clipboard, text sizing, previous/next search match and per-tab scrollback limits (1,000 or 10,000 lines). **F3 / Shift+F3** step through matches. Escape from the search entry returns focus to the terminal. Changing the scrollback limit can discard older output; no output is written to disk.
