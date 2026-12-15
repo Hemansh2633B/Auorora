@@ -116,6 +116,7 @@ with tempfile.TemporaryDirectory(
         "Xwayland",
         "xwayland-satellite",
         "aurora-settings",
+        "aurora-terminal", "aurora-files", "aurora-system-monitor",
     ):
         if exe := shutil.which(name):
             (bindir / name).symlink_to(exe)
@@ -206,7 +207,8 @@ with tempfile.TemporaryDirectory(
     else:
         raise AssertionError("common domain admits Python")
     config = root / "session.toml"
-    config.write_text("xwayland=true\n")
+    gtk_shell = os.environ.get("AURORA_GTK_SHELL") == "1"
+    config.write_text("[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n")
     preview = sp.Popen(
         [*domain, "/usr/bin/aurora-integrated-preview", "--config", config],
         cwd=work,
@@ -254,6 +256,13 @@ with tempfile.TemporaryDirectory(
         )
 
     until(lambda: (runtime / "bus").is_socket(), "private bus")
+    if gtk_shell:
+        driver = Path(__file__).with_name("installed-gtk-shell.py")
+        run_driver(driver, [str(preview.pid)], client, 90)
+        preview.terminate()
+        assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
+        print("Installed GTK shell discovery, accessibility and supervised restart passed")
+        raise SystemExit(0)
     name = "org.aurora.Settings1"
     assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
 

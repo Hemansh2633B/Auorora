@@ -37,6 +37,7 @@ jobs:
           trap 'echo "::error::Installed transaction failed at shell line $LINENO: $BASH_COMMAND"' ERR
           # Clean base-only installation is a separate transaction from upgrade.
           dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          test -x /usr/bin/aurora-gtk-shell
           test ! -e /usr/libexec/aurora-configd
           test ! -e /usr/libexec/aurora-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
@@ -51,13 +52,13 @@ jobs:
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
           mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
-          git archive --prefix=aurora-0.3.2-dev.1/ 5e3ffcb | gzip -n > "$old/SOURCES/aurora-0.3.2-dev.1.tar.gz"
+          git archive --prefix=aurora-0.4.0-dev.1/ abde154 | gzip -n > "$old/SOURCES/aurora-0.4.0-dev.1.tar.gz"
           # New vendor archive is a superset of the previous lock. Old spec's locked,
           # offline Cargo build fails if the current vendor archive ever lacks one.
           ln /tmp/rpms/SOURCES/aurora-vendor.tar.gz "$old/SOURCES/aurora-vendor.tar.gz"
-          git show 5e3ffcb:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
+          git show abde154:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
           rpmbuild -bb --define "_topdir $old" "$old/SPECS/aurora.spec" >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
-          dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,ui-common}-0*.rpm
+          dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,files,terminal,system-monitor}-0*.rpm
           test ! -e /usr/libexec/aurora-portal
           export XDG_CONFIG_HOME=$(mktemp -d)
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
@@ -101,6 +102,17 @@ jobs:
             detail=$(tail -c 3500 /tmp/preview.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           cat /tmp/preview.log
+      - name: Installed GTK shell accessibility and restart
+        shell: bash
+        run: |
+          dnf install -y python3-pillow
+          install -m644 tests/apps/shell_review.py tests/services/installed-gtk-shell.py /tmp/
+          cd /tmp
+          if ! runuser -u aurora-test -- xvfb-run -a env AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >/tmp/gtk-shell.log 2>&1; then
+            tail -c 3800 /tmp/gtk-shell.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
+          cat /tmp/gtk-shell.log
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-fedora-rpm

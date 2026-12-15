@@ -34,7 +34,7 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     wait(lambda: not named('Switch windows'), 'task chooser dismissed')
     # Verify input actually returns to the pre-existing PTY.
     marker = Path.home() / 'restored'
-    type_text('touch ~/restored'); key('Return')
+    type_text(': > ~/restored'); key('Return')
     wait(marker.exists, 'restored PTY keyboard focus')
     key('Super_L+Shift_L+o'); wait(lambda: len(panels()) == 1, 'removed panel')
     key('Super_L+Shift_L+o'); wait(lambda: len(panels()) == 2, 'recreated panel')
