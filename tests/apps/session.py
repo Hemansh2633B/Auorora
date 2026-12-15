@@ -1,81 +1,402 @@
 """Nested suite contract. Only synthetic files/terminal input on a private Xvfb.
 Run after `cargo build --workspace --no-default-features --locked`, from repository root.
 """
+
 from pathlib import Path
 from contextlib import ExitStack
-import argparse,json,os,shutil,signal,subprocess as sp,tempfile,time
-from PIL import ImageChops,ImageGrab
-parser=argparse.ArgumentParser();parser.add_argument('--output',type=Path,required=True);parser.add_argument('--seconds',type=int,default=0);args=parser.parse_args()
-assert args.seconds in (0,1800);out=args.output.resolve();out.mkdir(parents=True,exist_ok=True)
-bin_dir=Path(os.environ.get('CARGO_TARGET_DIR','target')).resolve()/'debug'
-assert os.environ.get('DISPLAY') and not os.environ.get('WAYLAND_DISPLAY'), 'requires isolated Xvfb'
-def wait(f,what,timeout=12):
-    end=time.monotonic()+timeout
-    while time.monotonic()<end:
-        if r:=f():return r
-        time.sleep(.04)
+import argparse, json, os, subprocess as sp, tempfile, time
+from PIL import ImageChops, ImageGrab
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--seconds", type=int, default=0)
+args = parser.parse_args()
+assert args.seconds in (0, 1800)
+out = args.output.resolve()
+out.mkdir(parents=True, exist_ok=True)
+bin_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug"
+assert os.environ.get("DISPLAY") and not os.environ.get(
+    "WAYLAND_DISPLAY"
+), "requires isolated Xvfb"
+
+
+def wait(f, what, timeout=12):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if r := f():
+            return r
+        time.sleep(0.04)
     raise TimeoutError(what)
+
+
 def stop(p):
     if p.poll() is None:
         p.terminate()
-        try:p.wait(timeout=8)
-        except sp.TimeoutExpired:p.kill();p.wait()
+        try:
+            p.wait(timeout=8)
+        except sp.TimeoutExpired:
+            p.kill()
+            p.wait()
+
+
 def sample(pid):
-    p=Path('/proc',str(pid));f=(p/'stat').read_text().rsplit(')',1)[1].split();return {'pid':pid,'ticks':int(f[11])+int(f[12]),'pss_kib':int(next(l.split()[1] for l in (p/'smaps_rollup').read_text().splitlines() if l.startswith('Pss:'))),'fds':len(list((p/'fd').iterdir()))}
+    p = Path("/proc", str(pid))
+    f = (p / "stat").read_text().rsplit(")", 1)[1].split()
+    return {
+        "pid": pid,
+        "ticks": int(f[11]) + int(f[12]),
+        "pss_kib": int(
+            next(
+                l.split()[1]
+                for l in (p / "smaps_rollup").read_text().splitlines()
+                if l.startswith("Pss:")
+            )
+        ),
+        "fds": len(list((p / "fd").iterdir())),
+    }
+
+
 def descendants(pid):
-    try:kids=list(map(int,Path(f'/proc/{pid}/task/{pid}/children').read_text().split()))
-    except FileNotFoundError:return []
-    return kids+[c for k in kids for c in descendants(k)]
-def key(k):sp.run(['xdotool','key','--clearmodifiers',k],check=True,timeout=4)
-def type_text(s):sp.run(['xdotool','type','--clearmodifiers','--delay','2',s],check=True,timeout=8)
-with tempfile.TemporaryDirectory(prefix='s',dir='/tmp') as t, ExitStack() as cleanup:
-    root=Path(t);home=root/'home';home.mkdir();r=root/'r';r.mkdir(mode=0o700);folder=home/'Documents';folder.mkdir();(folder/'Welcome.txt').write_text('Aurora file-manager fixture\n');(folder/'Pictures').mkdir();(folder/'Notes').mkdir();(folder/'雪.txt').write_text('snow');(folder/'.hidden').touch();(home/'prompt').touch()
-    env=dict(os.environ,CARGO_HOME=os.environ.get('CARGO_HOME',str(Path.home()/'.cargo')),RUSTUP_HOME=os.environ.get('RUSTUP_HOME',str(Path.home()/'.rustup')),CARGO_TARGET_DIR=str(bin_dir.parent),HOME=str(home),SHELL='/bin/bash',LC_ALL='C.UTF-8',XDG_RUNTIME_DIR=str(r),LIBGL_ALWAYS_SOFTWARE='1',GSK_RENDERER='cairo',GTK_A11Y='atspi',DBUS_SYSTEM_BUS_ADDRESS='unix:path='+t+'/nosystem')
-    supervisor=sp.Popen(['scripts/run-integrated-preview.sh'],env=env,start_new_session=True);cleanup.callback(stop,supervisor)
-    sock=wait(lambda:next(r.glob('*/runtime/*/bus'),None),'private bus',100);runtime=sock.parent;way=next(runtime.glob('aurora-control-wayland-*')).name.removeprefix('aurora-control-');env.update(DBUS_SESSION_BUS_ADDRESS='unix:path='+str(sock),WAYLAND_DISPLAY=way,GDK_BACKEND='wayland',XDG_RUNTIME_DIR=str(runtime),XDG_STATE_HOME=str(runtime.parent.parent/'state'),XDG_CONFIG_HOME=str(runtime.parent.parent/'config'),XDG_DATA_HOME=str(runtime.parent.parent/'data'))
-    os.environ.update(env);import pyatspi
+    try:
+        kids = list(
+            map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split())
+        )
+    except FileNotFoundError:
+        return []
+    return kids + [c for k in kids for c in descendants(k)]
+
+
+def key(k):
+    sp.run(["xdotool", "key", "--clearmodifiers", k], check=True, timeout=4)
+
+
+def type_text(s):
+    sp.run(
+        ["xdotool", "type", "--clearmodifiers", "--delay", "2", s],
+        check=True,
+        timeout=8,
+    )
+
+
+with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cleanup:
+    root = Path(t)
+    home = root / "home"
+    home.mkdir()
+    r = root / "r"
+    r.mkdir(mode=0o700)
+    folder = home / "Documents"
+    folder.mkdir()
+    (folder / "Welcome.txt").write_text("Aurora file-manager fixture\n")
+    (folder / "Pictures").mkdir()
+    (folder / "Notes").mkdir()
+    (folder / "雪.txt").write_text("snow")
+    (folder / ".hidden").touch()
+    (home / "prompt").touch()
+    env = dict(
+        os.environ,
+        CARGO_HOME=os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
+        RUSTUP_HOME=os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
+        CARGO_TARGET_DIR=str(bin_dir.parent),
+        HOME=str(home),
+        SHELL="/bin/bash",
+        LC_ALL="C.UTF-8",
+        XDG_RUNTIME_DIR=str(r),
+        LIBGL_ALWAYS_SOFTWARE="1",
+        GSK_RENDERER="cairo",
+        GTK_A11Y="atspi",
+        DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + t + "/nosystem",
+    )
+    supervisor = sp.Popen(
+        ["scripts/run-integrated-preview.sh"], env=env, start_new_session=True
+    )
+    cleanup.callback(stop, supervisor)
+    sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
+    runtime = sock.parent
+    way = next(runtime.glob("aurora-control-wayland-*")).name.removeprefix(
+        "aurora-control-"
+    )
+    env.update(
+        DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(sock),
+        WAYLAND_DISPLAY=way,
+        GDK_BACKEND="wayland",
+        XDG_RUNTIME_DIR=str(runtime),
+        XDG_STATE_HOME=str(runtime.parent.parent / "state"),
+        XDG_CONFIG_HOME=str(runtime.parent.parent / "config"),
+        XDG_DATA_HOME=str(runtime.parent.parent / "data"),
+    )
+    os.environ.update(env)
+    import pyatspi
+
     def node(pred):
         for a in pyatspi.Registry.getDesktop(0):
             try:
-                item=pyatspi.findDescendant(a,lambda n:n.getState().contains(pyatspi.STATE_SHOWING) and pred(n))
-                if item:return item
-            except (RuntimeError,LookupError):pass
-    def named(name):return node(lambda n:n.name==name)
+                item = pyatspi.findDescendant(
+                    a,
+                    lambda n: n.getState().contains(pyatspi.STATE_SHOWING) and pred(n),
+                )
+                if item:
+                    return item
+            except (RuntimeError, LookupError):
+                pass
+
+    def named(name):
+        return node(lambda n: n.name == name)
+
     def click(name):
         def activate():
-            n=named(name);return n and n.queryAction().doAction(0)
-        wait(activate,name)
-    sp.run(['xdotool','search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'],check=True,timeout=5)
-    wait(lambda:any(Path('/proc',str(p),'comm').read_text().strip()=='aurora-shell' for p in descendants(supervisor.pid) if Path('/proc',str(p),'comm').exists()),'shell ready');time.sleep(.5)
-    samples=[];apps={};starts=[];marker=home/'pty-result'
-    def start(binary,ready,*argv):
-        frame=ImageGrab.grab().convert('RGB');start=time.monotonic();proc=sp.Popen([bin_dir/('aurora-'+binary),*argv],env=env,cwd=home);cleanup.callback(stop,proc);apps[binary]=proc
+            n = named(name)
+            return n and n.queryAction().doAction(0)
+
+        wait(activate, name)
+
+    sp.run(
+        [
+            "xdotool",
+            "search",
+            "--onlyvisible",
+            "--name",
+            "^Smithay$",
+            "windowfocus",
+            "--sync",
+        ],
+        check=True,
+        timeout=5,
+    )
+    wait(
+        lambda: any(
+            Path("/proc", str(p), "comm").read_text().strip() == "aurora-shell"
+            for p in descendants(supervisor.pid)
+            if Path("/proc", str(p), "comm").exists()
+        ),
+        "shell ready",
+    )
+    time.sleep(0.5)
+    samples = []
+    apps = {}
+    starts = []
+    marker = home / "pty-result"
+
+    def start(binary, ready, *argv):
+        frame = ImageGrab.grab().convert("RGB")
+        start = time.monotonic()
+        proc = sp.Popen([bin_dir / ("aurora-" + binary), *argv], env=env, cwd=home)
+        cleanup.callback(stop, proc)
+        apps[binary] = proc
+
         def changed():
-            assert proc.poll() is None,binary
-            region=(140,140,620,420);return ImageChops.difference(frame.crop(region),ImageGrab.grab().convert('RGB').crop(region)).getbbox()
-        wait(changed,'first rendered pixels: '+binary);first=time.monotonic()-start;wait(ready,'first usable control: '+binary);starts.append({'app':binary,'frame_ms':first*1000,'usable_ms':(time.monotonic()-start)*1000,**sample(proc.pid)});return proc
-    def capture(binary):time.sleep(.25);ImageGrab.grab().convert('RGB').save(out/(binary+'.png'))
-    def close(binary):key('ctrl+q');assert apps[binary].wait(timeout=8)==0;del apps[binary]
-    files=start('files',lambda:named('Welcome.txt'),folder);key('ctrl+shift+n');wait(lambda:named('Create folder'),'new folder dialog');type_text('Created by Aurora');key('Return');wait(lambda:(folder/'Created by Aurora').is_dir(),'folder created');wait(lambda:named('Created by Aurora'),'folder visible');capture('files');close('files')
-    def term_ready():return named('New tab') and any(Path('/proc',str(p),'comm').read_text().strip()=='bash' for p in descendants(apps['terminal'].pid) if Path('/proc',str(p),'comm').is_file())
-    term=start('terminal',term_ready);type_text("printf '\\033[36mAurora PTY\\033[0m · Unicode \\316\\273\\n'; printf '%s\\n' \"$$\" > pty-result");key('Return');pid=int(wait(lambda:marker.read_text().strip() if marker.exists() else '', 'interactive shell'))
-    type_text("stty size > size-before; printf '\\316\\273' > unicode");key('Return');wait(lambda:(home/'unicode').exists() and (home/'unicode').read_bytes()=='λ'.encode(),'UTF-8 PTY input/output fixture');key('Super_L+m');time.sleep(.45);type_text('stty size > size-after');key('Return');wait(lambda:(home/'size-after').exists() and (home/'size-after').read_bytes()!=(home/'size-before').read_bytes(),'PTY resized');key('Super_L+m')
-    burst=time.monotonic();type_text('seq 1 15000; printf done > burst-end');key('Return');wait(lambda:(home/'burst-end').exists(),'terminal output burst');burst_ms=(time.monotonic()-burst)*1000
-    type_text("clear; printf '\\033[36mAurora PTY\\033[0m  Unicode \\316\\273\\n'");key('Return');key('ctrl+shift+t');wait(lambda:len([p for p in descendants(term.pid) if Path('/proc',str(p),'comm').exists() and Path('/proc',str(p),'comm').read_text().strip()=='bash'])>=2,'two PTY shells');type_text('sleep 30');key('Return');key('ctrl+c');type_text('printf ok > interrupted');key('Return');wait(lambda:(home/'interrupted').exists(),'Ctrl+C restored shell');key('ctrl+d');wait(lambda:node(lambda n:n.name.startswith('Exited (')),'EOF reaped child');key('ctrl+shift+w');capture('terminal');close('terminal');wait(lambda:not Path('/proc',str(pid)).exists(),'shell cleaned up')
-    monitor=start('system-monitor',lambda:node(lambda n:'readable processes' in n.name));wait(lambda:node(lambda n:n.name.startswith('CPU ') and '%' in n.name.split('Memory')[0]),'CPU delta displayed');time.sleep(2.1);click('Pause');capture('system-monitor');click('Pause');close('system-monitor')
-    for binary,ready,argv in [('files',lambda:named('Welcome.txt'),[folder]),('terminal',term_ready,[]),('system-monitor',lambda:node(lambda n:'readable processes' in n.name),[])]:start(binary,ready,*argv)
+            assert proc.poll() is None, binary
+            region = (140, 140, 620, 420)
+            return ImageChops.difference(
+                frame.crop(region), ImageGrab.grab().convert("RGB").crop(region)
+            ).getbbox()
+
+        wait(changed, "first rendered pixels: " + binary)
+        first = time.monotonic() - start
+        wait(ready, "first usable control: " + binary)
+        starts.append(
+            {
+                "app": binary,
+                "frame_ms": first * 1000,
+                "usable_ms": (time.monotonic() - start) * 1000,
+                **sample(proc.pid),
+            }
+        )
+        return proc
+
+    def capture(binary):
+        time.sleep(0.25)
+        ImageGrab.grab().convert("RGB").save(out / (binary + ".png"))
+
+    def close(binary):
+        key("ctrl+q")
+        assert apps[binary].wait(timeout=8) == 0
+        del apps[binary]
+
+    files = start("files", lambda: named("Welcome.txt"), folder)
+    key("ctrl+shift+n")
+    wait(lambda: named("Create folder"), "new folder dialog")
+    type_text("Created by Aurora")
+    key("Return")
+    wait(lambda: (folder / "Created by Aurora").is_dir(), "folder created")
+    wait(lambda: named("Created by Aurora"), "folder visible")
+    capture("files")
+    # ShowItems selects the source in a real manager window. Use window
+    # actions rather than poking at the transfer implementation directly.
+    payload = folder / "transfer.bin"
+    payload.write_bytes(b"file fixture\0" * (1 << 20))
+    dest = folder / "Created by Aurora"
+    sp.run(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.freedesktop.FileManager1",
+            "--object-path",
+            "/org/freedesktop/FileManager1",
+            "--method",
+            "org.freedesktop.FileManager1.ShowItems",
+            str([payload.as_uri()]),
+            "",
+        ],
+        check=True,
+        timeout=5,
+        env=env,
+    )
+    wait(lambda: named("transfer.bin"), "ShowItems enumerated source")
+    key("ctrl+c")
+    wait(lambda: named("1 items ready to paste"), "ShowItems selected requested item")
+    key("ctrl+l")
+    type_text(str(dest))
+    key("Return")
+    wait(lambda: named("No matching items"), "empty destination")
+    begin = time.monotonic()
+    key("ctrl+v")
+    wait(
+        lambda: named("transfer.bin") and (dest / payload.name).is_file(),
+        "transfer published",
+    )
+    copy_ms = (time.monotonic() - begin) * 1000
+    assert (dest / payload.name).read_bytes() == payload.read_bytes()
+    close("files")
+
+    def term_ready():
+        return named("New tab") and any(
+            Path("/proc", str(p), "comm").read_text().strip() == "bash"
+            for p in descendants(apps["terminal"].pid)
+            if Path("/proc", str(p), "comm").is_file()
+        )
+
+    term = start("terminal", term_ready)
+    type_text(
+        "printf '\\033[36mAurora PTY\\033[0m · Unicode \\316\\273\\n'; printf '%s\\n' \"$$\" > pty-result"
+    )
+    key("Return")
+    pid = int(
+        wait(
+            lambda: marker.read_text().strip() if marker.exists() else "",
+            "interactive shell",
+        )
+    )
+    type_text("stty size > size-before; printf '\\316\\273' > unicode")
+    key("Return")
+    wait(
+        lambda: (home / "unicode").exists()
+        and (home / "unicode").read_bytes() == "λ".encode(),
+        "UTF-8 PTY input/output fixture",
+    )
+    key("Super_L+m")
+    time.sleep(0.45)
+    type_text("stty size > size-after")
+    key("Return")
+    wait(
+        lambda: (home / "size-after").exists()
+        and (home / "size-after").read_bytes() != (home / "size-before").read_bytes(),
+        "PTY resized",
+    )
+    key("Super_L+m")
+    burst = time.monotonic()
+    type_text("seq 1 15000; printf done > burst-end")
+    key("Return")
+    wait(lambda: (home / "burst-end").exists(), "terminal output burst")
+    burst_ms = (time.monotonic() - burst) * 1000
+    type_text("clear; printf '\\033[36mAurora PTY\\033[0m  Unicode \\316\\273\\n'")
+    key("Return")
+    key("ctrl+shift+t")
+    wait(
+        lambda: len(
+            [
+                p
+                for p in descendants(term.pid)
+                if Path("/proc", str(p), "comm").exists()
+                and Path("/proc", str(p), "comm").read_text().strip() == "bash"
+            ]
+        )
+        >= 2,
+        "two PTY shells",
+    )
+    type_text("sleep 30")
+    key("Return")
+    key("ctrl+c")
+    type_text("printf ok > interrupted")
+    key("Return")
+    wait(lambda: (home / "interrupted").exists(), "Ctrl+C restored shell")
+    key("ctrl+d")
+    wait(lambda: node(lambda n: n.name.startswith("Exited (")), "EOF reaped child")
+    key("ctrl+shift+w")
+    capture("terminal")
+    close("terminal")
+    wait(lambda: not Path("/proc", str(pid)).exists(), "shell cleaned up")
+    monitor = start(
+        "system-monitor", lambda: node(lambda n: "readable processes" in n.name)
+    )
+    wait(
+        lambda: node(
+            lambda n: n.name.startswith("CPU ") and "%" in n.name.split("Memory")[0]
+        ),
+        "CPU delta displayed",
+    )
+    time.sleep(2.1)
+    click("Pause")
+    capture("system-monitor")
+    click("Pause")
+    close("system-monitor")
+    for binary, ready, argv in [
+        ("files", lambda: named("Welcome.txt"), [folder]),
+        ("terminal", term_ready, []),
+        ("system-monitor", lambda: node(lambda n: "readable processes" in n.name), []),
+    ]:
+        start(binary, ready, *argv)
+
     def snapshot(phase):
-        data={k:sample(p.pid) for k,p in apps.items()};total=0;missing=[]
-        for p in set(descendants(supervisor.pid)+[p.pid for p in apps.values()]+[c for p in apps.values() for c in descendants(p.pid)]):
-            try:total+=sample(p)['pss_kib']
-            except (FileNotFoundError,ProcessLookupError,StopIteration):pass
-            except PermissionError:missing.append(p)
-        samples.append(dict(time=time.monotonic(),phase=phase,apps=data,readable_session_pss_kib=total,unreadable=missing))
-    snapshot('reopened');start_time=time.monotonic()
-    while (elapsed:=time.monotonic()-start_time)<args.seconds:
-        if 300<=elapsed<600:
-            key('alt+Tab');(folder/'activity.txt').write_text(str(int(elapsed)));key('F5')
-        time.sleep(5);snapshot('idle' if elapsed<300 else 'activity' if elapsed<600 else 'soak')
-    for p in apps.values():stop(p)
-    supervisor.terminate();assert supervisor.wait(timeout=20)==143 and not list(r.iterdir())
-    (out/'measurements.json').write_text(json.dumps(dict(starts=starts,samples=samples,ticks_per_second=os.sysconf('SC_CLK_TCK'),duration=args.seconds,pty_15000_lines_producer_ms=burst_ms),indent=2))
+        data = {k: sample(p.pid) for k, p in apps.items()}
+        total = 0
+        missing = []
+        for p in set(
+            descendants(supervisor.pid)
+            + [p.pid for p in apps.values()]
+            + [c for p in apps.values() for c in descendants(p.pid)]
+        ):
+            try:
+                total += sample(p)["pss_kib"]
+            except (FileNotFoundError, ProcessLookupError, StopIteration):
+                pass
+            except PermissionError:
+                missing.append(p)
+        samples.append(
+            dict(
+                time=time.monotonic(),
+                phase=phase,
+                apps=data,
+                readable_session_pss_kib=total,
+                unreadable=missing,
+            )
+        )
+
+    snapshot("reopened")
+    start_time = time.monotonic()
+    while (elapsed := time.monotonic() - start_time) < args.seconds:
+        if 300 <= elapsed < 600:
+            key("alt+Tab")
+            (folder / "activity.txt").write_text(str(int(elapsed)))
+            key("F5")
+        time.sleep(5)
+        snapshot("idle" if elapsed < 300 else "activity" if elapsed < 600 else "soak")
+    for p in apps.values():
+        stop(p)
+    supervisor.terminate()
+    assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
+    (out / "measurements.json").write_text(
+        json.dumps(
+            dict(
+                starts=starts,
+                samples=samples,
+                copy_bytes=payload.stat().st_size,
+                copy_interaction_ms=copy_ms,
+                ticks_per_second=os.sysconf("SC_CLK_TCK"),
+                duration=args.seconds,
+                pty_15000_lines_producer_ms=burst_ms,
+            ),
+            indent=2,
+        )
+    )

@@ -149,23 +149,17 @@ fn window(app: &gtk::Application) {
             let note = note.clone();
             glib::spawn_future_local(async move {
                 for step in 0..if force { 2 } else { 1 } {
-                    let d = gtk::MessageDialog::builder()
-                        .transient_for(&w)
-                        .modal(true)
-                        .text(format!("{title} {} (PID {})?", p.name, p.pid))
-                        .secondary_text(if step == 1 {
+                    let ok = aurora_ui::confirm(
+                        &w,
+                        &format!("{title} {} (PID {})?", p.name, p.pid),
+                        if step == 1 {
                             "SIGKILL cannot be handled by the application."
                         } else {
                             "Unsaved work may be lost."
-                        })
-                        .build();
-                    d.add_buttons(&[
-                        ("Cancel", gtk::ResponseType::Cancel),
-                        (title, gtk::ResponseType::Ok),
-                    ]);
-                    d.set_default_response(gtk::ResponseType::Cancel);
-                    let ok = d.run_future().await == gtk::ResponseType::Ok;
-                    d.destroy();
+                        },
+                        title,
+                    )
+                    .await;
                     if !ok {
                         return;
                     }

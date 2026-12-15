@@ -21,7 +21,7 @@ jobs:
         seconds: [0, 1800]
     name: Wayland suite (${{ matrix.seconds }}s)
     concurrency:
-      group: suite-${{ github.ref }}-${{ matrix.seconds }}
+      group: apps-qualification-${{ github.ref }}-${{ matrix.seconds }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
     steps:

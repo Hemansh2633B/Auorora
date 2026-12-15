@@ -298,3 +298,28 @@ pub fn action(
         app.set_accels_for_action(&format!("win.{name}"), keys);
     }
 }
+
+/// Confirm a potentially destructive action. Labels are plain text; cancellation
+/// is the default even when a user presses Return as the dialog appears.
+pub async fn confirm(
+    parent: &gtk::ApplicationWindow,
+    title: &str,
+    detail: &str,
+    verb: &str,
+) -> bool {
+    let dialog = gtk::MessageDialog::builder()
+        .transient_for(parent)
+        .destroy_with_parent(true)
+        .modal(true)
+        .text(title)
+        .secondary_text(detail)
+        .build();
+    dialog.add_buttons(&[
+        ("Cancel", gtk::ResponseType::Cancel),
+        (verb, gtk::ResponseType::Ok),
+    ]);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let accepted = dialog.run_future().await == gtk::ResponseType::Ok;
+    dialog.destroy();
+    accepted
+}

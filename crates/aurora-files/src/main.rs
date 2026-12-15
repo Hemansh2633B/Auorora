@@ -21,6 +21,8 @@ struct Item {
     link: bool,
     hidden: bool,
     bytes: i64,
+    mime: String,
+    modified: i64,
 }
 struct Job {
     src: PathBuf,
@@ -61,7 +63,7 @@ async fn enumerate(
     generation: &Cell<u64>,
     expected: u64,
 ) -> Result<Vec<Item>, glib::Error> {
-    let attrs="standard::name,standard::display-name,standard::type,standard::is-symlink,standard::size,standard::is-hidden";
+    let attrs="standard::name,standard::display-name,standard::type,standard::is-symlink,standard::size,standard::is-hidden,standard::content-type,time::modified";
     let en = file
         .enumerate_children_future(
             attrs,
@@ -83,6 +85,8 @@ async fn enumerate(
                 link: info.is_symlink(),
                 hidden: info.is_hidden(),
                 bytes: info.size(),
+                mime: info.content_type().unwrap_or_default().to_string(),
+                modified: info.attribute_uint64("time::modified") as i64,
             })
         }
     }
@@ -341,6 +345,16 @@ impl View {
     }
     async fn prompt(&self, title: &str, initial: Option<&str>) -> Option<String> {
         let w = self.win.upgrade()?;
+        if initial.is_none() {
+            return aurora_ui::confirm(
+                &w,
+                title,
+                "This operation affects the selected items.",
+                "Confirm",
+            )
+            .await
+            .then(String::new);
+        }
         let d = gtk::Dialog::builder()
             .title(title)
             .transient_for(&w)
@@ -446,6 +460,18 @@ impl View {
         let sel = self.selected();
         match key {
             "refresh" => v.reload(),
+            "location" => {
+                v.location.grab_focus();
+                v.location.select_region(0, -1);
+            }
+            "filter" => {
+                v.search.grab_focus();
+            }
+            "new-window" => {
+                if let Some(app) = v.win.upgrade().and_then(|w| w.application()) {
+                    open_at(&app, dir, vec![])
+                }
+            }
             "up" => {
                 if let Some(p) = dir.parent() {
                     v.go(p, true)
@@ -494,7 +520,7 @@ impl View {
             "properties" => {
                 if let Some(i) = sel.first() {
                     v.status.set_text(&format!(
-                        "{} · {} bytes · {}",
+                        "{} · {} bytes · {} · {} · modified {}",
                         i.file.parse_name(),
                         i.bytes,
                         if i.link {
@@ -503,7 +529,12 @@ impl View {
                             "directory"
                         } else {
                             "file"
-                        }
+                        },
+                        i.mime,
+                        glib::DateTime::from_unix_local(i.modified)
+                            .ok()
+                            .and_then(|d| d.format("%Y-%m-%d %H:%M").ok())
+                            .unwrap_or_default()
                     ))
                 }
             }
@@ -649,6 +680,26 @@ impl View {
 fn bookmarks() -> gio::File {
     gio::File::for_path(glib::user_config_dir().join("aurora-files.bookmarks"))
 }
+thread_local! {static VIEWS:RefCell<Vec<std::rc::Weak<View>>>=const {RefCell::new(Vec::new())};}
+fn reuse(dir: &gio::File, reveal: &[gio::File]) -> bool {
+    let view = VIEWS.with_borrow_mut(|views| {
+        views.retain(|w| w.strong_count() > 0);
+        views
+            .iter()
+            .filter_map(|w| w.upgrade())
+            .find(|v| v.win.upgrade().is_some() && *v.cwd.borrow() == *dir)
+    });
+    if let Some(v) = view {
+        v.reveal.replace(reveal.to_vec());
+        v.reload();
+        if let Some(w) = v.win.upgrade() {
+            w.present();
+        }
+        true
+    } else {
+        false
+    }
+}
 fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     if app.windows().len() >= 16 {
         return;
@@ -728,11 +779,18 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
         marks: Default::default(),
         volume: gio::VolumeMonitor::get(),
     });
+    VIEWS.with_borrow_mut(|views| {
+        views.retain(|w| w.strong_count() > 0);
+        views.push(Rc::downgrade(&v));
+    });
     let menu = gio::Menu::new();
     for (key, label, keys) in [
         ("back", "Back", vec!["<Alt>Left"]),
         ("forward", "Forward", vec!["<Alt>Right"]),
         ("up", "Parent folder", vec!["<Alt>Up"]),
+        ("new-window", "New window", vec!["<Control>n"]),
+        ("location", "Edit location", vec!["<Control>l"]),
+        ("filter", "Filter names", vec!["<Control>f"]),
         ("refresh", "Refresh", vec!["F5"]),
         ("folder", "Create folder", vec!["<Control><Shift>n"]),
         ("rename", "Rename", vec!["F2"]),
@@ -771,6 +829,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     let weak = Rc::downgrade(&v);
     v.location.connect_activate(move |e| {
         if let Some(v) = weak.upgrade() {
+            v.grid.grab_focus();
             v.go(gio::File::for_commandline_arg(e.text().as_str()), true)
         }
     });
@@ -822,8 +881,18 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
         }
     });
     let weak = Rc::downgrade(&v);
-    let removed = v.volume.connect_mount_removed(move |_, _| {
+    let removed = v.volume.connect_mount_removed(move |_, mount| {
         if let Some(v) = weak.upgrade() {
+            let root = mount.root();
+            let lost = {
+                let cwd = v.cwd.borrow();
+                *cwd == root || cwd.has_prefix(&root)
+            };
+            if lost {
+                v.cancel.store(true, Ordering::Relaxed);
+                v.queue.borrow_mut().clear();
+                v.go(gio::File::for_path(glib::home_dir()), true);
+            }
             v.places()
         }
     });
@@ -876,7 +945,9 @@ fn main() -> glib::ExitCode {
     });
     app.connect_open(|a, files, _| {
         for f in files.iter().take(8) {
-            open_at(a, f.clone(), vec![])
+            if !reuse(f, &[]) {
+                open_at(a, f.clone(), vec![])
+            }
         }
     });
     app.run()

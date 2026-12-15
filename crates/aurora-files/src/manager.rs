@@ -47,11 +47,11 @@ pub(super) fn file_manager(app: &gtk::Application) {
                 return;
             }
             for (p, items) in groups {
-                open_at(
-                    &app,
-                    gio::File::for_path(p),
-                    if method == "ShowItems" { items } else { vec![] },
-                );
+                let dir = gio::File::for_path(p);
+                let items = if method == "ShowItems" { items } else { vec![] };
+                if !reuse(&dir, &items) {
+                    open_at(&app, dir, items)
+                }
             }
             inv.return_value(None);
         })
