@@ -31,17 +31,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Install compositor build dependencies
-        run: |
-          trap 'echo "::error::Dependency install failed; $(tail -c 1800 /var/log/apt/term.log 2>/dev/null | tr "\n" " ")"' ERR
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install --no-install-recommends -y \
-            fonts-noto-cjk build-essential libvte-2.91-gtk4-dev libgtk-4-dev pkg-config \
-            libwayland-dev libxkbcommon-dev \
-            libegl-dev libgl-dev \
-            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
-            libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
-            libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pyatspi python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+        run: .github/scripts/app-dependencies.sh
       - name: Install GTK4 layer-shell development library
         run: .github/scripts/gtk4-layer-shell.sh
       - name: Install stable Rust
@@ -50,7 +40,8 @@ jobs:
           components: rustfmt, clippy
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
-      - name: Build the suite and compositor
+      - id: build
+        name: Build the suite and compositor
         run: cargo build --workspace --no-default-features --locked
       - name: Exercise applications and capture rendered windows
         run: |
@@ -61,16 +52,16 @@ jobs:
       - name: Summarize measured distributions
         run: /usr/bin/python3 tests/apps/report.py "$RUNNER_TEMP/suite"
       - name: Publish files visual review thumbnail
-        if: always() && matrix.seconds == 0
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"
       - name: Publish terminal visual review thumbnail
-        if: always() && matrix.seconds == 0
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/terminal.png"
       - name: Publish system-monitor visual review thumbnail
-        if: always() && matrix.seconds == 0
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: native-applications-${{ matrix.seconds }}
           path: ${{ runner.temp }}/suite/
