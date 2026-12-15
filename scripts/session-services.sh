@@ -56,6 +56,7 @@ aurora_start_notifications(){
       if (( ! ready )); then kill -TERM "$child" 2>/dev/null || :; fi
       rc=0; wait "$child" || rc=$?; child=
       printf 'notification attempt=%d exit=%d\n' "$attempt" "$rc" >&2
+      if (( ready && rc == 0 )); then break; fi # intentional daemon exit
       [[ $("${query[@]}" --method "$bus.NameHasOwner" "$name") == '(false,)' ]] || break
       sleep .3
     done

@@ -1,4 +1,5 @@
 mod sample;
+mod table;
 use gtk::{gio, glib, prelude::*};
 use sample::{Prior, Proc};
 use std::{
@@ -172,6 +173,7 @@ fn window(app: &gtk::Application) {
             });
         });
     }
+    let table = table::Table::new(list, rows, search, order, mine);
     let running = Rc::new(Cell::new(true));
     let alive = running.clone();
     w.connect_destroy(move |_| alive.set(false));
@@ -181,7 +183,7 @@ fn window(app: &gtk::Application) {
         while running.get() && weak.upgrade().is_some() {
             if !pause.is_active() {
                 let prev = std::mem::take(&mut prior);
-                let Ok(mut s) = gio::spawn_blocking(move || sample::collect(prev)).await else {
+                let Ok(s) = gio::spawn_blocking(move || sample::collect(prev)).await else {
                     break;
                 };
                 prior = s.prior;
@@ -195,57 +197,7 @@ fn window(app: &gtk::Application) {
                     h.push_back([s.cpu, s.mem, s.swap, s.network.map(|(r, t)| r + t)]);
                 }
                 graph.queue_draw();
-                let key = list.selected_row().and_then(|r| {
-                    rows.borrow()
-                        .get(r.index() as usize)
-                        .map(|p| (p.pid, p.start))
-                });
-                let q = search.text().to_lowercase();
-                s.processes.retain(|p| {
-                    (!mine.is_active() || p.uid == rustix::process::getuid().as_raw())
-                        && (p.name.to_lowercase().contains(&q) || p.pid.to_string() == q)
-                });
-                match order.active() {
-                    Some(1) => s.processes.sort_by_key(|p| std::cmp::Reverse(p.rss)),
-                    Some(2) => s.processes.sort_by_key(|p| p.pid),
-                    Some(3) => s.processes.sort_by(|a, b| a.name.cmp(&b.name)),
-                    _ => s
-                        .processes
-                        .sort_by(|a, b| b.cpu.unwrap_or(0.).total_cmp(&a.cpu.unwrap_or(0.))),
-                }
-                s.processes.truncate(256);
-                while let Some(r) = list.row_at_index(s.processes.len() as i32) {
-                    list.remove(&r)
-                }
-                if key.is_some_and(|key| !s.processes.iter().any(|p| (p.pid, p.start) == key)) {
-                    list.unselect_all()
-                }
-                for (i, p) in s.processes.iter().enumerate() {
-                    let cpu = p.cpu.map_or("—".into(), |c| format!("{c:.1}%"));
-                    let text = format!(
-                        "{:>7}   {:<20}  UID {}    {}    {cpu}    {:.1} MiB",
-                        p.pid,
-                        p.name,
-                        p.uid,
-                        p.state,
-                        p.rss as f64 / 1048576.
-                    );
-                    if let Some(l) = list
-                        .row_at_index(i as i32)
-                        .and_then(|r| r.child())
-                        .and_downcast::<gtk::Label>()
-                    {
-                        if l.text().as_str() != text {
-                            l.set_text(&text)
-                        }
-                    } else {
-                        list.append(&gtk::Label::builder().xalign(0.).label(text).build())
-                    }
-                    if key == Some((p.pid, p.start)) {
-                        list.select_row(list.row_at_index(i as i32).as_ref());
-                    }
-                }
-                rows.replace(s.processes);
+                table.replace(s.processes);
             }
             glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)).await;
         }

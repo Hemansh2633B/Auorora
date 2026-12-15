@@ -92,34 +92,46 @@ pub fn watch_snapshot(update: impl Fn(Option<Snapshot>) + 'static) -> ProfileWat
     let s = state.clone();
     let cb = update.clone();
     let lost = state.clone();
-    let id = gio::bus_watch_name(
-        gio::BusType::Session,
-        IFACE,
-        gio::BusNameWatcherFlags::AUTO_START,
-        move |bus, _, owner| {
-            s.borrow_mut().invalidate();
-            let subscription = s.clone();
-            let changed = cb.clone();
-            let sub = bus.signal_subscribe(
-                Some(owner),
-                Some(IFACE),
-                Some("Changed"),
-                Some(PATH),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |conn, sender, _, _, _, _| read(conn, sender, &subscription, &changed),
-            );
-            s.borrow_mut().signal = Some((bus.clone(), sub));
-            read(&bus, owner, &s, &cb)
-        },
-        move |_, _| {
-            lost.borrow_mut().invalidate();
-            update(None)
-        },
-    );
+    let watcher = Rc::new(RefCell::new(None));
+    let acquired = watcher.clone();
+    let task = gtk::glib::spawn_future_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+            update(None);
+            return;
+        };
+        let id = gio::bus_watch_name_on_connection(
+            &connection,
+            IFACE,
+            gio::BusNameWatcherFlags::AUTO_START,
+            move |bus, _, owner| {
+                s.borrow_mut().invalidate();
+                let subscription = s.clone();
+                let changed = cb.clone();
+                let sub = bus.signal_subscribe(
+                    Some(owner),
+                    Some(IFACE),
+                    Some("Changed"),
+                    Some(PATH),
+                    None,
+                    gio::DBusSignalFlags::NONE,
+                    move |conn, sender, _, _, _, _| read(conn, sender, &subscription, &changed),
+                );
+                s.borrow_mut().signal = Some((bus.clone(), sub));
+                read(&bus, owner, &s, &cb)
+            },
+            move |_, _| {
+                lost.borrow_mut().invalidate();
+                update(None)
+            },
+        );
+        acquired.replace(Some(id));
+    });
     ProfileWatch {
         stop: Some(Box::new(move || {
-            gio::bus_unwatch_name(id);
+            task.abort();
+            if let Some(id) = watcher.take() {
+                gio::bus_unwatch_name(id)
+            }
             state.borrow_mut().invalidate()
         })),
     }

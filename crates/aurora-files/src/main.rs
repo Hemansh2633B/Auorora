@@ -227,14 +227,24 @@ impl View {
             row.set_tooltip_text(Some(&i.name));
             self.grid.insert(&row, -1)
         }
+        let mut focused = false;
         for (i, item) in rows.iter().enumerate() {
             if pending.contains(&item.file) {
                 if let Some(child) = self.grid.child_at_index(i as i32) {
+                    if !focused {
+                        child.grab_focus();
+                        focused = true;
+                    }
                     self.grid.select_child(&child)
                 }
             }
         }
         self.visible.replace(rows);
+        if focused {
+            self.status
+                .set_text(&format!("{} selected", self.grid.selected_children().len()));
+            return;
+        }
         self.status.set_text(&if n == 0 {
             "No matching items".into()
         } else {
@@ -731,6 +741,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
             .build(),
     );
     let grid = gtk::FlowBox::builder()
+        .focusable(true)
         .valign(gtk::Align::Start)
         .selection_mode(gtk::SelectionMode::Multiple)
         .min_children_per_line(1)

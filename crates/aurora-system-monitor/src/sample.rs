@@ -48,7 +48,9 @@ fn process(pid: i32) -> Option<Proc> {
 /// after this check cannot redirect the signal to its replacement.
 pub fn signal(p: &Proc, force: bool) -> Result<(), String> {
     let err = || "Process disappeared or identity changed".to_owned();
-    if p.pid <= 1
+    if p.uid == 0
+        || rustix::process::geteuid() != rustix::process::getuid()
+        || p.pid <= 1
         || p.pid == std::process::id() as i32
         || p.uid != rustix::process::getuid().as_raw()
     {
@@ -220,6 +222,12 @@ mod tests {
         assert!(signal(&p, false).is_err());
         assert!(child.try_wait().unwrap().is_none());
         p.start -= 1;
+        if rustix::process::getuid().is_root() {
+            assert!(signal(&p, false).is_err());
+            child.kill().unwrap();
+            child.wait().unwrap();
+            return;
+        }
         signal(&p, false).unwrap();
         assert!(!child.wait().unwrap().success());
         assert!(signal(&p, true).is_err());
