@@ -35,11 +35,16 @@ def thumbnail(path):
     raise ValueError("cannot fit a legible preview in the checks annotation budget")
 
 
-def main(path, supplemental=False):
+def main(path, supplemental=False, save_jpeg=False):
     try:
         data = thumbnail(path)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
         sys.exit(f"::error title=Visual review rejected::{path.name}: {error}")
+    if save_jpeg:
+        # Never replace an earlier result or use it as a fallback. The source
+        # PNG remains the only input, independently of the annotation budget.
+        with path.with_suffix(".review.jpg").open("xb") as dest:
+            dest.write(base64.b64decode(data, validate=True))
     chunks = [data[i : i + CHUNK] for i in range(0, len(data), CHUNK)]
     name = ("contrast-" if supplemental else "") + path.stem
     for i, chunk in enumerate(chunks, 1):
@@ -54,5 +59,10 @@ if __name__ == "__main__":
         action="store_true",
         help="label the independent contrast review",
     )
+    parser.add_argument(
+        "--save-jpeg",
+        action="store_true",
+        help="also retain the bounded review beside this source PNG",
+    )
     args = parser.parse_args()
-    main(args.path, args.supplemental)
+    main(args.path, args.supplemental, args.save_jpeg)

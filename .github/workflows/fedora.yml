@@ -191,14 +191,21 @@ jobs:
           for edge in top bottom; do
             dir=/tmp/installed-review/$edge
             install -d -o aurora-test -m700 /tmp/installed-review "$dir"
-            bottom=0; thumbnail=(); if [[ $edge == bottom ]]; then bottom=1; thumbnail=(--supplemental); fi
+            bottom=0; if [[ $edge == bottom ]]; then bottom=1; fi
             if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -noreset -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR="$dir" AURORA_BOTTOM_REVIEW=$bottom AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >"/tmp/gtk-$edge.log" 2>&1; then
               tail -c 4200 "/tmp/gtk-$edge.log" | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
               exit 1
             fi
             cat "/tmp/gtk-$edge.log"
-            python3 review.py "$dir/gtk-panels.png" "${thumbnail[@]}"
           done
+      # GitHub caps notices per step. Publish these separately and retain the
+      # bounded JPEG alongside its own full-resolution source in the artifact.
+      - name: Publish installed top-panel review
+        if: ${{ success() && (!inputs.replay_run || inputs.full_review) }}
+        run: python3 /tmp/review.py /tmp/installed-review/top/gtk-panels.png --save-jpeg
+      - name: Publish installed enlarged bottom-panel review
+        if: ${{ success() && (!inputs.replay_run || inputs.full_review) }}
+        run: python3 /tmp/review.py /tmp/installed-review/bottom/gtk-panels.png --supplemental --save-jpeg
       - name: Preserve installed host frames and metrics, including failed first frame
         if: always()
         uses: actions/upload-artifact@v4
