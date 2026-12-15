@@ -49,13 +49,13 @@ def run(pid, output, choose, click, key, wait, named):
     report["foreground_sampling"] = phase()
     click("Pause")
     wait(
-        lambda: named("Pause").getState().contains(pyatspi.STATE_CHECKED),
+        lambda: named("Pause").getState().contains(pyatspi.STATE_PRESSED),
         "paused monitor",
     )
     report["foreground_paused"] = phase()
     click("Pause")
     wait(
-        lambda: not named("Pause").getState().contains(pyatspi.STATE_CHECKED),
+        lambda: not named("Pause").getState().contains(pyatspi.STATE_PRESSED),
         "resumed monitor",
     )
     key("Super_L+2")
