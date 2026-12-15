@@ -5,8 +5,10 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 args=()
 if [[ $# == 2 && $1 == --config ]]; then args=(--config "$(realpath -- "$2")"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
+shell_program=aurora-shell
+if [[ ${AURORA_GTK_SHELL:-0} == 1 ]]; then shell_program=aurora-gtk-shell; fi
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland
+  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p "$shell_program" -p aurora-xwayland
   bin=${CARGO_TARGET_DIR:-target}/debug
 else bin=$here; fi
 if [[ -f $here/session-services.sh ]]; then
@@ -87,7 +89,7 @@ if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   aurora_start_notifications "$work"
 fi
 start_shell(){
-  AURORA_WALLPAPER="$wallpaper" "$bin/aurora-shell" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
+  GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }
 start_shell
 printf 'Aurora nested preview. Runtime and live logs: %s\nWAYLAND_DISPLAY=%q XDG_RUNTIME_DIR=%q weston-terminal\n' "$work" "$socket" "$work"

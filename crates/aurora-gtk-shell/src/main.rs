@@ -1,0 +1,363 @@
+//! Staged GTK shell. Only the compositor can validate and activate a task.
+mod chooser;
+use aurora_core::config::{Config, PanelEdge};
+use gtk::{gdk, gio, glib, prelude::*};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, VecDeque},
+    os::{fd::AsRawFd, unix::net::UnixDatagram},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
+type Task = (u64, String, String);
+#[derive(Default)]
+struct State {
+    ids: HashMap<String, u64>,
+    ws: u8,
+    open: u64,
+    switch: bool,
+    backward: bool,
+    tasks: Vec<Task>,
+    titles: HashMap<u64, String>,
+}
+impl State {
+    fn parse(text: &str) -> Option<Self> {
+        let mut lines = text.lines();
+        let mut header = lines.next()?.split_ascii_whitespace();
+        if header.next() != Some("2") || header.next() != Some("state") {
+            return None;
+        }
+        let mut s = Self {
+            ws: header.next()?.parse().ok()?,
+            open: header.next()?.parse().ok()?,
+            ..Default::default()
+        };
+        for output in header.take(8) {
+            let mut o = output.split(':');
+            let id = o.next()?.parse().ok()?;
+            s.ids.insert(o.next()?.into(), id);
+        }
+        for line in lines {
+            let f: Vec<_> = line.split('\t').collect();
+            match f.as_slice() {
+                ["switch", dir] => {
+                    s.switch = true;
+                    s.backward = *dir == "previous"
+                }
+                ["task", id, title, app] => {
+                    s.tasks
+                        .push((id.parse().ok()?, (*title).into(), (*app).into()))
+                }
+                [id, count, title, app] => {
+                    s.titles.insert(
+                        id.parse().ok()?,
+                        format!("{count} · {}", if title.is_empty() { app } else { title }),
+                    );
+                }
+                _ => (),
+            }
+        }
+        Some(s)
+    }
+}
+fn layer(mon: &gdk::Monitor, title: &str, kind: Layer, keyboard: KeyboardMode) -> gtk::Window {
+    let w = gtk::Window::builder().title(title).decorated(false).build();
+    w.init_layer_shell();
+    w.set_namespace(Some(title));
+    w.set_monitor(Some(mon));
+    w.set_layer(kind);
+    w.set_keyboard_mode(keyboard);
+    w.add_css_class("aurora-chrome");
+    w
+}
+struct Head {
+    mon: gdk::Monitor,
+    panel: gtk::Window,
+    bg: gtk::Window,
+    spaces: gtk::ComboBoxText,
+    title: gtk::Label,
+    clock: gtk::Label,
+}
+impl Drop for Head {
+    fn drop(&mut self) {
+        self.panel.destroy();
+        self.bg.destroy();
+    }
+}
+struct Shell {
+    ctl: UnixDatagram,
+    config: Config,
+    monitors: gio::ListModel,
+    state: RefCell<State>,
+    heads: RefCell<HashMap<u64, Head>>,
+    popup: RefCell<Option<(u64, gtk::Window)>>,
+    recent: RefCell<VecDeque<String>>,
+    wallpaper: Option<gdk::Texture>,
+}
+impl Shell {
+    fn send(&self, text: &str) {
+        if let Err(e) = self.ctl.send(text.as_bytes()) {
+            eprintln!("shell control: {e}")
+        }
+    }
+    fn head(self: &Rc<Self>, mon: gdk::Monitor, id: u64) -> Head {
+        let bg = layer(
+            &mon,
+            "Aurora background",
+            Layer::Background,
+            KeyboardMode::None,
+        );
+        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+            bg.set_anchor(edge, true)
+        }
+        bg.add_css_class("wallpaper");
+        bg.set_exclusive_zone(-1);
+        if let Some(image) = &self.wallpaper {
+            let picture = gtk::Picture::for_paintable(image);
+            picture.set_can_shrink(true);
+            picture.set_content_fit(gtk::ContentFit::Cover);
+            bg.set_child(Some(&picture));
+        }
+        bg.present();
+        let panel = layer(&mon, "Aurora panel", Layer::Top, KeyboardMode::None);
+        panel.set_anchor(Edge::Left, true);
+        panel.set_anchor(Edge::Right, true);
+        panel.set_anchor(
+            if self.config.shell.panel_edge == PanelEdge::Top {
+                Edge::Top
+            } else {
+                Edge::Bottom
+            },
+            true,
+        );
+        panel.auto_exclusive_zone_enable();
+        panel.set_default_height(self.config.shell.panel_height.into());
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        panel.set_child(Some(&bar));
+        let apps = gtk::Button::with_label("Applications");
+        bar.append(&apps);
+        let weak = Rc::downgrade(self);
+        apps.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.send(&format!("1 launcher {id}"))
+            }
+        });
+        let spaces = gtk::ComboBoxText::new();
+        for n in 1..=self.config.window_management.default_workspace_count {
+            spaces.append_text(&format!("Workspace {n}"));
+        }
+        let weak = Rc::downgrade(self);
+        spaces.connect_changed(move |b| {
+            if let (Some(s), Some(i)) = (weak.upgrade(), b.active()) {
+                if s.state.borrow().ws as u32 != i + 1 {
+                    s.send(&format!("1 workspace {}", i + 1))
+                }
+            }
+        });
+        bar.append(&spaces);
+        let title = gtk::Label::new(None);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_hexpand(true);
+        bar.append(&title);
+        let menu = gtk::MenuButton::builder().label("Desktop").build();
+        let pop = gtk::Popover::new();
+        let links = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let status = gtk::Label::new(None);
+        status.set_wrap(true);
+        for (label, desktop) in [
+            ("Files", "org.aurora.Files.desktop"),
+            ("Terminal", "org.aurora.Terminal.desktop"),
+            ("System Monitor", "org.aurora.SystemMonitor.desktop"),
+            ("Notifications", "aurora-notifications.desktop"),
+            ("Settings", "aurora-settings.desktop"),
+        ] {
+            let b = gtk::Button::with_label(label);
+            links.append(&b);
+            let status = status.clone();
+            b.connect_clicked(move |_| match gio::DesktopAppInfo::new(desktop) {
+                Some(a) => {
+                    if let Err(e) = a.launch(&[], None::<&gio::AppLaunchContext>) {
+                        status.set_text(&e.to_string())
+                    }
+                }
+                None => status.set_text(&format!("{label} is not installed")),
+            });
+        }
+        links.append(&status);
+        pop.set_child(Some(&links));
+        menu.set_popover(Some(&pop));
+        bar.append(&menu);
+        let clock = gtk::Label::new(None);
+        bar.append(&clock);
+        panel.present();
+        Head {
+            mon,
+            panel,
+            bg,
+            spaces,
+            title,
+            clock,
+        }
+    }
+    fn clock(&self) {
+        if let Ok(now) = glib::DateTime::now_local().and_then(|t| t.format("%H:%M")) {
+            for h in self.heads.borrow().values() {
+                h.clock.set_text(&now);
+            }
+        }
+    }
+    fn sync(self: &Rc<Self>, tasks_changed: bool) {
+        let state = self.state.borrow();
+        let mut heads = self.heads.borrow_mut();
+        let mut live = vec![];
+        for mon in self.monitors.iter::<gdk::Monitor>().flatten() {
+            let Some(id) = mon
+                .connector()
+                .and_then(|c| state.ids.get(c.as_str()).copied())
+            else {
+                continue;
+            };
+            live.push(id);
+            let h = heads.entry(id).or_insert_with(|| self.head(mon, id));
+            h.spaces
+                .set_active(Some(u32::from(state.ws.saturating_sub(1))));
+            h.title
+                .set_text(state.titles.get(&id).map_or("", String::as_str));
+        }
+        heads.retain(|id, _| live.contains(id));
+        let mut popup = self.popup.borrow_mut();
+        if popup
+            .as_ref()
+            .is_some_and(|(id, _)| *id != state.open || !live.contains(id) || tasks_changed)
+        {
+            if let Some((_, w)) = popup.take() {
+                w.destroy();
+            }
+        }
+        if popup.is_none() {
+            if let Some(h) = heads.get(&state.open) {
+                *popup = Some((
+                    state.open,
+                    chooser::chooser(
+                        self,
+                        &h.mon,
+                        state.open,
+                        &state.tasks,
+                        state.switch,
+                        state.backward,
+                    ),
+                ));
+            }
+        }
+        drop(heads);
+        self.clock();
+    }
+}
+struct SocketPath(PathBuf);
+impl Drop for SocketPath {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let cfg = match args.as_slice() {
+        [] => Config::load(None)?,
+        [flag, path] if flag == "--config" => Config::read(Path::new(path))?,
+        _ => return Err("usage: aurora-gtk-shell [--config PATH]".into()),
+    };
+    gtk::init()?;
+    if !gtk4_layer_shell::is_supported() {
+        return Err("Wayland layer shell required".into());
+    }
+    let chrome = aurora_ui::Chrome::install().ok_or("no GTK display")?;
+    chrome.configure(&cfg.shell);
+    let _profile = aurora_ui::watch_profile(move |p| {
+        if let Some(c) = p {
+            chrome.configure(&c.shell)
+        }
+    });
+    let name = std::env::var("WAYLAND_DISPLAY")?;
+    if name.contains('/') {
+        return Err("expected session display basename".into());
+    }
+    let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime directory")?);
+    let path = dir.join(format!("{name}.shell.{}", std::process::id()));
+    let ctl = UnixDatagram::bind(&path)?;
+    let _guard = SocketPath(path);
+    ctl.connect(dir.join(format!("aurora-control-{name}")))?;
+    ctl.set_nonblocking(true)?;
+    let monitors = gdk::Display::default().ok_or("no display")?.monitors();
+    let wallpaper = std::env::var_os("AURORA_WALLPAPER")
+        .and_then(|p| {
+            gtk::gdk_pixbuf::Pixbuf::file_info(&p)
+                .and_then(|(_, w, h)| {
+                    (w > 0 && h > 0 && i64::from(w) * i64::from(h) <= 100_000_000).then_some((w, h))
+                })
+                .and_then(|(w, h)| {
+                    gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(p, w.min(3840), h.min(3840), true)
+                        .ok()
+                })
+        })
+        .map(|p| gdk::Texture::for_pixbuf(&p.apply_embedded_orientation().unwrap_or(p)));
+    let css = gtk::CssProvider::new();
+    css.load_from_data(&format!(
+        "window.wallpaper {{ background-color: #{:06x}; }}",
+        cfg.shell.background
+    ));
+    gtk::style_context_add_provider_for_display(
+        &gdk::Display::default().unwrap(),
+        &css,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    let shell = Rc::new(Shell {
+        ctl,
+        config: cfg,
+        monitors: monitors.clone(),
+        state: Default::default(),
+        heads: Default::default(),
+        popup: Default::default(),
+        recent: Default::default(),
+        wallpaper,
+    });
+    let s = shell.clone();
+    monitors.connect_items_changed(move |_, _, _, _| s.sync(false));
+    let s = shell.clone();
+    glib::timeout_add_seconds_local(60, move || {
+        s.clock();
+        glib::ControlFlow::Continue
+    });
+    let main = glib::MainLoop::new(None, false);
+    for sig in [2, 15] {
+        let q = main.clone();
+        glib::unix_signal_add_local_once(sig, move || q.quit());
+    }
+    let s = shell.clone();
+    let q = main.clone();
+    glib::source::unix_fd_add_local(shell.ctl.as_raw_fd(), glib::IOCondition::IN, move |_, _| {
+        let mut buf = [0u8; 16385];
+        match s.ctl.recv(&mut buf) {
+            Ok(n) if n < buf.len() => {
+                if let Some(st) = std::str::from_utf8(&buf[..n]).ok().and_then(State::parse) {
+                    let old = s.state.replace(st);
+                    let changed = {
+                        let st = s.state.borrow();
+                        old.switch != st.switch || st.switch && old.tasks != st.tasks
+                    };
+                    s.sync(changed);
+                }
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::WouldBlock => {
+                q.quit();
+                return glib::ControlFlow::Break;
+            }
+            _ => (),
+        }
+        glib::ControlFlow::Continue
+    });
+    shell.ctl.send(b"3 hello")?;
+    main.run();
+    Ok(())
+}

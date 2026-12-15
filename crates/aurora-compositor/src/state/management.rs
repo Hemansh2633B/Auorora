@@ -36,6 +36,7 @@ impl AppState {
         match action {
             Action::Displays => self.open_display_settings(),
             Action::Launcher => {
+                self.switch_direction = None;
                 self.launcher = if self.launcher.is_none() {
                     self.topology.active
                 } else {
@@ -73,6 +74,10 @@ impl AppState {
             Action::Activate(id) => {
                 self.launcher = None;
                 let _ = self.windows.focus(id);
+            }
+            Action::Task(next, None) if self.visual_switcher => {
+                self.switch_direction = Some(next);
+                self.launcher = self.topology.active;
             }
             Action::Task(next, out) => {
                 if let Some(o) = out.or(self.topology.active) {

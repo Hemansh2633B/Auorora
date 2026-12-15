@@ -1,0 +1,195 @@
+use super::*;
+
+#[derive(Clone)]
+enum Action {
+    App(gio::AppInfo),
+    Task(u64),
+}
+
+pub(super) fn chooser(
+    shell: &Rc<Shell>,
+    mon: &gdk::Monitor,
+    output: u64,
+    tasks: &[(u64, String, String)],
+    switch: bool,
+    backward: bool,
+) -> gtk::Window {
+    let title = if switch {
+        "Switch windows"
+    } else {
+        "Applications"
+    };
+    let w = layer(mon, title, Layer::Overlay, KeyboardMode::Exclusive);
+    w.set_default_size(420, 320);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Search applications or @windows"));
+    body.append(&search);
+    search.set_visible(!switch);
+    let list = gtk::ListBox::new();
+    list.set_selection_mode(gtk::SelectionMode::Single);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .child(&list)
+            .vexpand(true)
+            .build(),
+    );
+    let note = gtk::Label::new(None);
+    note.set_wrap(true);
+    body.append(&note);
+    w.set_child(Some(&body));
+    let mut entries = vec![];
+    for (id, title, app) in tasks {
+        let icon = gio::DesktopAppInfo::new(&format!("{app}.desktop")).and_then(|a| a.icon());
+        entries.push((
+            format!("{title} · {app}"),
+            String::new(),
+            icon,
+            Action::Task(*id),
+        ));
+    }
+    if !switch {
+        let mut apps = gio::AppInfo::all();
+        apps.retain(|a| a.should_show());
+        apps.sort_by_cached_key(|a| {
+            (
+                shell
+                    .recent
+                    .borrow()
+                    .iter()
+                    .position(|r| Some(r.as_str()) == a.id().as_deref())
+                    .unwrap_or(usize::MAX),
+                a.display_name().to_lowercase(),
+            )
+        });
+        for app in apps {
+            let categories = app
+                .downcast_ref::<gio::DesktopAppInfo>()
+                .and_then(|a| a.categories())
+                .map(|c| c.replace(';', " "))
+                .unwrap_or_default();
+            let detail = format!("{} {}", app.description().unwrap_or_default(), categories);
+            entries.push((
+                app.display_name().to_string(),
+                detail,
+                app.icon(),
+                Action::App(app),
+            ));
+        }
+    }
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let populate = {
+        let list = list.clone();
+        let actions = actions.clone();
+        move |text: &str| {
+            while let Some(r) = list.row_at_index(0) {
+                list.remove(&r)
+            }
+            let mut actions = actions.borrow_mut();
+            actions.clear();
+            let query = text.trim_start_matches('@').trim().to_lowercase();
+            for (name, detail, icon, action) in &entries {
+                if matches!(action, Action::Task(_)) != (switch || text.starts_with('@'))
+                    || !format!("{name} {detail}").to_lowercase().contains(&query)
+                {
+                    continue;
+                }
+                let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+                let im = icon
+                    .as_ref()
+                    .map(gtk::Image::from_gicon)
+                    .unwrap_or_else(|| {
+                        gtk::Image::from_icon_name("application-x-executable-symbolic")
+                    });
+                row.append(&im);
+                let label = gtk::Label::new(Some(name));
+                label.set_xalign(0.);
+                row.append(&label);
+                if !detail.trim().is_empty() {
+                    row.set_tooltip_text(Some(detail));
+                }
+                list.append(&row);
+                actions.push(action.clone());
+                if actions.len() == 128 {
+                    break;
+                }
+            }
+            list.select_row(list.row_at_index(0).as_ref());
+        }
+    };
+    populate("");
+    search.connect_search_changed(move |s| populate(&s.text()));
+    if switch {
+        let n = actions.borrow().len() as i32;
+        if n > 1 {
+            list.select_row(list.row_at_index(if backward { n - 1 } else { 1 }).as_ref());
+        }
+    }
+    let weak = Rc::downgrade(shell);
+    let activate = Rc::new(move |index: i32| {
+        let Some(shell) = weak.upgrade() else { return };
+        match actions.borrow().get(index as usize) {
+            Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
+            Some(Action::App(a)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
+                Ok(()) => {
+                    if let Some(id) = a.id() {
+                        let mut recent = shell.recent.borrow_mut();
+                        recent.retain(|r| r != id.as_str());
+                        recent.push_front(id.to_string());
+                        recent.truncate(12);
+                    }
+                    shell.send("1 launcher 0");
+                }
+                Err(e) => note.set_text(&format!("Cannot launch {}: {e}", a.display_name())),
+            },
+            None => (),
+        }
+    });
+    let click = activate.clone();
+    list.connect_row_activated(move |_, r| click(r.index()));
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak = Rc::downgrade(shell);
+    let rows = list.clone();
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let index = rows.selected_row().map_or(0, |r| r.index());
+        match key {
+            gdk::Key::Escape => {
+                if let Some(s) = weak.upgrade() {
+                    s.send("1 launcher 0")
+                }
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter => activate(index),
+            gdk::Key::Up | gdk::Key::Down | gdk::Key::Tab | gdk::Key::ISO_Left_Tab
+                if switch || matches!(key, gdk::Key::Up | gdk::Key::Down) =>
+            {
+                let previous = key == gdk::Key::Up
+                    || key == gdk::Key::ISO_Left_Tab
+                    || mods.contains(gdk::ModifierType::SHIFT_MASK);
+                let n = rows.observe_children().n_items() as i32;
+                if n > 0 {
+                    if let Some(row) =
+                        rows.row_at_index((index + if previous { -1 } else { 1 }).rem_euclid(n))
+                    {
+                        rows.select_row(Some(&row));
+                        if switch {
+                            row.grab_focus();
+                        }
+                    }
+                }
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    w.add_controller(keys);
+    w.present();
+    if switch {
+        if let Some(r) = list.selected_row() {
+            r.grab_focus();
+        }
+    } else {
+        search.grab_focus();
+    }
+    w
+}

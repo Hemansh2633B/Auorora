@@ -13,8 +13,10 @@ else
 fi
 args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
 here=$(cd "$(dirname "$0")" && pwd)
+shell_program=aurora-shell
+if [[ ${AURORA_GTK_SHELL:-0} == 1 ]]; then shell_program=aurora-gtk-shell; fi
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell -p aurora-xwayland)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland)
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
 if [[ -f $here/session-services.sh ]]; then
@@ -65,7 +67,7 @@ if [[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]]; then
 fi
 aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
-  AURORA_WALLPAPER="$wallpaper" "$bin/aurora-shell" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
   shell=; sleep .4

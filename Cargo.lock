@@ -359,6 +359,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-gtk-shell"
+version = "0.4.0-dev.1"
+dependencies = [
+ "aurora-core",
+ "aurora-ui",
+ "gtk4",
+ "gtk4-layer-shell",
+]
+
+[[package]]
 name = "aurora-notifications"
 version = "0.4.0-dev.1"
 dependencies = [

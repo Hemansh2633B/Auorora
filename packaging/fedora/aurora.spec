@@ -119,6 +119,7 @@ install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop
 install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-desktop-portal/aurora-portals.conf
 install -Dm644 services/portal/*.service %{buildroot}%{_datadir}/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service
 install -Dm755 target/release/aurora-compositor %{buildroot}%{_bindir}/aurora-compositor
+install -Dm755 target/release/aurora-gtk-shell %{buildroot}%{_bindir}/aurora-gtk-shell
 install -Dm755 target/release/aurora-shell %{buildroot}%{_bindir}/aurora-shell
 install -Dm644 scripts/session-services.sh %{buildroot}%{_libexecdir}/aurora-session-services.sh
 install -Dm755 scripts/run-integrated-preview.sh %{buildroot}%{_bindir}/aurora-integrated-preview
@@ -145,6 +146,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %doc README.md docs
 %{_bindir}/aurora-session-info
 %{_bindir}/aurora-compositor
+%{_bindir}/aurora-gtk-shell
 %{_bindir}/aurora-shell
 %{_bindir}/aurora-nested-session
 %{_bindir}/aurora-integrated-preview

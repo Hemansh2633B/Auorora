@@ -91,8 +91,10 @@ impl Control {
                         continue;
                     }
                     let mut sub = sub.borrow_mut();
-                    if matches!(cmd, "1 hello" | "2 hello") {
-                        sub.v2 = cmd == "2 hello";
+                    if matches!(cmd, "1 hello" | "2 hello" | "3 hello") {
+                        sub.v2 = cmd != "1 hello";
+                        state.visual_switcher = cmd == "3 hello";
+                        state.switch_direction = None;
                         sub.peer = Some(peer.to_owned());
                         sub.last.clear();
                         state.launcher = None;
@@ -136,6 +138,7 @@ impl Control {
                         .strip_prefix("1 launcher ")
                         .and_then(|s| s.parse::<u64>().ok())
                     {
+                        state.switch_direction = None;
                         if i == 0 {
                             state.launcher = None
                         } else if state.topology.get(OutputId(i)).is_ok() {
@@ -177,6 +180,9 @@ impl Control {
         }
         if let Some(out) = state.launcher.filter(|_| sub.v2) {
             use std::fmt::Write;
+            if let Some(next) = state.switch_direction {
+                let _ = write!(msg, "\nswitch\t{}", if next { "next" } else { "previous" });
+            }
             for (id, title, app) in state.task_rows(out) {
                 let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
             }
