@@ -99,6 +99,7 @@ jobs:
             tail -c 3600 /tmp/contrast-shell | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+          /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/contrast-bottom/gtk-launcher.png" --supplemental
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
