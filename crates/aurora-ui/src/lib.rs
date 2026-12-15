@@ -247,3 +247,54 @@ impl Drop for Chrome {
         gtk::style_context_remove_provider_for_display(&self.display, &self.css);
     }
 }
+
+/// One appearance subscription per process, shared by every application window.
+pub fn application(id: &str, flags: gio::ApplicationFlags) -> gtk::Application {
+    let app = gtk::Application::builder()
+        .application_id(id)
+        .flags(flags)
+        .build();
+    app.connect_startup(|app| {
+        let chrome = Chrome::install();
+        let watch = watch_profile(move |profile| {
+            if let (Some(c), Some(p)) = (&chrome, profile) {
+                c.configure(&p.shell)
+            }
+        });
+        let watch = RefCell::new(Some(watch));
+        app.connect_shutdown(move |_| {
+            watch.take();
+        });
+    });
+    app
+}
+pub fn app_window(
+    app: &gtk::Application,
+    title: &str,
+) -> (gtk::ApplicationWindow, gtk::Box, gtk::HeaderBar) {
+    let w = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(title)
+        .default_width(900)
+        .default_height(600)
+        .build();
+    let header = gtk::HeaderBar::new();
+    w.set_titlebar(Some(&header));
+    w.add_css_class("aurora-chrome");
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    w.set_child(Some(&body));
+    (w, body, header)
+}
+pub fn action(
+    window: &gtk::ApplicationWindow,
+    name: &str,
+    keys: &[&str],
+    run: impl Fn() + 'static,
+) {
+    let a = gio::SimpleAction::new(name, None);
+    a.connect_activate(move |_, _| run());
+    window.add_action(&a);
+    if let Some(app) = window.application() {
+        app.set_accels_for_action(&format!("win.{name}"), keys);
+    }
+}
