@@ -91,7 +91,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
             state.refresh_pointer();
             state.flush_resize();
             let submitting = Instant::now();
-            render_frame(&mut backend, &state, started.elapsed())?;
+            render_frame(&mut backend, &mut state, started.elapsed())?;
             tracing::debug!(
                 render_us = submitting.elapsed().as_micros(),
                 "nested frame submitted"
@@ -122,7 +122,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
 
 fn render_frame(
     backend: &mut smithay::backend::winit::WinitGraphicsBackend<GlesRenderer>,
-    state: &AppState,
+    state: &mut AppState,
     elapsed: Duration,
 ) -> Result<(), String> {
     let size = backend.window_size();
@@ -167,6 +167,7 @@ fn render_frame(
     backend
         .submit(Some(&[damage]))
         .map_err(|error| error.to_string())?;
+    state.nested_layers_submitted(&submitted);
     for (_, id, surface, _, _) in scene {
         let output = &state.monitors[&id].output;
         send_frames_surface_tree(&surface, output, elapsed, None, |s, _| {

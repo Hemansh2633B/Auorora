@@ -132,6 +132,21 @@ impl Shell {
         }
         bg.present();
         let panel = layer(&mon, "Aurora panel", Layer::Top, KeyboardMode::None);
+        panel.set_title(Some(&format!(
+            "Aurora panel · {}",
+            mon.connector().unwrap_or_default()
+        )));
+        if std::env::var_os("AURORA_LAYER_TRACE").is_some() {
+            panel.connect_map(move |w| {
+                eprintln!(
+                    "GTK map id={id} backend={} visible={} allocated={}x{}",
+                    gtk::prelude::WidgetExt::display(w).type_().name(),
+                    w.is_visible(),
+                    w.width(),
+                    w.height()
+                )
+            });
+        }
         panel.set_anchor(Edge::Left, true);
         panel.set_anchor(Edge::Right, true);
         panel.set_anchor(
@@ -289,7 +304,7 @@ impl Shell {
             }
             let h = heads.entry(id).or_insert_with(|| {
                 eprintln!(
-                    "GTK panel mapped for output {} ({id})",
+                    "GTK creating panel for output {} ({id})",
                     mon.connector().unwrap_or_default()
                 );
                 self.head(mon, id)

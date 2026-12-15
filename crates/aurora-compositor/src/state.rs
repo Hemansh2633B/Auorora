@@ -229,6 +229,7 @@ impl AppState {
                 m.work.y
             );
         }
+        self.layer_diagnostics(&mut info);
         info
     }
     pub fn active_workspace(&self) -> u8 {

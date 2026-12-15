@@ -165,7 +165,7 @@ jobs:
           install -m644 tests/apps/{shell_review,host_frame}.py tests/services/installed-gtk-shell.py /tmp/
           install -d -o aurora-test -m700 /tmp/installed-review
           cd /tmp
-          if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' env AURORA_REVIEW_DIR=/tmp/installed-review AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >/tmp/gtk-shell.log 2>&1; then
+          if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR=/tmp/installed-review AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >/tmp/gtk-shell.log 2>&1; then
             tail -c 3800 /tmp/gtk-shell.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi

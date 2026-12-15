@@ -35,10 +35,11 @@ def wait(f, what, timeout=15):
     info = sp.run(
         ["/usr/bin/aurora-session-info"], capture_output=True, text=True, timeout=12
     ).stdout
-    state = next(
-        (line for line in info.splitlines() if line.startswith("backend=")),
-        "unavailable",
-    )
+    state = "; ".join(
+        line
+        for line in info.splitlines()
+        if line.startswith(("backend=", "output=", "layer="))
+    )[:2500]
     raise TimeoutError(
         f"{what}: {state}; host={host.stdout.strip()!r}; focused role={focused.getRoleName() if focused else None!r}"
     )

@@ -130,7 +130,7 @@ def run(bin_dir, out, env, supervisor, wait, named, sample, descendants, key, st
                 for a in pyatspi.Registry.getDesktop(0)
                 for w in a
                 if w
-                and w.name == "Aurora panel"
+                and (w.name or "").startswith("Aurora panel · ")
                 and w.getState().contains(pyatspi.STATE_SHOWING)
             )
 

@@ -33,6 +33,8 @@ pub(super) struct LayerRole {
     initial: Option<Serial>,
     acked: bool,
     started: bool,
+    namespace: &'static str,
+    submitted: bool,
 }
 impl LayerRole {
     fn cached(&self) -> LayerSurfaceCachedState {
@@ -50,7 +52,7 @@ impl WlrLayerShellHandler for AppState {
         role: LayerSurface,
         output: Option<WlOutput>,
         _: Layer,
-        _: String,
+        namespace: String,
     ) {
         with_states(role.wl_surface(), |states| {
             if let Some(flag) = states.data_map.get::<Retired>() {
@@ -81,6 +83,14 @@ impl WlrLayerShellHandler for AppState {
                 initial: None,
                 acked: false,
                 started: false,
+                submitted: false,
+                namespace: match namespace.as_str() {
+                    "Aurora panel" => "panel",
+                    "Aurora background" => "background",
+                    "Applications" => "launcher",
+                    "Switch windows" => "switcher",
+                    _ => "other",
+                },
             });
         } else {
             role.send_close();
@@ -126,6 +136,27 @@ impl WlrLayerShellHandler for AppState {
     }
 }
 impl AppState {
+    // Winit only: mark roots with an imported element after successful submit.
+    // Not proof of visible pixels (a higher layer could occlude them).
+    pub(crate) fn nested_layers_submitted(
+        &mut self,
+        elements: &std::collections::HashSet<smithay::backend::renderer::element::Id>,
+    ) {
+        for l in self.layers.iter_mut().filter(|l| l.live && !l.submitted) {
+            l.submitted = elements.contains(&smithay::backend::renderer::element::Id::from(
+                l.role.wl_surface(),
+            ));
+        }
+    }
+    pub(super) fn layer_diagnostics(&self, info: &mut String) {
+        use std::fmt::Write;
+        for l in self.layers.iter().take(48) {
+            let c = l.cached();
+            let _ = write!(info, "\nlayer={} output={} kind={:?} configure={} ack={} buffer={} submitted={} rect={}x{}+{}+{} request={}x{} anchors={} margins={},{},{},{} zone={} keyboard={:?} focused={}",
+                l.namespace, l.output.0, c.layer, l.initial.is_some(), l.acked,l.live,l.submitted,
+                l.rect.width,l.rect.height,l.rect.x,l.rect.y,c.size.w,c.size.h,c.anchor.bits(),c.margin.top,c.margin.right,c.margin.bottom,c.margin.left,i32::from(c.exclusive_zone),c.keyboard_interactivity,self.keyboard.current_focus().as_ref()==Some(l.role.wl_surface()));
+        }
+    }
     pub(super) fn layer_commit(&mut self, s: &WlSurface) -> bool {
         let Some(l) = self.layers.iter_mut().find(|l| l.role.wl_surface() == s) else {
             return false;
@@ -146,6 +177,7 @@ impl AppState {
         l.live = live;
         l.started = !leave;
         if leave {
+            l.submitted = false;
             l.acked = false;
             l.initial = None;
             outputs::leave_tree(&self.monitors[&output].output, s);

@@ -269,22 +269,6 @@ with tempfile.TemporaryDirectory(
         )
 
     until(lambda: (runtime / "bus").is_socket(), "private bus")
-    if gtk_shell:
-        driver = Path(__file__).with_name("installed-gtk-shell.py")
-        try:
-            run_driver(driver, [str(preview.pid)], client, 90)
-        except Exception:
-            for name in ("compositor.log", "shell.log"):
-                path = runtime / name
-                if path.exists():
-                    print(name, path.read_text(errors="replace")[-1100:], flush=True)
-            raise
-        preview.terminate()
-        assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
-        print(
-            "Installed GTK shell discovery, accessibility and supervised restart passed"
-        )
-        raise SystemExit(0)
     name = "org.aurora.Settings1"
     assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
 
@@ -316,6 +300,46 @@ with tempfile.TemporaryDirectory(
         "org.freedesktop.appearance",
         "color-scheme",
     )
+    if gtk_shell:
+        assert any(
+            executable(p) == Path("/usr/bin/aurora-gtk-shell")
+            for p in child_pids(preview.pid)
+        ) or until(
+            lambda: any(
+                executable(p) == Path("/usr/bin/aurora-gtk-shell")
+                for p in child_pids(preview.pid)
+            ),
+            "RPM shell executable",
+        )
+        driver = Path(__file__).with_name("installed-gtk-shell.py")
+        try:
+            run_driver(driver, [str(preview.pid)], client, 90)
+        except Exception:
+            for name in ("compositor.log", "shell.log"):
+                path = runtime / name
+                if path.exists():
+                    print(name, path.read_text(errors="replace")[-1100:], flush=True)
+            raise
+        # Fresh calls after replacement: ownership alone is insufficient.
+        assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
+        assert "uint32" in call(
+            front,
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        )
+        assert "Aurora" in call(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications.GetServerInformation",
+        )
+        preview.terminate()
+        assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
+        print(
+            "Installed GTK shell discovery, accessibility and supervised restart passed"
+        )
+        raise SystemExit(0)
     if not Path("/dev/fuse").exists():
         documents = "org.freedesktop.portal.Documents"
         denied = sp.run(

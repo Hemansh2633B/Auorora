@@ -49,16 +49,28 @@ def run(
     def panels():
         # Only top-levels owned by the panel client. Don't count desktop entries
         # or windows of unrelated clients with similar accessible names.
-        return [
-            w
-            for a in pyatspi.Registry.getDesktop(0)
-            for w in a
-            if w
-            and w.name == "Aurora panel"
-            and w.getState().contains(pyatspi.STATE_SHOWING)
-        ]
+        pid = shell_pid()
+        names = []
+        for a in pyatspi.Registry.getDesktop(0):
+            try:
+                if not pid or a.get_process_id() != pid:
+                    continue
+                for w in a:
+                    if (
+                        w
+                        and w.getState().contains(pyatspi.STATE_SHOWING)
+                        and not w.getState().contains(pyatspi.STATE_DEFUNCT)
+                        and (w.name or "").startswith("Aurora panel · ")
+                    ):
+                        names.append(w.name)
+            except (RuntimeError, LookupError):
+                continue
+        return sorted(names)
 
-    wait(lambda: len(panels()) == 2, "two accessible panel windows")
+    wait(
+        lambda: panels() == ["Aurora panel · aurora-0", "Aurora panel · aurora-1"],
+        "two accessible panel windows",
+    )
     wait(
         lambda: node(
             lambda n: n.name == "Applications"
@@ -82,10 +94,27 @@ def run(
     # Inspect compositor-authoritative work areas, not GTK's requested height.
     info = Path(f"/proc/{pid}/exe").readlink().with_name("aurora-session-info")
 
-    def zones():
+    def compositor():
+        return sp.check_output([info, "--compositor-only"], text=True, timeout=5)
+
+    def panel_keyboard(expected):
+        text = compositor()
+        held = re.search(r" panel_keyboard=(\d+)", text)[1]
+        focused = [
+            line
+            for line in text.splitlines()
+            if line.startswith("layer=panel ") and "focused=true" in line
+        ]
+        return (
+            (held != "0" and len(focused) == 1 and f"output={held} " in focused[0])
+            if expected
+            else (held == "0" and not focused)
+        )
+
+    def zones(count=2):
         rows = re.findall(
             r"^output=\d+ \S+ (\d+)x(\d+) at (\d+),(\d+) .* work=(\d+)x(\d+)\+(\d+)\+(\d+)$",
-            sp.check_output([info], text=True, timeout=10),
+            compositor(),
             re.M,
         )
         areas = []
@@ -95,7 +124,7 @@ def run(
             if ww != w or wx != 0 or reserve < 36 or (wy != (0 if bottom else reserve)):
                 return None
             areas.append((x, y + (wh if bottom else 0), w, reserve))
-        return areas if len(areas) == 2 else None
+        return areas if len(areas) == count else None
 
     areas = wait(zones, "both panels reserve the configured edge")
     metrics["panel_rectangles"] = areas
@@ -128,6 +157,7 @@ def run(
         2,
     )
     metrics.update(host_xywh=host_box, panel_probe_colors=last["colors"])
+    wait(lambda: panel_keyboard(False), "panel initially keyboard-inactive")
     key("Super_L+F10")
     wait(
         lambda: node(
@@ -136,6 +166,7 @@ def run(
         ),
         "keyboard focus enters panel",
     )
+    wait(lambda: panel_keyboard(True), "compositor routed keyboard to requested panel")
     key("Tab")
     wait(
         lambda: node(
@@ -145,6 +176,7 @@ def run(
         "panel focus advances",
     )
     key("Escape")
+    wait(lambda: panel_keyboard(False), "Escape releases compositor panel focus")
 
     start = time.monotonic()
     key("Super_L+d")
@@ -217,26 +249,47 @@ def run(
     type_text(": > ~/confirmed")
     key("Return")
     wait((Path.home() / "confirmed").exists, "confirmed task receives input")
+    key("Super_L+d")
+    wait(
+        lambda: named("Search applications and windows"), "launcher search for Monitor"
+    )
+    type_text("System Monitor")
+    wait(lambda: named("Aurora System Monitor"), "Monitor launcher result")
+    key("Return")
+    wait(lambda: named("Pause"), "launched Monitor with sampler control")
     key("Super_L+Shift_L+o")
-    wait(lambda: len(panels()) == 1, "removed panel")
+    wait(lambda: panels() == ["Aurora panel · aurora-0"], "removed panel")
+    areas = wait(lambda: zones(1), "single surviving work area")
+    wait(visible_panels, "one visible panel").save(out / "gtk-single-panel.png")
     key("Super_L+Shift_L+o")
-    wait(lambda: len(panels()) == 2, "recreated panel")
+    wait(
+        lambda: panels() == ["Aurora panel · aurora-0", "Aurora panel · aurora-1"],
+        "recreated panel",
+    )
     pid = wait(shell_pid, "GTK shell PID")
+    areas = wait(zones, "reconnected work areas")
+    wait(visible_panels, "visible panels after reconnect").save(
+        out / "gtk-reconnected.png"
+    )
     snapshot("reconnected")
     start = time.monotonic()
     os.kill(pid, signal.SIGTERM)
     wait(
-        lambda: shell_pid() not in (None, pid) and len(panels()) == 2,
+        lambda: shell_pid() not in (None, pid)
+        and panels() == ["Aurora panel · aurora-0", "Aurora panel · aurora-1"],
         "supervised GTK panel replacement",
     )
     metrics["restart_to_two_panels_ms"] = elapsed(start)
+    areas = wait(zones, "restarted work areas")
+    wait(visible_panels, "visible panels after restart").save(out / "gtk-restarted.png")
+    wait(lambda: panel_keyboard(False), "replacement panel keyboard inactive")
     snapshot("restarted")
     (out / "shell-metrics.json").write_text(json.dumps(metrics, indent=2))
     print(
         "::notice title=GTK shell observations::"
         + json.dumps(metrics, separators=(",", ":"))
     )
-    assert named("New tab")
+    assert named("New tab") and named("Refresh") and named("Pause")
     print(
         "GTK panel, launcher, task chooser, focus, reconnect and shell restart passed"
     )
