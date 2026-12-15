@@ -40,8 +40,12 @@ def run(pid, output, choose, click, key, wait, named):
 
     report = {"as_left_by_workload": phase()}
     choose("system monitor")
-    key("ctrl+f")
-    wait(lambda: named("Pause"), "monitor controls for decay probe")
+
+    def monitor_active():
+        window = named("Aurora System Monitor")
+        return window and window.getState().contains(pyatspi.STATE_ACTIVE)
+
+    wait(monitor_active, "active monitor window for decay probe")
     report["foreground_sampling"] = phase()
     click("Pause")
     wait(
