@@ -51,6 +51,9 @@ jobs:
           fi
       - name: Summarize measured distributions
         run: /usr/bin/python3 tests/apps/report.py "$RUNNER_TEMP/suite"
+      - name: Check visual review limits and error handling
+        if: matrix.seconds == 0
+        run: /usr/bin/python3 tests/apps/test_review.py
       - name: Publish files visual review thumbnail
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"

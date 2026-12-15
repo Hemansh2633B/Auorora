@@ -1,21 +1,45 @@
-"""Bounded synthetic-frame thumbnail for review via the GitHub checks API.
-Full resolution images remain in the job artifact. No user desktop is captured.
-"""
+"""Publish a bounded preview of this capture; leave its original in the artifact."""
 
-import base64, io, sys
+import base64
+import io
+import sys
 from pathlib import Path
+
 from PIL import Image
 
-path = Path(sys.argv[1])
-if not path.is_file():
-    print("No capture reached for", path.stem)
-    sys.exit(0)
-im = Image.open(path).convert("RGB")
-im.thumbnail((640, 400))
-buf = io.BytesIO()
-im.save(buf, format="JPEG", quality=60, optimize=True)
-data = base64.b64encode(buf.getvalue()).decode()
-n = (len(data) + 3499) // 3500
-assert n <= 10, "review thumbnail too large"
-for i in range(n):
-    print(f"::notice title=Review-{path.stem}-{i+1}-{n}::{data[3500*i:3500*(i+1)]}")
+# Checks accepts ten notices per step. Budget the encoded payload, not PNG size.
+CHUNK = 3500
+NOTICE_LIMIT = 10
+
+
+def thumbnail(path):
+    if path.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("capture exceeds 64 MiB input limit")
+    with Image.open(path, formats=["PNG"]) as image:
+        if image.width * image.height > 16_777_216:
+            raise ValueError(f"unexpected capture dimensions {image.size}")
+        original = image.convert("RGB")  # decode now, including truncated-file checks
+    for width in (800, 640, 512, 400, 320):
+        im = original.copy()
+        im.thumbnail((width, width * 5 // 8), Image.Resampling.LANCZOS)
+        for quality in (80, 65, 50, 35):
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=quality, optimize=True)
+            data = base64.b64encode(buf.getvalue()).decode("ascii")
+            if len(data) <= CHUNK * NOTICE_LIMIT:
+                return data
+    raise ValueError("cannot fit a legible preview in the checks annotation budget")
+
+
+def main(path):
+    try:
+        data = thumbnail(path)
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        sys.exit(f"Visual review failed for {path}: {error}")
+    chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
+    for i, chunk in enumerate(chunks, 1):
+        print(f"::notice title=Review-{path.stem}-{i}-{len(chunks)}::{chunk}")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))
