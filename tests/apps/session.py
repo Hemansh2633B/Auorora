@@ -196,6 +196,21 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 out,
                 bottom=args.contrast_bottom,
             )
+            if not args.contrast_bottom:
+                import desktop_census
+
+                desktop_census.run(
+                    bin_dir,
+                    out,
+                    env,
+                    supervisor,
+                    wait,
+                    named,
+                    sample,
+                    descendants,
+                    key,
+                    stop,
+                )
         except Exception:
             for name in ("compositor.log", "shell.log"):
                 path = runtime / name

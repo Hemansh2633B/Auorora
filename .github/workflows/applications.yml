@@ -81,6 +81,7 @@ jobs:
             exit 1
           fi
           grep '^::notice title=GTK shell observations::' /tmp/shell-review
+          grep '^::notice title=Named desktop PSS KiB::' /tmp/shell-review
       - name: Publish GTK panels review
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-panels.png"
