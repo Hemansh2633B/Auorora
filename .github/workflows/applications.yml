@@ -1,0 +1,57 @@
+name: Native application suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Wayland applications and 30-minute soak
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install compositor build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential libvte-2.91-gtk4-dev libgtk-4-dev pkg-config \
+            libwayland-dev libxkbcommon-dev \
+            libegl-dev libgl-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+            libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
+            libxcb-randr0-dev libxcb-xkb-dev \
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pyatspi python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+      - name: Install GTK4 layer-shell development library
+        run: .github/scripts/gtk4-layer-shell.sh
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Build the suite and compositor
+        run: cargo build --workspace --no-default-features --locked
+      - name: Exercise applications and capture rendered windows
+        run: |
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds 1800 > /tmp/apps.log 2>&1; then
+            tail -100 /tmp/apps.log
+            detail=$(tail -c 3600 /tmp/apps.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-applications
+          path: ${{ runner.temp }}/suite/
+          if-no-files-found: error
