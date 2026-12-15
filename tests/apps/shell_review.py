@@ -18,6 +18,13 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     wait(lambda: len(panels()) == 2, 'two accessible panel windows')
     wait(lambda: node(lambda n: n.name == 'Applications' and
                       n.getRole() == pyatspi.ROLE_PUSH_BUTTON), 'Applications button')
+    key('Super_L+F10')
+    wait(lambda: node(lambda n: n.name == 'Applications' and
+                      n.getState().contains(pyatspi.STATE_FOCUSED)), 'keyboard focus enters panel')
+    key('Tab')
+    wait(lambda: node(lambda n: n.getState().contains(pyatspi.STATE_FOCUSED) and
+                      n.name != 'Applications'), 'panel focus advances')
+    key('Escape')
     ImageGrab.grab().save(out / 'gtk-panels.png')
     key('Super_L+d')
     wait(lambda: node(lambda n: n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY) and n.getState().contains(pyatspi.STATE_FOCUSED)), 'launcher search has keyboard focus')

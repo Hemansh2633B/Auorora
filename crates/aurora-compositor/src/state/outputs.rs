@@ -149,6 +149,9 @@ impl AppState {
         let previous = self.windows.focused();
         self.cancel_popup_grab();
         let fallback = self.topology.remove(id).unwrap();
+        if self.panel_keyboard == Some(id) {
+            self.panel_keyboard = None;
+        }
         if self.launcher == Some(id) {
             self.launcher = None
         }

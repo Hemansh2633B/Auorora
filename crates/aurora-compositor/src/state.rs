@@ -132,6 +132,7 @@ pub struct AppState {
     layer_focus: Option<WlSurface>,
     demand_focus: Option<WlSurface>,
     pub(super) visual_switcher: bool,
+    pub(super) panel_keyboard: Option<OutputId>,
     pub(super) switch_direction: Option<bool>,
     pub(super) launcher: Option<OutputId>,
     windows: WindowManager,
@@ -300,6 +301,7 @@ impl AppState {
             demand_focus: None,
             launcher: None,
             visual_switcher: false,
+            panel_keyboard: None,
             switch_direction: None,
             windows: WindowManager::with_settings(config.max_windows, config.window_management),
             roles: HashMap::new(),
@@ -396,8 +398,11 @@ impl AppState {
                         .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
                         .copied()
                     {
+                        if action == Action::Panel && !state.visual_switcher {
+                            return FilterResult::Forward;
+                        }
                         if state.layer_focus.is_some()
-                            && action != Action::Launcher
+                            && !matches!(action, Action::Launcher | Action::Panel)
                             && state.popup_grab.is_none()
                         {
                             return FilterResult::Forward;
@@ -700,6 +705,7 @@ impl AppState {
         }
         self.host_focused = focused;
         if !focused {
+            self.panel_keyboard = None;
             self.revert_display();
             self.host_blur();
         }

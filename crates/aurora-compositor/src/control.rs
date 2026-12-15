@@ -93,6 +93,7 @@ impl Control {
                     let mut sub = sub.borrow_mut();
                     if matches!(cmd, "1 hello" | "2 hello" | "3 hello") {
                         sub.v2 = cmd != "1 hello";
+                        state.panel_keyboard = None;
                         state.visual_switcher = cmd == "3 hello";
                         state.switch_direction = None;
                         sub.peer = Some(peer.to_owned());
@@ -101,6 +102,10 @@ impl Control {
                         continue;
                     }
                     if sub.peer.as_deref() != Some(peer) {
+                        continue;
+                    }
+                    if cmd == "3 dismiss-panel" && state.visual_switcher {
+                        state.panel_keyboard = None;
                         continue;
                     }
                     if let Some((out, raw)) = cmd
@@ -138,6 +143,7 @@ impl Control {
                         .strip_prefix("1 launcher ")
                         .and_then(|s| s.parse::<u64>().ok())
                     {
+                        state.panel_keyboard = None;
                         state.switch_direction = None;
                         if i == 0 {
                             state.launcher = None
@@ -173,6 +179,9 @@ impl Control {
         }
         if sub.v2 {
             use std::fmt::Write;
+            if let Some(out) = state.panel_keyboard {
+                let _ = write!(msg, "\npanel-focus\t{}", out.0);
+            }
             for (out, _) in state.topology.iter().take(8) {
                 let (count, title, app) = state.task_summary(out);
                 let _ = write!(msg, "\n{}\t{}\t{}\t{}", out.0, count, title, app);
@@ -195,6 +204,7 @@ impl Control {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
             Err(e) => {
                 tracing::debug!(%e,"shell unsubscribed");
+                state.panel_keyboard = None;
                 state.visual_switcher = false;
                 state.switch_direction = None;
                 state.launcher = None;

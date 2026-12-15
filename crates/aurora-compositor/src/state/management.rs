@@ -35,7 +35,16 @@ impl AppState {
         self.input_token = None;
         match action {
             Action::Displays => self.open_display_settings(),
+            Action::Panel => {
+                self.launcher = None;
+                self.panel_keyboard = if self.visual_switcher && self.panel_keyboard.is_none() {
+                    self.topology.active
+                } else {
+                    None
+                };
+            }
             Action::Launcher => {
+                self.panel_keyboard = None;
                 self.switch_direction = None;
                 self.launcher = if self.launcher.is_none() {
                     self.topology.active

@@ -15,6 +15,7 @@ type Task = (u64, String, String);
 struct State {
     ids: HashMap<String, u64>,
     ws: u8,
+    panel_keyboard: Option<u64>,
     open: u64,
     switch: bool,
     backward: bool,
@@ -41,6 +42,7 @@ impl State {
         for line in lines {
             let f: Vec<_> = line.split('\t').collect();
             match f.as_slice() {
+                ["panel-focus", out] => s.panel_keyboard = Some(out.parse().ok()?),
                 ["switch", dir] => {
                     s.switch = true;
                     s.backward = *dir == "previous"
@@ -76,6 +78,8 @@ struct Head {
     panel: gtk::Window,
     bg: gtk::Window,
     spaces: gtk::ComboBoxText,
+    apps: gtk::Button,
+    listening: std::cell::Cell<bool>,
     title: gtk::Label,
     clock: gtk::Label,
     network: gtk::Label,
@@ -157,6 +161,7 @@ impl Shell {
                 }
             }
         });
+        spaces.update_property(&[gtk::accessible::Property::Label("Current workspace")]);
         bar.append(&spaces);
         let title = gtk::Label::new(None);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -177,13 +182,19 @@ impl Shell {
             let b = gtk::Button::with_label(label);
             links.append(&b);
             let status = status.clone();
-            b.connect_clicked(move |_| match gio::DesktopAppInfo::new(desktop) {
-                Some(a) => {
-                    if let Err(e) = a.launch(&[], None::<&gio::AppLaunchContext>) {
-                        status.set_text(&e.to_string())
-                    }
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.send("3 dismiss-panel");
                 }
-                None => status.set_text(&format!("{label} is not installed")),
+                match gio::DesktopAppInfo::new(desktop) {
+                    Some(a) => {
+                        if let Err(e) = a.launch(&[], None::<&gio::AppLaunchContext>) {
+                            status.set_text(&e.to_string())
+                        }
+                    }
+                    None => status.set_text(&format!("{label} is not installed")),
+                }
             });
         }
         links.append(&status);
@@ -194,12 +205,27 @@ impl Shell {
         bar.append(&network);
         let clock = gtk::Label::new(None);
         bar.append(&clock);
+        let keys = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                if let Some(s) = weak.upgrade() {
+                    s.send("3 dismiss-panel")
+                }
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        panel.add_controller(keys);
         panel.present();
         Head {
             mon,
             panel,
             bg,
             spaces,
+            apps,
+            listening: Default::default(),
             title,
             clock,
             network,
@@ -244,6 +270,17 @@ impl Shell {
                 );
                 self.head(mon, id)
             });
+            let focus = state.panel_keyboard == Some(id);
+            if h.listening.replace(focus) != focus {
+                h.panel.set_keyboard_mode(if focus {
+                    KeyboardMode::Exclusive
+                } else {
+                    KeyboardMode::None
+                });
+                if focus {
+                    h.apps.grab_focus();
+                }
+            }
             h.spaces
                 .set_active(Some(u32::from(state.ws.saturating_sub(1))));
             h.title
