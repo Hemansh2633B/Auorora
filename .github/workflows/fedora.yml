@@ -4,22 +4,34 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      replay_run:
+        description: 'Optional successful RPM build run ID in this repository (installed replay only)'
+        type: string
+        required: false
+      full_review:
+        description: 'Run current full graphical contract against replayed RPMs (requires matching interfaces)'
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   rpm:
+    if: ${{ !inputs.replay_run }}
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
       options: --security-opt seccomp=unconfined
     steps:
-      - name: Install Fedora build tools and native headers
-        run: |
-          dnf install -y 'pkgconfig(vte-2.91-gtk4)' 'pkgconfig(gtk4-layer-shell-0)' gtk4-devel git cargo rust gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(egl)' 'pkgconfig(gl)' 'pkgconfig(x11-xcb)' 'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libinput)' 'pkgconfig(libudev)' 'pkgconfig(libseat)'
-          echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
+      - run: dnf install -y git
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Install Fedora build tools and native headers
+        run: |
+          bash .github/scripts/fedora-build-deps.sh
+          echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
       - name: Build locked offline RPM and inspect payload
         id: build
         shell: bash
@@ -31,18 +43,55 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: |
+            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
+          if-no-files-found: error
+          retention-days: 7
+  upgrade:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+      options: --security-opt seccomp=unconfined
+    steps:
+      - run: dnf install -y git
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/download
+      - name: Collect this run's candidate payload
+        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - uses: actions/checkout@v4
+        with:
+          ref: abde154e54942ac993c9fafd8228932660480b54
+          path: .previous
+      - name: Previous release build requirements
+        run: bash .github/scripts/fedora-build-deps.sh
       - name: Base-only transaction, previous RPM upgrade, runtime audit and removal
         shell: bash
         run: |
           trap 'echo "::error::Installed transaction failed at shell line $LINENO: $BASH_COMMAND"' ERR
           # Clean base-only installation is a separate transaction from upgrade.
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop-0*.rpm
+          test -x /usr/bin/aurora-gtk-shell
           test ! -e /usr/libexec/aurora-configd
           test ! -e /usr/libexec/aurora-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
           dnf remove -y aurora-desktop
           for app in files terminal system-monitor; do
-            dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-"$app"-0*.rpm
+            dnf install -y /tmp/candidate/aurora-desktop-"$app"-0*.rpm
             test -x "/usr/bin/aurora-$app"
             test ! -e /usr/bin/aurora-compositor
             dnf remove -y "aurora-desktop-$app"
@@ -50,20 +99,15 @@ jobs:
           done
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
-          mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
-          git archive --prefix=aurora-0.3.2-dev.1/ 5e3ffcb | gzip -n > "$old/SOURCES/aurora-0.3.2-dev.1.tar.gz"
-          # New vendor archive is a superset of the previous lock. Old spec's locked,
-          # offline Cargo build fails if the current vendor archive ever lacks one.
-          ln /tmp/rpms/SOURCES/aurora-vendor.tar.gz "$old/SOURCES/aurora-vendor.tar.gz"
-          git show 5e3ffcb:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
-          rpmbuild -bb --define "_topdir $old" "$old/SPECS/aurora.spec" >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
-          dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,ui-common}-0*.rpm
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/.previous"
+          AURORA_RPM_DIR="$old" .previous/scripts/build-fedora-rpm.sh >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
+          dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,files,terminal,system-monitor}-0*.rpm
           test ! -e /usr/libexec/aurora-portal
           export XDG_CONFIG_HOME=$(mktemp -d)
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
           if ! python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings aurora-desktop-files aurora-desktop-terminal aurora-desktop-system-monitor >/tmp/payload.log 2>&1; then
@@ -83,11 +127,28 @@ jobs:
           for app in files terminal system-monitor; do test ! -e "/usr/bin/aurora-$app"; done
           test ! -e /usr/bin/aurora-settings
           test ! -e /usr/libexec/aurora-portal
+  installed:
+    needs: rpm
+    if: ${{ !cancelled() && (needs.rpm.result == 'success' || inputs.replay_run) }}
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+      options: --security-opt seccomp=unconfined
+    steps:
+      - run: dnf install -y git
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/download
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.replay_run || github.run_id }}
+      - name: Collect this run's candidate payload
+        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
+          dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
           install -m644 tests/services/{installed-preview,installed-app-actions,session-actions,history-runtime,portal-client}.py /tmp/
@@ -101,18 +162,54 @@ jobs:
             detail=$(tail -c 3500 /tmp/preview.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           cat /tmp/preview.log
-      - uses: actions/upload-artifact@v4
+      - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
+        if: ${{ inputs.replay_run && !inputs.full_review }}
+        shell: bash
+        run: |
+          dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo
+          install -m644 tests/services/{replay-panel,panel_chord}.py tests/apps/host_frame.py /tmp/
+          install -m755 tests/services/xvfb-host.sh /tmp/
+          install -d -o aurora-test -m700 /tmp/installed-review
+          for variant in default matched calibrated xtest; do
+            dir=/tmp/installed-review/$variant
+            install -d -o aurora-test -m700 "$dir"
+            opts=(); driver=(/usr/bin/python3 /tmp/installed-preview.py)
+            if [[ $variant != default ]]; then opts=(-s '-screen 0 1280x800x24 -noreset -nolisten tcp'); fi
+            if [[ $variant == calibrated || $variant == xtest ]]; then driver=(/tmp/xvfb-host.sh); fi
+            runuser -u aurora-test -- xvfb-run -a "${opts[@]}" env AURORA_REVIEW_DIR="$dir" AURORA_TEST_DOMAIN=/tmp/exec-domain AURORA_REPLAY_PROBE=1 AURORA_GTK_SHELL=1 "${driver[@]}" >"/tmp/$variant.log" 2>&1 || tail -c 1200 "/tmp/$variant.log"
+            if [[ $variant == xtest ]]; then python3 -c 'import json,sys,re; d=json.load(open(sys.argv[1])); assert len(d["probe_colors"])==2 and min(d["probe_colors"])>4 and re.search(r"panel_keyboard=[1-9]",d["state"]),d' "$dir/probe.json"; fi
+            detail=$(cat "$dir"/{geometry.json,probe.json,synthetic-chord.txt,host-before.txt,host-after.txt} 2>/dev/null | head -c 3400) || :
+            echo "::notice title=RPM replay $variant::${detail//$'\n'/'%0A'}"
+          done
+      - name: Installed GTK shell accessibility and restart
+        if: ${{ !inputs.replay_run || inputs.full_review }}
+        shell: bash
+        run: |
+          dnf install -y python3-pillow
+          install -m644 tests/apps/{shell_review,host_frame,review}.py tests/services/{installed-gtk-shell,panel_chord}.py /tmp/
+          cd /tmp
+          for edge in top bottom; do
+            dir=/tmp/installed-review/$edge
+            install -d -o aurora-test -m700 /tmp/installed-review "$dir"
+            bottom=0; if [[ $edge == bottom ]]; then bottom=1; fi
+            if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -noreset -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR="$dir" AURORA_BOTTOM_REVIEW=$bottom AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >"/tmp/gtk-$edge.log" 2>&1; then
+              tail -c 4200 "/tmp/gtk-$edge.log" | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+              exit 1
+            fi
+            cat "/tmp/gtk-$edge.log"
+          done
+      # GitHub caps notices per step. Publish these separately and retain the
+      # bounded JPEG alongside its own full-resolution source in the artifact.
+      - name: Publish installed top-panel review
+        if: ${{ success() && (!inputs.replay_run || inputs.full_review) }}
+        run: python3 /tmp/review.py /tmp/installed-review/top/gtk-panels.png --save-jpeg
+      - name: Publish installed enlarged bottom-panel review
+        if: ${{ success() && (!inputs.replay_run || inputs.full_review) }}
+        run: python3 /tmp/review.py /tmp/installed-review/bottom/gtk-panels.png --supplemental --save-jpeg
+      - name: Preserve installed host frames and metrics, including failed first frame
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: experimental-fedora-rpm
-          path: |
-            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
-          if-no-files-found: error
-          retention-days: 7
+          name: installed-gtk-review
+          path: /tmp/installed-review
+          if-no-files-found: warn

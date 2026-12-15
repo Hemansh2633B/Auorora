@@ -39,3 +39,7 @@ Omitting `--backend` always selects Winit. A nested-only build rejects `--backen
 No multi-GPU import, direct scanout, HDR/color management, adaptive sync, hardware cursor plane, touchscreen gestures or X11 window manager. The software cursor honors client cursor surfaces/hotspots or a theme's default pointer (static image with built-in fallback; not a complete animated cursor theme). The pointer and keyboards form one logical seat. Mode changes are driven by device events/config at startup, not a settings daemon. No blanket claim for proprietary drivers, hybrid graphics, VT switching or suspend/resume without physical evidence.
 
 Sources reviewed: [Smithay 0.7.0 Anvil udev](https://github.com/Smithay/smithay/blob/v0.7.0/anvil/src/udev.rs), [libseat session](https://github.com/Smithay/smithay/blob/v0.7.0/src/backend/session/libseat.rs), [GBM swapchain](https://github.com/Smithay/smithay/blob/v0.7.0/src/backend/drm/surface/gbm.rs). This is not a copy of Anvil's multi-GPU compositor.
+
+## 0.5 development
+
+[Card retirement and rollback verification](SESSION_RECOVERY.md) and [pinned KMS API decision](MULTI_OUTPUT_TRANSACTIONS.md). Driver support for ATOMIC alone does not make independent swapchain queues atomic.

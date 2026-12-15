@@ -28,7 +28,7 @@ fn live(dir: &Path, name: &str) -> io::Result<String> {
     s.set_read_timeout(Some(Duration::from_secs(2)))?;
     s.connect(dir.join(format!("aurora-control-{name}")))?;
     s.send(b"2 info")?;
-    let mut b = [0; 2049];
+    let mut b = [0; 32769];
     let n = s.recv(&mut b)?;
     if n == b.len() {
         return Err(io::Error::other("Oversized diagnostic response"));
@@ -48,6 +48,9 @@ fn main() {
         rt.and_then(|d| live(&d, &env::var("WAYLAND_DISPLAY").ok()?).ok())
             .unwrap_or_else(|| "No reachable Aurora compositor".into())
     );
+    if env::args().nth(1).as_deref() == Some("--compositor-only") {
+        return;
+    }
     for name in [
         "org.aurora.Settings1",
         "org.freedesktop.Notifications",

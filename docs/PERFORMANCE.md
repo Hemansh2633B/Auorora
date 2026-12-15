@@ -277,3 +277,48 @@ The [paired service comparison](https://github.com/Hemansh2633B/Auorora/actions/
 | Post-activity | 240 | 237,141 / 237,625 | 0 / 0 | 0 / 0 | **7.37 / 10.77** |
 
 Post-activity per-app PSS median/p95 KiB: Files 20,479/20,479, Terminal 20,249/20,249, Monitor 19,337/19,817. File descriptor median/p95: Files 15/15 throughout; Terminal 13/13 idle, 14/15 active, 15/15 post-activity; Monitor 11/11 throughout. The fixture completed orderly teardown. This does **not** prove zero growth: the tree retained about 4.3 MiB more median PSS post-activity than initially idle. Monitor CPU was substantially higher after activity. Focus/visibility and workload history are not matched across these two phases; profile the visible monitor before making a power or efficiency claim. `0.00%` means no tick delta at the reporting resolution, not zero instructions executed.
+
+## 0.5 development
+
+The 0.5 Monitor changes avoid tokenizing every proc stat into a vector, unnecessary case folding for empty searches, and formatting/GTK label lookups for unchanged visible rows. Sampling still awaits one worker, with the configured interval, a 120-point chart, 256 displayed rows and PID/start-time identity. This removes work by inspection; it does **not** by itself explain or quantify the historical post-activity rise. Compare identical software-rendered workloads, sampler intervals, focus/visibility and process counts.
+
+Isolated parser comparison on the agent CPU, `rustc 1.88.0 -O`, same synthetic 50-field row, 25 alternating paired batches × 100,000 calls: 0.4 baseline median/p95 **565/608 ns** versus candidate **282/295 ns** per parse. [Machine-readable result](evidence/0.5/stat-parser.json); reproduce with `python3 scripts/bench-monitor-stat.py abde154 4fd0866`. This excludes `/proc` I/O, GTK and rendering. Do not extrapolate this ratio to desktop CPU. A separate 1800-second GTK soak uses 5 minutes idle, 10 minutes of activity and 15 minutes of post-activity observation; the legacy 5/5/20 workload remains for matched comparisons.
+
+**Reproduction on the requested base:** the [abde154 1800 s run](https://github.com/Hemansh2633B/Auorora/actions/runs/49619841852/job/152811809791) completed the original workload. Monitor CPU median/p95 (% of one core) was **1.00/1.20** initial idle (59 intervals), **4.95/7.55** activity (48), **1.00/1.40** post-activity (237). [Summary](evidence/0.5/monitor-baseline-abde154.json). It did **not** reproduce sustained 7.37% post-activity CPU on this runner. Do not attribute the older observation to unbounded history or claim to have fixed a reproducible busy loop. Keep the matched workload and separate main-thread counters for future regressions.
+
+For a traced physical session `report.json` summarizes up to the first 4,096 observed samples of render-and-submit duration, monotonic kernel inter-flip interval and preview request-to-presentation duration (microseconds, count/median/nearest-rank p95). A count of zero means **not observed**, not zero latency. Inter-flip intervals include idle gaps. In nested tests `shell-metrics.json` measures the observer's time to accessible controls and records shell PSS/FDs before and after output reconnect and restart; scheduling and AT-SPI traversal contribute to these numbers. `components.json` groups phase samples by process instance and excludes intervals across PID reuse. Bus-activated services outside the observed process tree are not counted as zero-cost.
+
+[Short GTK observation, c6a4194](https://github.com/Hemansh2633B/Auorora/actions/runs/49627811403/job/152840365508): process start → observed panel **208 ms**, launcher shortcut → focused search **140 ms**, Alt+Tab → accessible task **87 ms**, shell termination → two replacement panels **517 ms**. Shell PSS/FDs were 76,135 KiB/15 initially, 79,172/16 after reconnect and 74,883/15 after process restart. [Single observation](evidence/0.5/shell-c6a4194.json), not a phase distribution or a leak test.
+
+The short source GTK review has a separate `desktop-census.json` fixture, outside the matched 1800 s phase timer. With Terminal, Files, Monitor, Settings and Clipboard open it measures the same required process instances before and after virtual output removal/recreation; after shell restart only the shell may be replaced. Known notification and portal bus owners are looked up without activation; optional XWayland is counted only if running. Each observation pairs tick counts over a measured two-second window and records PSS/FDs per process. The named PSS subtotal is not whole-system memory; missing roles are explicit.
+
+### Matched candidate and longer GTK workload
+
+Both d498cf4 1800 s jobs completed. CPU below is percent of one core, median / p95. These are per-run distributions, **not confidence intervals**. The first two rows ran the original 5 min idle / 5 min activity / 20 min post workload with the fallback shell; the GTK row has 10 minutes of activity and 15 minutes post and is **not** the same treatment.
+
+| Shell and revision | Monitor idle | Monitor activity | Monitor post | Readable session PSS KiB, post median / p95 |
+|---|---:|---:|---:|---:|
+| SCTK abde154 | 1.00 / 1.20 | 4.95 / 7.55 | 1.00 / 1.40 | 262,080 / 262,116 |
+| SCTK d498cf4 | 0.60 / 1.00 | 3.29 / 6.83 | 0.60 / 1.00 | 262,637 / 262,637 |
+| GTK d498cf4 | 0.80 / 1.00 | 4.81 / 12.03 | **7.27 / 11.93** | 349,175 / 349,219 |
+
+[Matched candidate measurements](evidence/0.5/matched-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16924292012) · [GTK measurements](evidence/0.5/gtk-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16923142323). Monitor FDs median/p95 stayed 11/11 throughout both candidate runs. Matched post median PSS for Monitor increased from 19,329 to 19,631 KiB. In the GTK workload the session retained 55,485 KiB more median readable PSS post than idle; attribution requires component measurements. The high post-activity CPU **does recur** under the longer GTK exercise, despite the faster parser. Focus at activity end varies with the last iteration; these samples alone do not establish the cause. Do not claim the desktop idle CPU problem is fixed.
+
+### What was left in front?
+
+The soak changes the selected task once per activity iteration, in the order Terminal → Files → Monitor. A time limit, not a fixed iteration count, ends activity. One phase sample is recorded per completed iteration. Same phase duration therefore **does not imply the same final foreground task**. Here is the last *requested* task reconstructed from each activity count; this is not an independent observation of focus.
+
+| Revision / workload | Completed activity iterations | Last task requested | Post Monitor CPU % median / p95 |
+|---|---:|---|---:|
+| eb63866 / 5 min activity | 48 | Monitor | 7.37 / 10.77 |
+| abde154 / 5 min | 49 | Terminal | 1.00 / 1.40 |
+| d498cf4 / 5 min | 49 | Terminal | 0.60 / 1.00 |
+| d498cf4 / 10 min GTK | 96 | Monitor | 7.27 / 11.93 |
+| [9105d16 / 5 min](evidence/0.5/matched-soak-9105d16.json) | 49 | Terminal | 1.00 / 1.20 |
+| [9105d16 / 10 min GTK](evidence/0.5/gtk-soak-9105d16.json) | 98 | Files | 0.60 / 1.00 |
+
+In the [short controlled test at 51d131f](https://github.com/Hemansh2633B/Auorora/actions/runs/49633968883/job/152862440391), the same Monitor PID used median **4.75%** while active (main thread **4.50%**), **0.00%** paused and **0.75%** sampling on another workspace. Four two-second intervals per condition; paused p95 was 8.50%, so this is not a steady-state or power claim. The data support visible UI work as a contributor; they don't apportion it between drawing, layout, AT-SPI and row updates. Later reports include iteration count, last requested task and a passive AT-SPI snapshot of active suite windows at the start of the post phase. Missing observation is not proof that nothing was focused.
+
+[178ee3c GTK 30-minute run](https://github.com/Hemansh2633B/Auorora/actions/runs/49634175864/artifacts/16928902604): 98 activity iterations ending with a Files request, post Monitor CPU **0.60/1.00%**, main thread **0.60/0.80%** (178 intervals). [Matched SCTK run](https://github.com/Hemansh2633B/Auorora/actions/runs/49634175864/artifacts/16930510499): 49 iterations ending with Terminal, same post medians/p95 (239 intervals). Neither is a foreground-Monitor-to-foreground-Monitor comparison. The short harness now records opt-in `CLOCK_THREAD_CPUTIME_ID` deltas for enumeration, worker sort, chart draw and GTK table update; its JSON contains only stage, monotonic end time and thread CPU nanoseconds. The scopes exclude GTK layout, painting outside the chart and accessibility delivery. The two long workloads do not enable stage tracing.
+
+At `aa377ad` the passive AT-SPI phase-boundary observation succeeded: [GTK raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49644276693/artifacts/16933430492) observed **Files active** after 98 iterations; Monitor post CPU was **0.60/1.00%** (178 intervals), main thread 0.60/0.80%, readable session PSS 352,832/352,844 KiB. The [matched fallback artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49644276693/artifacts/16933215655) observed **Terminal active** after 49; Monitor post CPU was **0.80/1.00%** (238 intervals), main thread 0.60/0.80%, session PSS 261,429/261,449 KiB. This verifies what was active **in these runs only**; neither measured sustained visible Monitor CPU.

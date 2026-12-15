@@ -60,7 +60,7 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
             for press in d.remove(id) {
                 match press {
                     Press::Key(k) => s.seat_key(k.into(), KeyState::Released, 0),
-                    Press::Button(b) => s.seat_button(b, ButtonState::Released, 0),
+                    Press::Button(b) => s.lost_pointer_button(b),
                 }
             }
             tracing::info!(id, "input device removed");

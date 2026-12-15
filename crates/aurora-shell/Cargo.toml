@@ -7,6 +7,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+aurora-shell-common={path="../aurora-shell-common"}
 aurora-core = { path = "../aurora-core" }
 smithay-client-toolkit = "=0.19.2"
 wayland-client = "0.31"

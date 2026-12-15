@@ -9,4 +9,5 @@ pub mod layout;
 pub mod output;
 pub mod workspace;
 
+pub mod display_plan;
 pub mod native;

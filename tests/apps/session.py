@@ -10,8 +10,15 @@ from PIL import ImageChops, ImageGrab
 parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
+parser.add_argument("--shell-review", action="store_true")
+parser.add_argument(
+    "--contrast-bottom",
+    action="store_true",
+    help="exercise bottom panels with HighContrast and larger text",
+)
+parser.add_argument("--activity-seconds", type=int, choices=(300, 600), default=300)
 args = parser.parse_args()
-assert args.seconds in (0, 1800)
+assert args.seconds in (0, 1800) and (not args.contrast_bottom or args.shell_review)
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 bin_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug"
@@ -45,6 +52,7 @@ def sample(pid):
     return {
         "pid": pid,
         "ticks": int(f[11]) + int(f[12]),
+        "start_ticks": int(f[19]),
         "pss_kib": int(
             next(
                 l.split()[1]
@@ -106,9 +114,20 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         GTK_A11Y="atspi",
         DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + t + "/nosystem",
     )
-    supervisor = sp.Popen(
-        ["scripts/run-integrated-preview.sh"], env=env, start_new_session=True
-    )
+    command = ["scripts/run-integrated-preview.sh"]
+    if args.shell_review:
+        env["AURORA_GTK_SHELL"] = "1"
+        config = Path("examples/desktop.toml")
+        if args.contrast_bottom:
+            env.update(GTK_THEME="HighContrast", GDK_DPI_SCALE="1.35")
+            text = config.read_text().replace(
+                'panel_edge = "top"',
+                'panel_edge = "bottom"\ngtk_theme = "HighContrast"',
+            )
+            config = root / "bottom.toml"
+            config.write_text(text)
+        command.extend(["--config", str(config)])
+    supervisor = sp.Popen(command, env=env, start_new_session=True)
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
     runtime = sock.parent
@@ -162,9 +181,51 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         check=True,
         timeout=5,
     )
+    if args.shell_review:
+        import shell_review
+
+        try:
+            shell_review.run(
+                wait,
+                named,
+                node,
+                key,
+                type_text,
+                supervisor,
+                descendants,
+                out,
+                bottom=args.contrast_bottom,
+            )
+            if not args.contrast_bottom:
+                import desktop_census
+
+                desktop_census.run(
+                    bin_dir,
+                    out,
+                    env,
+                    supervisor,
+                    wait,
+                    named,
+                    sample,
+                    descendants,
+                    key,
+                    stop,
+                )
+        except Exception:
+            for name in ("compositor.log", "shell.log"):
+                path = runtime / name
+                if path.is_file():
+                    print(name, path.read_text(errors="replace")[-1000:], flush=True)
+            raise
+        supervisor.terminate()
+        assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
+        raise SystemExit(0)
+    expected_shell = (
+        "aurora-gtk-shell" if env.get("AURORA_GTK_SHELL") == "1" else "aurora-shell"
+    )
     wait(
         lambda: any(
-            Path("/proc", str(p), "comm").read_text().strip() == "aurora-shell"
+            Path("/proc", str(p), "comm").read_text().strip() == expected_shell[:15]
             for p in descendants(supervisor.pid)
             if Path("/proc", str(p), "comm").exists()
         ),
@@ -176,10 +237,22 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     starts = []
     marker = home / "pty-result"
 
-    def start(binary, ready, *argv):
+    def start(binary, ready, *argv, profile=False):
         frame = ImageGrab.grab().convert("RGB")
         start = time.monotonic()
-        proc = sp.Popen([bin_dir / ("aurora-" + binary), *argv], env=env, cwd=home)
+        # Profile the final, controlled short session only. No trace I/O in
+        # either treatment of the long baseline/candidate comparison.
+        err = (
+            cleanup.enter_context((root / "monitor-stderr").open("w"))
+            if profile
+            else None
+        )
+        proc = sp.Popen(
+            [bin_dir / ("aurora-" + binary), *argv],
+            env=dict(env, AURORA_MONITOR_PROFILE="1") if profile else env,
+            cwd=home,
+            stderr=err,
+        )
         cleanup.callback(stop, proc)
         apps[binary] = proc
 
@@ -400,11 +473,26 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             close(binary)
             time.sleep(0.15)
     for binary, ready, argv in launches:
-        start(binary, ready, *argv)
+        start(
+            binary,
+            ready,
+            *argv,
+            profile=args.seconds == 0 and binary == "system-monitor",
+        )
 
     def snapshot(phase):
         data = {k: sample(p.pid) for k, p in apps.items()}
+        monitor_pid = apps["system-monitor"].pid
+        stat = (
+            Path(f"/proc/{monitor_pid}/task/{monitor_pid}/stat")
+            .read_text()
+            .rsplit(")", 1)[1]
+            .split()
+        )
+        data["system-monitor"]["ui_ticks"] = int(stat[11]) + int(stat[12])
+        data["system-monitor"]["threads"] = int(stat[17])
         total = 0
+        components = {}
         missing = []
         for p in set(
             descendants(supervisor.pid)
@@ -412,7 +500,15 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             + [c for p in apps.values() for c in descendants(p.pid)]
         ):
             try:
-                total += sample(p)["pss_kib"]
+                observed = sample(p)
+                total += observed["pss_kib"]
+                # Only collect named desktop binaries, never command arguments.
+                comm = Path(f"/proc/{p}/comm").read_text().strip()
+                if comm.startswith("aurora-") or comm in (
+                    "Xwayland",
+                    "xdg-desktop-por",
+                ):
+                    components[str(p)] = dict(name=comm, **observed)
             except (FileNotFoundError, ProcessLookupError, StopIteration):
                 pass
             except PermissionError:
@@ -422,6 +518,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 time=time.monotonic(),
                 phase=phase,
                 apps=data,
+                components=components,
                 readable_session_pss_kib=total,
                 unreadable=missing,
             )
@@ -446,8 +543,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     snapshot("reopened")
     start_time = time.monotonic()
     iteration = 0
+    post_context = None
     while (elapsed := time.monotonic() - start_time) < args.seconds:
-        if 300 <= elapsed < 600:
+        if 300 <= elapsed < 300 + args.activity_seconds:
             iteration += 1
             if iteration % 3 == 1:
                 choose_task("aurora terminal")
@@ -469,10 +567,63 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 helper.wait(3)
                 key("Super_L+2")
                 key("Super_L+1")
+        elif elapsed >= 300 + args.activity_seconds and post_context is None:
+            # One passive observation. Do not move focus to make the metric
+            # look like idle: the original workload deliberately leaves clients up.
+            post_context = {
+                "iterations": iteration,
+                "last_requested_task": (
+                    ("system-monitor", "terminal", "files")[iteration % 3]
+                    if iteration
+                    else None
+                ),
+                "atspi_active_suite_apps": [],
+            }
+            pids = {p.pid: name for name, p in apps.items()}
+            for application in pyatspi.Registry.getDesktop(0):
+                try:
+                    name = pids.get(application.get_process_id())
+                    if name and any(
+                        w and w.getState().contains(pyatspi.STATE_ACTIVE)
+                        for w in application
+                    ):
+                        post_context["atspi_active_suite_apps"].append(name)
+                except (LookupError, RuntimeError, AttributeError):
+                    # Empty means not observed, not proof that no window had focus.
+                    continue
         time.sleep(5)
-        snapshot("idle" if elapsed < 300 else "activity" if elapsed < 600 else "soak")
+        snapshot(
+            "idle"
+            if elapsed < 300
+            else "activity" if elapsed < 300 + args.activity_seconds else "soak"
+        )
+    if args.seconds == 0 or expected_shell == "aurora-gtk-shell":
+        import monitor_decay
+
+        monitor_decay.run(
+            apps["system-monitor"].pid, out, choose_task, click, key, wait, named
+        )
     for p in apps.values():
         stop(p)
+    trace = root / "monitor-stderr"
+    if args.seconds == 0:
+        import re
+
+        stages = [
+            dict(end_mono_ns=int(t), stage=k, thread_cpu_ns=int(n))
+            for t, k, n in re.findall(
+                r"^aurora-stage (\d+) (enumeration|sort|chart|table) (\d+)$",
+                trace.read_text(),
+                re.M,
+            )
+        ]
+        assert {r["stage"] for r in stages} == {
+            "enumeration",
+            "sort",
+            "chart",
+            "table",
+        }, "incomplete Monitor stage trace"
+        (out / "monitor-stages.json").write_text(json.dumps(stages))
     supervisor.terminate()
     assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
     (out / "measurements.json").write_text(
@@ -484,6 +635,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 copy_interaction_ms=copy_ms,
                 ticks_per_second=os.sysconf("SC_CLK_TCK"),
                 duration=args.seconds,
+                shell=expected_shell,
+                activity_seconds=args.activity_seconds,
+                post_activity_context=post_context,
                 pty_15000_lines_producer_ms=burst_ms,
             ),
             indent=2,

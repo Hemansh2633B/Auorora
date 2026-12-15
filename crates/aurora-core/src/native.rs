@@ -178,24 +178,30 @@ pub fn select_mode(policy: &Connector, modes: &[(i32, i32, i32, bool)]) -> Optio
 #[derive(Default, Debug)]
 pub struct FrameGate {
     dirty: bool,
-    pending: bool,
+    pending: Option<std::time::Instant>,
 }
 impl FrameGate {
     pub fn invalidate(&mut self) {
         self.dirty = true
     }
     pub fn start(&mut self) -> bool {
-        if self.pending || !self.dirty {
+        if self.pending.is_some() || !self.dirty {
             return false;
         }
         self.dirty = false;
         true
     }
-    pub fn queued(&mut self) {
-        self.pending = true
+    pub fn queued(&mut self, at: std::time::Instant) {
+        self.pending = Some(at)
+    }
+    /// The event-loop wake and failure check use exactly the same deadline.
+    pub fn wait(&self, now: std::time::Instant) -> Option<std::time::Duration> {
+        self.pending.map(|at| {
+            std::time::Duration::from_secs(3).saturating_sub(now.saturating_duration_since(at))
+        })
     }
     pub fn complete(&mut self) {
-        self.pending = false
+        self.pending = None
     }
 }
 #[cfg(test)]
@@ -240,10 +246,17 @@ mod tests {
         let mut g = FrameGate::default();
         g.invalidate();
         assert!(g.start());
-        g.queued();
+        let start = std::time::Instant::now();
+        g.queued(start);
+        assert_eq!(g.wait(start), Some(std::time::Duration::from_secs(3)));
+        assert_eq!(
+            g.wait(start + std::time::Duration::from_secs(3)),
+            Some(std::time::Duration::ZERO)
+        );
         g.invalidate();
         assert!(!g.start());
         g.complete();
+        assert!(g.wait(start).is_none());
         assert!(g.start());
         assert!(!g.start())
     }
@@ -348,6 +361,30 @@ mod lifecycle_tests {
         assert!(!d.transition("b", key, true));
         assert!(d.remove("a").is_empty());
         assert_eq!(d.remove("b"), vec![key]);
+    }
+    #[test]
+    fn repeated_device_and_seat_lifetimes() {
+        let mut d = Devices::default();
+        let mut phase = SeatPhase::Waiting;
+        for _ in 0..128 {
+            phase.activation();
+            assert!(!phase.can_present());
+            phase.ready();
+            assert!(phase.can_present());
+            for name in ["kbd", "mouse"] {
+                assert!(d.register(name));
+            }
+            let k = Press::Key(37);
+            let b = Press::Button(272);
+            assert!(d.transition("kbd", k, true));
+            assert!(d.transition("mouse", b, true));
+            assert_eq!(d.remove("mouse"), vec![b]);
+            assert!(d.contains("kbd"));
+            assert_eq!(d.remove("kbd"), vec![k]);
+            phase.pause();
+            phase.ready();
+            assert!(!phase.can_present());
+        }
     }
     #[test]
     fn revoke_and_reacquire() {

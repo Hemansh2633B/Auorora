@@ -1,3 +1,4 @@
+mod profile;
 mod sample;
 mod table;
 use gtk::{gio, glib, prelude::*};
@@ -33,6 +34,7 @@ fn window(app: &gtk::Application) {
     let history = Rc::new(RefCell::new(VecDeque::<[Option<f64>; 4]>::new()));
     let h = history.clone();
     graph.set_draw_func(move |_, cr, w, height| {
+        let _measure = profile::Scope::new("chart");
         let h = h.borrow();
         for (i, (r, g, b)) in [
             (0.20, 0.55, 0.95),
@@ -178,18 +180,38 @@ fn window(app: &gtk::Application) {
         });
     }
     let table = table::Table::new(list, rows, search, order, mine);
-    let running = Rc::new(Cell::new(true));
-    let alive = running.clone();
-    w.connect_destroy(move |_| alive.set(false));
-    let weak = w.downgrade();
-    glib::spawn_future_local(async move {
+    let (wake, changed) = async_channel::bounded(1);
+    let epoch = Rc::new(Cell::new(0_u64));
+    let toggle_epoch = epoch.clone();
+    let toggle_wake = wake.clone();
+    pause.connect_toggled(move |_| {
+        toggle_epoch.set(toggle_epoch.get().wrapping_add(1));
+        let _ = toggle_wake.try_send(());
+    });
+    interval.connect_value_changed(move |_| {
+        let _ = wake.try_send(());
+    });
+    let sampler = glib::spawn_future_local(async move {
         let mut prior = Prior::default();
-        while running.get() && weak.upgrade().is_some() {
-            if !pause.is_active() {
+        loop {
+            let _ = changed.try_recv();
+            if pause.is_active() {
+                prior = Prior::default();
+                if changed.recv().await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            let sampled_epoch = epoch.get();
+            {
                 let prev = std::mem::take(&mut prior);
                 let Ok(s) = gio::spawn_blocking(move || sample::collect(prev)).await else {
                     break;
                 };
+                if pause.is_active() || epoch.get() != sampled_epoch {
+                    prior = Prior::default();
+                    continue;
+                }
                 prior = s.prior;
                 summary.set_text(&s.summary);
                 cores.set_text(&s.cores);
@@ -203,9 +225,19 @@ fn window(app: &gtk::Application) {
                 graph.queue_draw();
                 table.replace(s.processes);
             }
-            glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)).await;
+            futures_lite::future::race(
+                glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)),
+                async {
+                    let _ = changed.recv().await;
+                },
+            )
+            .await;
+            if epoch.get() != sampled_epoch {
+                prior = Prior::default();
+            }
         }
     });
+    w.connect_destroy(move |_| sampler.abort());
     w.present();
 }
 fn main() -> glib::ExitCode {

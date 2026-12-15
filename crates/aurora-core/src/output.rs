@@ -102,6 +102,13 @@ impl Monitor {
         }
     }
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeadLayout {
+    pub name: String,
+    pub bounds: Rect,
+    pub scale: u8,
+    pub transform: Orientation,
+}
 #[derive(Debug, Default)]
 pub struct Topology {
     next: u64,
@@ -137,6 +144,36 @@ pub fn valid_name(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 impl Topology {
+    /// Plan replacement in a fresh coordinate space: swapping two monitors must
+    /// not collide with either monitor's *old* rectangle. Never roll back `next`.
+    pub fn projected(&self, layout: &[HeadLayout]) -> Result<Self, OutputError> {
+        let mut staged = Self {
+            next: self.next,
+            ..Self::default()
+        };
+        for head in layout {
+            let old = self.iter().find(|(_, m)| m.name == head.name);
+            let id = staged.insert(
+                head.name.clone(),
+                head.bounds,
+                head.scale,
+                old.map(|(id, _)| id),
+            )?;
+            staged.orient(id, head.transform)?;
+            if let Some((_, m)) = old {
+                let h = staged.items.get_mut(&id).unwrap();
+                h.pointer = (
+                    m.pointer.0.clamp(0., f64::from(h.bounds.width - 1)),
+                    m.pointer.1.clamp(0., f64::from(h.bounds.height - 1)),
+                );
+            }
+        }
+        staged.active = self
+            .active
+            .filter(|i| staged.items.contains_key(i))
+            .or_else(|| staged.items.keys().next().copied());
+        Ok(staged)
+    }
     pub fn iter(&self) -> impl Iterator<Item = (OutputId, &Monitor)> {
         self.items
             .iter()
@@ -205,6 +242,15 @@ impl Topology {
         Err(OutputError::Conflict)
     }
     pub fn register(&mut self, name: String, r: Rect, scale: u8) -> Result<OutputId, OutputError> {
+        self.insert(name, r, scale, None)
+    }
+    fn insert(
+        &mut self,
+        name: String,
+        r: Rect,
+        scale: u8,
+        existing: Option<OutputId>,
+    ) -> Result<OutputId, OutputError> {
         self.validate(None, r, scale)?;
         if !valid_name(&name) {
             return Err(OutputError::Invalid);
@@ -215,8 +261,13 @@ impl Topology {
         if self.items.len() >= 8 {
             return Err(OutputError::Limit);
         }
-        self.next = self.next.checked_add(1).ok_or(OutputError::Limit)?;
-        let id = OutputId(self.next);
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                self.next = self.next.checked_add(1).ok_or(OutputError::Limit)?;
+                OutputId(self.next)
+            }
+        };
         self.items.insert(
             id,
             Monitor {

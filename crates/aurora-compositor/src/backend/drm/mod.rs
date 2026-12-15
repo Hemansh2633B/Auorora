@@ -37,11 +37,61 @@ type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Events {
     cards: BTreeMap<u64, PathBuf>,
     selected: Option<u64>,
-    rescan: bool,
+    // Survives pause; connector names are only unique on this card.
+    topology_card: Option<u64>,
+    card_removed: bool,
+    scan_at: Option<Instant>,
     reopen: bool,
     flips: HashMap<crtc::Handle, Option<DrmEventMetadata>>,
     card_error: Option<String>,
     fault: Option<String>,
+}
+/// Kernel completions on this FD identify a CRTC, not our Head instance.
+/// Never reuse a CRTC in scan() while a buffer on its old queue is pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScanStep {
+    NotDue,
+    Drain,
+    Discover,
+}
+fn scan_step(deadline: Option<Instant>, now: Instant, pending: bool) -> ScanStep {
+    match deadline {
+        Some(d) if d <= now && pending => ScanStep::Drain,
+        Some(d) if d <= now => ScanStep::Discover,
+        _ => ScanStep::NotDue,
+    }
+}
+/// Shared policy for a live card reporting an error during rendering,
+/// submission or completion. Never retry a failed preview as the new desktop.
+#[derive(Default)]
+struct Recovery {
+    rebuilt: bool,
+}
+impl Recovery {
+    fn reopen(
+        &mut self,
+        rolled_back: bool,
+        restoring: bool,
+        reason: &dyn std::fmt::Display,
+    ) -> NativeResult<()> {
+        if rolled_back {
+            tracing::warn!(%reason,"presentation failed; restoring previous scanouts");
+        } else if restoring {
+            return Err(format!("failed to present restored scanout: {reason}").into());
+        } else if self.rebuilt {
+            return Err(
+                format!("presentation still failing after renderer recreation: {reason}").into(),
+            );
+        } else {
+            self.rebuilt = true;
+            tracing::warn!(%reason,"rebuilding DRM/EGL resources");
+        }
+        Ok(())
+    }
+    fn fault(&mut self, state: &mut AppState, reason: &dyn std::fmt::Display) -> NativeResult<()> {
+        let rolled_back = state.revert_display();
+        self.reopen(rolled_back, state.displays.restoring.is_some(), reason)
+    }
 }
 pub fn run(config: Config) -> NativeResult<()> {
     let(session,notifier)=LibSeatSession::new().map_err(|e|format!("libseat acquisition failed: {e}; start from an active local VT under logind or an authorized seatd session"))?;
@@ -78,7 +128,7 @@ pub fn run(config: Config) -> NativeResult<()> {
         ..Default::default()
     }));
     let e = events.clone();
-    handle.insert_source(udev, move |event, _, _| {
+    handle.insert_source(udev, move |event, _, state| {
         let mut e = e.borrow_mut();
         match event {
             UdevEvent::Added { device_id, path } => {
@@ -89,12 +139,21 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
             UdevEvent::Changed { device_id } => {
                 if e.selected == Some(device_id) {
-                    e.rescan = true
+                    // Invalidate an editor immediately, but coalesce connector-change
+                    // storms into one bounded discovery pass, without delaying flips.
+                    state.displays.invalidate();
+                    state.revert_display();
+                    e.scan_at.get_or_insert_with(|| {
+                        Instant::now() + std::time::Duration::from_millis(80)
+                    });
                 }
             }
             UdevEvent::Removed { device_id } => {
                 e.cards.remove(&device_id);
-                if e.selected == Some(device_id) {
+                if e.topology_card == Some(device_id) {
+                    state.displays.invalidate();
+                    state.revert_display();
+                    e.card_removed = true;
                     e.reopen = true
                 }
             }
@@ -111,20 +170,28 @@ pub fn run(config: Config) -> NativeResult<()> {
     }
     let devices = Rc::new(RefCell::new(aurora_core::native::Devices::default()));
     let input_devices = devices.clone();
-    let active = session.clone();
-    handle.insert_source(
-        LibinputInputBackend::new(input.clone()),
-        move |event, _, state| {
-            if active.is_active() {
-                input::dispatch(event, state, &mut input_devices.borrow_mut());
-            }
-        },
-    )?;
     let phase = Rc::new(Cell::new(if session.is_active() {
         SeatPhase::Acquiring
     } else {
         SeatPhase::Waiting
     }));
+    let input_phase = phase.clone();
+    let active = session.clone();
+    handle.insert_source(
+        LibinputInputBackend::new(input.clone()),
+        move |event, _, state| {
+            use smithay::backend::input::InputEvent;
+            if active.is_active()
+                && (input_phase.get().can_present()
+                    || matches!(
+                        event,
+                        InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
+                    ))
+            {
+                input::dispatch(event, state, &mut input_devices.borrow_mut());
+            }
+        },
+    )?;
     let seat_phase = phase.clone();
     let e = events.clone();
     let mut seat_input = input.clone();
@@ -157,6 +224,8 @@ pub fn run(config: Config) -> NativeResult<()> {
                 };
                 if !ok {
                     e.fault = Some("libinput failed to acquire devices on activation".into());
+                    s.host_focus(false);
+                    return;
                 }
                 s.host_focus(true);
                 tracing::info!("reacquiring active seat");
@@ -165,12 +234,13 @@ pub fn run(config: Config) -> NativeResult<()> {
     })?;
     let mut card: Option<gpu::Gpu> = None;
     let mut ready = false;
-    let mut retried = false;
+    let mut recovery = Recovery::default();
     let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
-        if e.rescan || e.reopen {
+        let rescan = e.scan_at.is_some_and(|t| Instant::now() >= t);
+        if rescan || e.reopen {
             state.revert_display();
         }
         state.check_display_timeout();
@@ -181,15 +251,29 @@ pub fn run(config: Config) -> NativeResult<()> {
         if let Some(reason) = e.card_error.take() {
             if !session.is_active() || e.reopen {
                 tracing::debug!(%reason,"discarded event from retiring card");
-            } else if retried {
-                return Err(reason.into());
             } else {
-                tracing::warn!(%reason,"recreating DRM device");
-                retried = true;
+                recovery.fault(&mut state, &reason)?;
+                state.displays.recreate = false;
                 e.reopen = true;
             }
         }
         if e.reopen {
+            if std::mem::take(&mut e.card_removed) {
+                e.topology_card = None;
+                if state.displays.restoring.take().is_some() {
+                    tracing::warn!("card removed; cannot restore its scanouts");
+                }
+                let ids: Vec<_> = state.topology.iter().map(|(id, _)| id).collect();
+                for id in ids {
+                    state.withdraw(id);
+                }
+            }
+            if session.is_active() {
+                let mut p = phase.get();
+                p.activation();
+                phase.set(p);
+            }
+            e.scan_at = None;
             if let Some(mut g) = card.take() {
                 if !session.is_active() {
                     g.drm.pause();
@@ -207,16 +291,35 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .map(|(d, p)| (*d, p.clone()))
                     .filter(|(_, p)| !explicit || Some(p) == preferred.as_ref())
                     .collect();
+                let had_candidate = !choices.is_empty();
                 choices.sort_by_key(|(_, p)| Some(p) != preferred.as_ref());
                 let mut reason = "no selected DRM device is available".to_owned();
                 for (d, p) in choices {
                     match gpu::Gpu::open(&p, session.clone()) {
                         Ok((mut gpu, src)) => {
+                            if e.topology_card.is_some_and(|old| old != d) {
+                                state.displays.invalidate();
+                                state.revert_display();
+                                // An old card's working modes are not evidence of a
+                                // working scanout on this replacement device.
+                                if state.displays.restoring.take().is_some() {
+                                    tracing::warn!("previous card unavailable; retiring its restoration snapshot");
+                                }
+                                let gone: Vec<_> =
+                                    state.topology.iter().map(|(id, _)| id).collect();
+                                for id in gone {
+                                    state.withdraw(id);
+                                }
+                            }
+                            e.topology_card = Some(d);
                             if let Err(err) = gpu.scan(&mut state) {
                                 reason =
                                     format!("{}: connector discovery failed: {err}", p.display());
                                 tracing::warn!(%reason);
                                 drop(src);
+                                if state.displays.changing_scanout() {
+                                    break;
+                                }
                                 continue;
                             }
                             if !ready && gpu.heads.is_empty() {
@@ -255,19 +358,28 @@ pub fn run(config: Config) -> NativeResult<()> {
                         Err(err) => {
                             reason = format!("{}: {err}", p.display());
                             tracing::warn!(%reason,"GPU acquisition failed");
+                            if state.displays.changing_scanout() {
+                                break;
+                            }
                         }
                     }
                 }
                 if card.is_none() {
-                    if !ready {
+                    let restore = state.revert_display();
+                    if restore {
+                        tracing::warn!(%reason,"preview acquisition failed; requesting previous working scanouts");
+                        e.reopen = true;
+                    }
+                    if !restore && (!ready || had_candidate) {
                         return Err(reason.into());
                     }
-                    state.revert_display();
-                    let gone = state.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
-                    for id in gone {
-                        state.withdraw(id);
+                    if !restore {
+                        let gone = state.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+                        for id in gone {
+                            state.withdraw(id);
+                        }
+                        tracing::warn!(%reason,"waiting for device add");
                     }
-                    tracing::warn!(%reason,"waiting for device add");
                 }
             }
         }
@@ -276,19 +388,36 @@ pub fn run(config: Config) -> NativeResult<()> {
                 for (c, meta) in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
                         if let Err(err) = h.finish(started.elapsed(), meta) {
-                            if state.revert_display() {
-                                e.reopen = true;
-                                break;
-                            }
-                            return Err(err);
+                            recovery.fault(&mut state, &err)?;
+                            e.reopen = true;
+                            break;
                         }
                     }
                 }
-                if !g.heads.is_empty() && g.heads.values().all(|h| h.last_flip.is_some()) {
+                if !e.reopen
+                    && !g.heads.is_empty()
+                    && g.heads.values().all(|h| h.last_flip.is_some())
+                {
+                    if !state.displays.recreate && state.displays.restoring.take().is_some() {
+                        tracing::info!(
+                            outputs = g.heads.len(),
+                            "surviving restored scanouts presented"
+                        );
+                    }
                     state.display_presented();
                 }
-                if e.rescan {
-                    g.scan(&mut state)?;
+                let now = Instant::now();
+                let step = scan_step(
+                    e.scan_at,
+                    now,
+                    g.heads.values().any(|h| h.gate.wait(now).is_some()),
+                );
+                if step == ScanStep::Discover && !e.reopen {
+                    e.scan_at = None;
+                    if let Err(err) = g.scan(&mut state) {
+                        recovery.fault(&mut state, &format_args!("connector rescan: {err}"))?;
+                        e.reopen = true;
+                    }
                 }
                 if state.dirty {
                     state.flush_layout();
@@ -300,25 +429,18 @@ pub fn run(config: Config) -> NativeResult<()> {
                     state.dirty = false;
                 }
                 for h in g.heads.values_mut() {
-                    let result = if h.queued_at.is_some_and(|t| t.elapsed().as_secs() >= 3) {
+                    if e.reopen {
+                        break;
+                    }
+                    let result = if h.gate.wait(Instant::now()) == Some(std::time::Duration::ZERO) {
                         Err("page flip timed out".into())
+                    } else if step == ScanStep::Drain {
+                        continue; // dirty bits survive; watchdog still applies
                     } else {
                         h.render(&mut g.renderer, &state, &cursor)
                     };
                     if let Err(err) = result {
-                        if state.revert_display() {
-                            e.reopen = true;
-                            break;
-                        }
-                        if retried {
-                            return Err(format!(
-                                "{}: presentation still failing after renderer recreation: {err}",
-                                h.name
-                            )
-                            .into());
-                        }
-                        tracing::warn!(output=%h.name,%err,"rebuilding DRM/EGL resources");
-                        retried = true;
+                        recovery.fault(&mut state, &format_args!("{}: {err}", h.name))?;
                         e.reopen = true;
                         break;
                     }
@@ -329,7 +451,11 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
-        e.rescan = false;
+        // Once due, wait for a flip or its watchdog, not a zero-timeout spin.
+        let scan_wait = e
+            .scan_at
+            .filter(|_| !rescan)
+            .map(|t| t.saturating_duration_since(Instant::now()));
         let retry = e.reopen || state.displays.recreate;
         drop(e);
         if measure {
@@ -345,7 +471,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 last_counts = Some(counts);
             }
         }
-        control.update(&state);
+        control.update(&mut state);
         state.display_handle.flush_clients()?;
         event_loop.dispatch(
             if retry {
@@ -355,10 +481,12 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .popup_timeout()
                     .into_iter()
                     .chain(state.displays.wait())
-                    .chain(card.iter().flat_map(|g| g.heads.values()).filter_map(|h| {
-                        h.queued_at
-                            .map(|t| std::time::Duration::from_secs(3).saturating_sub(t.elapsed()))
-                    }))
+                    .chain(scan_wait)
+                    .chain(
+                        card.iter()
+                            .flat_map(|g| g.heads.values())
+                            .filter_map(|h| h.gate.wait(Instant::now())),
+                    )
                     .min()
             },
             &mut state,
@@ -369,4 +497,39 @@ pub fn run(config: Config) -> NativeResult<()> {
     drop(card);
     input.suspend();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Recovery;
+    #[test]
+    fn hotplug_drains_before_reassigning_crtc() {
+        use super::{scan_step, FrameGate, Instant, ScanStep::*};
+        let now = Instant::now();
+        let mut old = FrameGate::default();
+        old.queued(now);
+        assert_eq!(scan_step(None, now, true), NotDue);
+        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Drain);
+        old.invalidate();
+        assert!(!old.start());
+        old.complete(); // dispatched against OLD queue
+        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Discover);
+    }
+    #[test]
+    fn presentation_errors_revert_before_retry_and_fail_closed_on_restore() {
+        let mut recovery = Recovery::default();
+        recovery
+            .reopen(true, true, &"injected queue rejection during preview")
+            .unwrap();
+        assert!(!recovery.rebuilt);
+        assert!(recovery
+            .reopen(false, true, &"injected restored frame failure")
+            .is_err());
+        recovery
+            .reopen(false, false, &"injected GBM buffer failure")
+            .unwrap();
+        assert!(recovery
+            .reopen(false, false, &"injected flip timeout on replacement")
+            .is_err());
+    }
 }

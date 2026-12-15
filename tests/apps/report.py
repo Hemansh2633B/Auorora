@@ -25,6 +25,8 @@ def summarize(d):
         "apps": {},
         "phases": {},
     }
+    if d.get("post_activity_context") is not None:
+        result["post_activity_context"] = d["post_activity_context"]
     for app in sorted({s["app"] for s in d["starts"]}):
         ss = [s for s in d["starts"] if s["app"] == app]
         result["apps"][app] = {
@@ -53,11 +55,56 @@ def summarize(d):
                     "pss_kib": bounds(s["apps"][app]["pss_kib"] for s in ss),
                     "fds": bounds(s["apps"][app]["fds"] for s in ss),
                 }
+        monitor = "system-monitor"
+        if len(ss) > 1 and all("ui_ticks" in s["apps"][monitor] for s in ss):
+            times = [
+                (
+                    a["apps"][monitor],
+                    b["apps"][monitor],
+                    (b["time"] - a["time"]) * d["ticks_per_second"],
+                )
+                for a, b in zip(ss, ss[1:])
+            ]
+            row[monitor]["main_thread_cpu_pct"] = bounds(
+                100 * (b["ui_ticks"] - a["ui_ticks"]) / t for a, b, t in times
+            )
+            row[monitor]["threads"] = bounds(s["apps"][monitor]["threads"] for s in ss)
+    return result
+
+
+def components(d):
+    # Never join across PID reuse or across nonconsecutive snapshots. Some
+    # bus-activated services may not be descendants: absence is not zero CPU.
+    result = {}
+    for phase in sorted({s["phase"] for s in d["samples"]}):
+        samples = [s for s in d["samples"] if s["phase"] == phase]
+        grouped = {}
+        for i, s in enumerate(samples):
+            for pid, proc in s.get("components", {}).items():
+                key = f"{proc['name']}:{pid}:{proc['start_ticks']}"
+                metrics = grouped.setdefault(
+                    key, {"fds": [], "pss_kib": [], "cpu_pct": []}
+                )
+                for field in ("fds", "pss_kib"):
+                    metrics[field].append(proc[field])
+                old = samples[i - 1].get("components", {}).get(pid) if i else None
+                if old and old["start_ticks"] == proc["start_ticks"]:
+                    metrics["cpu_pct"].append(
+                        100
+                        * (proc["ticks"] - old["ticks"])
+                        / (d["ticks_per_second"] * (s["time"] - samples[i - 1]["time"]))
+                    )
+        result[phase] = {
+            key: {k: bounds(v) for k, v in fields.items() if v}
+            for key, fields in grouped.items()
+        }
     return result
 
 
 if __name__ == "__main__":
     root = Path(sys.argv[1])
-    data = summarize(json.loads((root / "measurements.json").read_text()))
+    measured = json.loads((root / "measurements.json").read_text())
+    data = summarize(measured)
+    (root / "components.json").write_text(json.dumps(components(measured), indent=2))
     (root / "summary.json").write_text(json.dumps(data, indent=2))
     print("::notice title=Suite metrics::" + json.dumps(data, separators=(",", ":")))

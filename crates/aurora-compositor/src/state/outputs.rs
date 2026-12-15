@@ -6,7 +6,6 @@ pub(crate) struct Published {
 }
 impl AppState {
     fn publish(&mut self, id: OutputId) {
-        let _ = self.topology.orient(id, self.config.outputs.orientation);
         let m = self.topology.get(id).unwrap();
         let output = Output::new(
             m.name.clone(),
@@ -49,6 +48,14 @@ impl AppState {
         if !(1..=16384).contains(&size.0) || !(1..=16384).contains(&size.1) {
             return;
         }
+        if self.canvas == size && self.displays.custom_canvas {
+            return;
+        }
+        if self.canvas != size {
+            self.revert_display();
+        }
+        self.displays.custom_canvas = false;
+        self.displays.invalidate();
         self.canvas = size;
         if let Some(id) = self.dragging {
             self.cancel_drag(id)
@@ -64,45 +71,65 @@ impl AppState {
             self.pair,
             self.config.outputs.primary_percent,
         );
-        let ids = self.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
-        if ids.len() > regions.len() {
-            self.withdraw(ids[1]);
+        let layout: Vec<_> = regions
+            .into_iter()
+            .enumerate()
+            .map(|(i, bounds)| aurora_core::output::HeadLayout {
+                name: if i == 0 {
+                    self.config.outputs.primary_name.clone()
+                } else {
+                    self.config.outputs.secondary_name.clone()
+                },
+                bounds,
+                scale: if i == 0 {
+                    self.config.outputs.scale
+                } else {
+                    self.config
+                        .outputs
+                        .secondary_scale
+                        .unwrap_or(self.config.outputs.scale)
+                },
+                transform: self.config.outputs.orientation,
+            })
+            .collect();
+        if let Err(e) = self.replace_virtual(&layout) {
+            warn!(%e,"host layout rejected");
+            return;
         }
-        let mut indices = (0..regions.len()).collect::<Vec<_>>();
-        if ids.len() == 2
-            && axis.extent(regions[0]) > axis.extent(self.topology.get(ids[0]).unwrap().bounds)
-        {
-            indices.reverse();
+        self.displays.modes.clear();
+        for (id, m) in self.topology.iter() {
+            let mode = self.monitors[&id].output.current_mode().unwrap();
+            let mut modes = vec![mode];
+            if mode.size.w >= 320 && mode.size.h >= 240 {
+                modes.push(Mode {
+                    size: (mode.size.w / 2, mode.size.h / 2).into(),
+                    refresh: mode.refresh,
+                });
+            }
+            self.displays.modes.insert(m.name.clone(), modes);
         }
-        for i in indices {
-            let r = regions[i];
-            let scale = if i == 1 {
-                self.config
-                    .outputs
-                    .secondary_scale
-                    .unwrap_or(self.config.outputs.scale)
+    }
+    pub(super) fn replace_virtual(
+        &mut self,
+        layout: &[aurora_core::output::HeadLayout],
+    ) -> Result<(), aurora_core::output::OutputError> {
+        let next = self.topology.projected(layout)?;
+        let gone: Vec<_> = self
+            .topology
+            .iter()
+            .filter(|(id, _)| next.get(*id).is_err())
+            .map(|(id, _)| id)
+            .collect();
+        for id in gone {
+            self.withdraw(id)
+        }
+        self.topology = next;
+        let ids: Vec<_> = self.topology.iter().map(|(id, _)| id).collect();
+        for id in ids {
+            if self.monitors.contains_key(&id) {
+                self.mode(id)
             } else {
-                self.config.outputs.scale
-            };
-            if let Some(id) = ids.get(i) {
-                if let Err(e) = self.topology.update(*id, r, scale) {
-                    warn!(%e,"output resize rejected");
-                    continue;
-                }
-                self.mode(*id);
-            } else {
-                match self.topology.register(
-                    if i == 0 {
-                        self.config.outputs.primary_name.clone()
-                    } else {
-                        self.config.outputs.secondary_name.clone()
-                    },
-                    r,
-                    scale,
-                ) {
-                    Ok(id) => self.publish(id),
-                    Err(e) => warn!(%e,"output registration rejected"),
-                }
+                self.publish(id)
             }
         }
         if let Some(out) = self.topology.active {
@@ -115,12 +142,17 @@ impl AppState {
         for out in ids {
             self.area_changed(out);
         }
+        self.reconcile_pointer();
         self.dirty = true;
+        Ok(())
     }
     pub(crate) fn withdraw(&mut self, id: OutputId) {
         let previous = self.windows.focused();
         self.cancel_popup_grab();
         let fallback = self.topology.remove(id).unwrap();
+        if self.panel_keyboard == Some(id) {
+            self.panel_keyboard = None;
+        }
         if self.launcher == Some(id) {
             self.launcher = None
         }

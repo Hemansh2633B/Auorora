@@ -20,16 +20,20 @@ fn parse(stat: &str, pid: i32, uid: u32, page: u64) -> Option<Proc> {
         .filter(|c| !c.is_control())
         .take(80)
         .collect();
-    let f: Vec<_> = tail.split_whitespace().collect();
-    let num = |i: usize| f.get(i)?.parse::<u64>().ok();
+    let mut fields = tail.split_whitespace();
+    let state = fields.next()?.to_string();
+    let user = fields.nth(10)?.parse::<u64>().ok()?;
+    let system = fields.next()?.parse().ok()?;
+    let start = fields.nth(6)?.parse().ok()?;
+    let resident = fields.nth(1)?.parse::<u64>().ok()?;
     Some(Proc {
         pid,
-        start: num(19)?,
+        start,
         uid,
         name,
-        state: f.first()?.to_string(),
-        rss: num(21)?.checked_mul(page)?,
-        ticks: num(11)?.checked_add(num(12)?)?,
+        state,
+        rss: resident.checked_mul(page)?,
+        ticks: user.checked_add(system)?,
         cpu: None,
     })
 }
@@ -163,6 +167,7 @@ pub fn collect(old: Prior) -> Sample {
         });
     let mut processes = vec![];
     if let Ok(entries) = fs::read_dir("/proc") {
+        let _measure = super::profile::Scope::new("enumeration");
         for pid in entries
             .flatten()
             .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())

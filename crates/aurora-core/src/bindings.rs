@@ -20,6 +20,7 @@ impl Default for Keybindings {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
     Launcher,
+    Panel,
     Displays,
     MoveOutput,
     ToggleOutput,
@@ -53,6 +54,7 @@ fn chord(s: &str, primary: u8) -> Result<(u8, u32), String> {
     let mut parts = lower.split('+').collect::<Vec<_>>();
     let last = parts.pop().unwrap();
     let key = match last {
+        "f10" => 0xffc7,
         "tab" => 0xff09,
         "escape" => 0xff1b,
         "space" => 32,
@@ -106,6 +108,7 @@ impl Keybindings {
         }
         for (name, key, act) in [
             ("display_settings", "mod+shift+d", Action::Displays),
+            ("focus_panel", "mod+f10", Action::Panel),
             ("launcher", "mod+d", Action::Launcher),
             ("move_output", "mod+o", Action::MoveOutput),
             ("virtual_hotplug", "mod+shift+o", Action::ToggleOutput),

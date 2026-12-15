@@ -1,5 +1,11 @@
 # Aurora
 
+## 0.5 development
+
+The [0.5 development preview](docs/GTK4_SHELL.md) stages a GTK4 interactive shell behind `AURORA_GTK_SHELL=1`. See the [virtual display transaction and native limitations](docs/MULTI_OUTPUT_TRANSACTIONS.md) before testing outputs.
+See the [0.5.0 candidate qualification table](docs/QUALIFICATION_0.5.md) for installed Fedora, accessibility and physical hardware evidence.
+
+
 ## 0.4 application suite · development
 
 [Aurora Files](docs/FILES.md), [Terminal](docs/TERMINAL.md), and [System Monitor](docs/SYSTEM_MONITOR.md) run as separate native GTK4 applications. Each has an optional Fedora package. Use Alt+Tab to cycle the active output’s workspace tasks and `aurora-session-info` for a passive login report. See the [application gates and current limits](docs/APPLICATION_TESTING.md). This is not a hardware-qualified release.

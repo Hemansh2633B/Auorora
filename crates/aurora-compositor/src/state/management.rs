@@ -35,7 +35,17 @@ impl AppState {
         self.input_token = None;
         match action {
             Action::Displays => self.open_display_settings(),
+            Action::Panel => {
+                self.launcher = None;
+                self.panel_keyboard = if self.visual_switcher && self.panel_keyboard.is_none() {
+                    self.topology.active
+                } else {
+                    None
+                };
+            }
             Action::Launcher => {
+                self.panel_keyboard = None;
+                self.switch_direction = None;
                 self.launcher = if self.launcher.is_none() {
                     self.topology.active
                 } else {
@@ -44,6 +54,8 @@ impl AppState {
             }
             Action::ToggleOutput => {
                 if !self.native && self.config.outputs.virtual_pair {
+                    self.revert_display();
+                    self.displays.custom_canvas = false;
                     self.pair = !self.pair;
                     self.resize_output(self.canvas);
                 }
@@ -73,6 +85,10 @@ impl AppState {
             Action::Activate(id) => {
                 self.launcher = None;
                 let _ = self.windows.focus(id);
+            }
+            Action::Task(next, None) if self.visual_switcher => {
+                self.switch_direction = Some(next);
+                self.launcher = self.topology.active;
             }
             Action::Task(next, out) => {
                 if let Some(o) = out.or(self.topology.active) {

@@ -131,6 +131,9 @@ pub struct AppState {
     layers: Vec<layers::LayerRole>,
     layer_focus: Option<WlSurface>,
     demand_focus: Option<WlSurface>,
+    pub(super) visual_switcher: bool,
+    pub(super) panel_keyboard: Option<OutputId>,
+    pub(super) switch_direction: Option<bool>,
     pub(super) launcher: Option<OutputId>,
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
@@ -200,7 +203,7 @@ impl AppState {
             self.topology.iter().count(),
             self.active_workspace()
         );
-        let _ = write!(info, " protocol=2 compositor={}", env!("CARGO_PKG_VERSION"));
+        let _ = write!(info, " protocol=2 compositor={} host_focused={} active_output={} gtk_peer={} panel_keyboard={} chooser_output={}", env!("CARGO_PKG_VERSION"),self.host_focused,self.topology.active.map_or(0,|id|id.0),self.visual_switcher,self.panel_keyboard.map_or(0,|id|id.0),self.launcher.map_or(0,|id|id.0));
         for (id, m) in self.topology.iter().take(8) {
             let name: String = m
                 .name
@@ -211,10 +214,22 @@ impl AppState {
             let b = m.bounds;
             let _ = write!(
                 info,
-                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?}",
-                id.0, name, b.width, b.height, b.x, b.y, m.scale, m.orientation
+                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?} work={}x{}+{}+{}",
+                id.0,
+                name,
+                b.width,
+                b.height,
+                b.x,
+                b.y,
+                m.scale,
+                m.orientation,
+                m.work.width,
+                m.work.height,
+                m.work.x,
+                m.work.y
             );
         }
+        self.layer_diagnostics(&mut info);
         info
     }
     pub fn active_workspace(&self) -> u8 {
@@ -297,6 +312,9 @@ impl AppState {
             layer_focus: None,
             demand_focus: None,
             launcher: None,
+            visual_switcher: false,
+            panel_keyboard: None,
+            switch_direction: None,
             windows: WindowManager::with_settings(config.max_windows, config.window_management),
             roles: HashMap::new(),
             pressed_buttons: HashSet::new(),
@@ -392,8 +410,11 @@ impl AppState {
                         .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
                         .copied()
                     {
+                        if action == Action::Panel && !state.visual_switcher {
+                            return FilterResult::Forward;
+                        }
                         if state.layer_focus.is_some()
-                            && action != Action::Launcher
+                            && !matches!(action, Action::Launcher | Action::Panel)
                             && state.popup_grab.is_none()
                         {
                             return FilterResult::Forward;
@@ -560,7 +581,6 @@ impl AppState {
                     .map(|(surface, origin)| (id, (surface, origin.to_f64())))
             })
     }
-    #[cfg(feature = "native")]
     pub fn reconcile_pointer(&mut self) {
         let pos = self.pointer.current_location();
         if !self
@@ -568,11 +588,13 @@ impl AppState {
             .iter()
             .any(|(_, m)| m.bounds.contains(pos.x, pos.y))
         {
-            self.move_pointer(pos, self.pointer_time.unwrap_or(0));
+            if let Some((x, y)) = self.topology.nearest(pos.x, pos.y) {
+                self.move_pointer((x, y).into(), self.pointer_time.unwrap_or(0));
+            }
         }
     }
     fn move_pointer(&mut self, loc: Point<f64, Logical>, time: u32) {
-        let loc = if self.native {
+        let loc = if self.native || self.displays.custom_canvas {
             let Some((x, y)) = self.topology.nearest(loc.x, loc.y) else {
                 return;
             };
@@ -696,6 +718,7 @@ impl AppState {
         }
         self.host_focused = focused;
         if !focused {
+            self.panel_keyboard = None;
             self.revert_display();
             self.host_blur();
         }

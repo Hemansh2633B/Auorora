@@ -116,6 +116,9 @@ with tempfile.TemporaryDirectory(
         "Xwayland",
         "xwayland-satellite",
         "aurora-settings",
+        "aurora-terminal",
+        "aurora-files",
+        "aurora-system-monitor",
     ):
         if exe := shutil.which(name):
             (bindir / name).symlink_to(exe)
@@ -178,6 +181,15 @@ with tempfile.TemporaryDirectory(
         for p in [Path("/usr/bin/dbus-broker-launch"), Path("/usr/bin/dbus-broker")]
         if p.is_file()
     )
+    # GLib's GDesktopAppInfo launches via its own compiled helper before
+    # execing the desktop entry. Admit that packaged inode, not its directory
+    # or a generic interpreter. The child remains in the same exec domain.
+    (launch_helper,) = [
+        Path(f)
+        for f in sp.check_output(["rpm", "-ql", "glib2"], text=True).splitlines()
+        if Path(f).name == "gio-launch-desktop" and Path(f).is_file()
+    ]
+    allowed.append(launch_helper)
     domain = [os.environ["AURORA_TEST_DOMAIN"], *allowed, "--"]
     assert sp.run([*domain, "/usr/bin/bash", "-c", "exit 0"]).returncode == 0
     assert (
@@ -205,8 +217,26 @@ with tempfile.TemporaryDirectory(
         pass
     else:
         raise AssertionError("common domain admits Python")
+    # dconf-service is a host preference writer, not an installed Aurora
+    # component. This private activation domain deliberately does not grant it.
+    writer = Path("/usr/libexec/dconf-service")
+    if writer.exists():
+        try:
+            sp.run([writer], timeout=2)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("isolated domain admits dconf writer")
     config = root / "session.toml"
-    config.write_text("xwayland=true\n")
+    gtk_shell = os.environ.get("AURORA_GTK_SHELL") == "1"
+    config.write_text(
+        "[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n"
+    )
+    if os.environ.get("AURORA_BOTTOM_REVIEW") == "1":
+        assert gtk_shell
+        with config.open("a") as f:
+            f.write('[shell]\npanel_edge="bottom"\ngtk_theme="HighContrast"\n')
+        env.update(GTK_THEME="HighContrast", GDK_DPI_SCALE="1.35")
     preview = sp.Popen(
         [*domain, "/usr/bin/aurora-integrated-preview", "--config", config],
         cwd=work,
@@ -232,7 +262,7 @@ with tempfile.TemporaryDirectory(
         XDG_DATA_HOME=str(outer / "data"),
     )
 
-    def call(name, path, method, *args):
+    def call(name, path, method, *args, stderr=None):
         return sp.check_output(
             [
                 "/usr/bin/gdbus",
@@ -250,6 +280,7 @@ with tempfile.TemporaryDirectory(
             ],
             env=client,
             text=True,
+            stderr=stderr,
             timeout=8,
         )
 
@@ -264,10 +295,15 @@ with tempfile.TemporaryDirectory(
                 "/org/freedesktop/DBus",
                 "org.freedesktop.DBus.GetConnectionUnixProcessID",
                 name,
+                stderr=sp.PIPE,
             )
             return int(re.search(r"uint32 (\d+)", reply)[1])
-        except sp.CalledProcessError:
-            return None
+        except sp.CalledProcessError as error:
+            if "NameHasNoOwner" in error.stderr:
+                return None  # normal during start or deliberate restart
+            raise RuntimeError(
+                f"cannot query owner of {name}: {error.stderr[:240]}"
+            ) from error
 
     def require(name, path):
         pid = until(lambda: owner(name), name)
@@ -285,6 +321,77 @@ with tempfile.TemporaryDirectory(
         "org.freedesktop.appearance",
         "color-scheme",
     )
+    if gtk_shell:
+        until(
+            lambda: any(
+                executable(p) == Path("/usr/bin/aurora-gtk-shell")
+                for p in child_pids(preview.pid)
+            ),
+            "RPM shell executable",
+        )
+        probe = os.environ.get("AURORA_REPLAY_PROBE") == "1"
+        driver = Path(__file__).with_name(
+            "replay-panel.py" if probe else "installed-gtk-shell.py"
+        )
+        try:
+            run_driver(driver, [str(preview.pid)], client, 90)
+        except Exception:
+            for name in ("compositor.log", "shell.log"):
+                path = runtime / name
+                if path.exists():
+                    print(name, path.read_text(errors="replace")[-1100:], flush=True)
+            raise
+        # Fresh calls after replacement: ownership alone is insufficient.
+        assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
+        assert "uint32" in call(
+            front,
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance",
+            "color-scheme",
+        )
+        assert "Aurora" in call(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications.GetServerInformation",
+        )
+        if not probe:
+            old = require(name, "/usr/libexec/aurora-configd")
+            started = time.monotonic()
+            os.kill(old, signal.SIGTERM)
+            until(lambda: not executable(old), "terminated Settings1 instance")
+            assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
+            new = require(name, "/usr/libexec/aurora-configd")
+            assert old != new
+            print(
+                f"::notice title=Installed Settings1 restart::old={old} new={new} usable_ms={1000*(time.monotonic()-started):.2f}"
+            )
+        survivors = (
+            []
+            if probe
+            else [
+                require(busname, "/usr/bin/aurora-" + binary)
+                for busname, binary in [
+                    ("org.aurora.Terminal", "terminal"),
+                    ("org.aurora.Files", "files"),
+                    ("org.aurora.SystemMonitor", "system-monitor"),
+                ]
+            ]
+        )
+        preview.terminate()
+        assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
+        end = time.monotonic() + 5
+        while any(executable(p) for p in survivors) and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not any(
+            executable(p) for p in survivors
+        ), "application remained after private display shutdown"
+        print(
+            "Diagnostic RPM probe complete"
+            if probe
+            else "Installed GTK shell discovery, accessibility and supervised restart passed"
+        )
+        raise SystemExit(0)
     if not Path("/dev/fuse").exists():
         documents = "org.freedesktop.portal.Documents"
         denied = sp.run(

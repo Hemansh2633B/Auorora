@@ -5,3 +5,7 @@ Use the display-editor shortcut (default Super+Shift+D); the editor has an inher
 Keep/Revert refer to a preview sequence. An old confirmation cannot confirm a newer preview. Timeout (15 seconds), killed editor (Linux pidfd), seat loss and native rescan cancel previews. Card acquisition/flip failures during preview request restoration of the previous session configuration. The saved profile is not modified. If pidfd setup fails, the editor is not enabled. There is no atomic multi-connector proposal or guarantee of recovery from a kernel/driver failure.
 
 Physical test: save work, have a second login VT ready, change only scale, do **not** Keep, observe the actual display and input return. Stop on black screen or missing input. From the recovery login, terminate just your compositor with TERM; don't change device permissions. See [hardware validation](HARDWARE_VALIDATION.md). Returning to an enumerated mode is not by itself proof of readable pixels.
+
+## 0.5 development
+
+**0.5 staged update:** the single-connector limitation above describes 0.4. [Batch previews on Winit](MULTI_OUTPUT_TRANSACTIONS.md) keep one prior layout and transaction; the native per-CRTC backend rejects complete batch requests without applying any head.

@@ -22,51 +22,64 @@ aurora_bus_path(){
   done
   printf '%s' "$out"
 }
+# Append-only, private lifecycle evidence; no method arguments, profile or clipboard data.
+aurora_stage(){ printf 'service=%s state=%s %s\n' "$2" "$3" "${4:-}" >>"$1/services.log"; }
 aurora_start_portal(){
   local backend=/usr/libexec/aurora-portal
   if [[ -f $here/../Cargo.toml ]]; then backend=$bin/aurora-portal; fi
-  [[ -x $backend && -x /usr/libexec/xdg-desktop-portal ]] || return 0
-  command -v gdbus >/dev/null || return 0
+  [[ -x $backend && -x /usr/libexec/xdg-desktop-portal ]] || { aurora_stage "$1" portal not-installed; return 0; }
+  command -v gdbus >/dev/null || { aurora_stage "$1" portal failed missing-gdbus; return 0; }
   # Don't replace another login's portal or mutate its D-Bus activation environment.
   local owner
   owner=$(gdbus call --session --timeout 2 --dest org.freedesktop.DBus --object-path /org/freedesktop/DBus \
     --method org.freedesktop.DBus.NameHasOwner org.freedesktop.portal.Desktop 2>/dev/null) || return 0
   if [[ $owner != '(false,)' ]]; then
+    aurora_stage "$1" portal not-requested existing-owner
     echo 'Retaining existing portal frontend; its desktop configuration is unchanged.' >&2
     return 0
   fi
+  aurora_stage "$1" portal starting
   GDK_BACKEND=wayland GTK_USE_PORTAL=0 "$backend" >"$1/portal.log" 2>&1 & portal=$!
-  if ! gdbus wait --session --timeout 5 org.freedesktop.impl.portal.desktop.aurora; then
-    echo 'Aurora portal backend did not acquire its name; frontend not started.' >&2
+  if ! gdbus wait --session --timeout 5 org.freedesktop.impl.portal.desktop.aurora ||
+     ! gdbus call --session --timeout 2 --dest org.freedesktop.impl.portal.desktop.aurora --object-path /org/freedesktop/portal/desktop --method org.freedesktop.impl.portal.Settings.Read org.freedesktop.appearance color-scheme >/dev/null; then
+    aurora_stage "$1" portal failed backend-readiness
+    echo 'Aurora portal backend did not answer Settings.Read; frontend not started.' >&2
     return 0
   fi
+  aurora_stage "$1" portal ready backend-settings
   GDK_BACKEND=wayland /usr/libexec/xdg-desktop-portal >"$1/portal-frontend.log" 2>&1 & frontend=$!
 }
 
 aurora_start_notifications(){
   local service=/usr/libexec/aurora-notifications
   if [[ -f $here/../Cargo.toml ]]; then service=$bin/aurora-notifications; fi
-  [[ -x $service ]] || return 0
+  [[ -x $service ]] || { aurora_stage "$1" notifications not-installed; return 0; }
   # A normal login can already have a notification daemon. Never displace it.
   local name=org.freedesktop.Notifications bus=org.freedesktop.DBus
   local query=(gdbus call --session --timeout 2 --dest "$bus" --object-path /org/freedesktop/DBus)
-  [[ $("${query[@]}" --method "$bus.NameHasOwner" "$name") == '(false,)' ]] || return 0
+  [[ $("${query[@]}" --method "$bus.NameHasOwner" "$name") == '(false,)' ]] || { aurora_stage "$1" notifications not-requested existing-owner-or-bus-unavailable; return 0; }
   (
     child=
     trap 'trap - TERM INT HUP; if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 0' TERM INT HUP
     for attempt in 1 2 3 4; do
+      if (( attempt == 1 )); then aurora_stage "$1" notifications starting; else aurora_stage "$1" notifications restarting "attempt=$attempt"; fi
       GDK_BACKEND=wayland "$service" & child=$!
       ready=0
       for ((i=0;i<100;i++)); do
         kill -0 "$child" 2>/dev/null || break
-        if [[ $("${query[@]}" --method "$bus.GetConnectionUnixProcessID" "$name" 2>/dev/null) == "(uint32 $child,)" ]]; then ready=1; break; fi
+        if [[ $("${query[@]}" --method "$bus.GetConnectionUnixProcessID" "$name" 2>/dev/null) == "(uint32 $child,)" ]]; then
+          if gdbus call --session --timeout 2 --dest "$name" --object-path /org/freedesktop/Notifications --method "$name.GetServerInformation" >/dev/null; then ready=1; fi
+          break
+        fi
         sleep .1
       done
       printf 'notification attempt=%d child=%d ready=%d\n' "$attempt" "$child" "$ready"
+      if (( ready )); then aurora_stage "$1" notifications ready "pid=$child"; fi
       if (( ! ready )); then kill -TERM "$child" 2>/dev/null || :; fi
       rc=0; wait "$child" || rc=$?; child=
       printf 'notification attempt=%d exit=%d\n' "$attempt" "$rc" >&2
-      if (( ready && rc == 0 )); then break; fi # intentional daemon exit
+      if (( ready && rc == 0 )); then aurora_stage "$1" notifications stopped "exit=$rc"; break; fi # intentional daemon exit
+      aurora_stage "$1" notifications failed "exit=$rc"
       [[ $("${query[@]}" --method "$bus.NameHasOwner" "$name") == '(false,)' ]] || break
       sleep .3
     done

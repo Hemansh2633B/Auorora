@@ -91,14 +91,21 @@ impl Control {
                         continue;
                     }
                     let mut sub = sub.borrow_mut();
-                    if matches!(cmd, "1 hello" | "2 hello") {
-                        sub.v2 = cmd == "2 hello";
+                    if matches!(cmd, "1 hello" | "2 hello" | "3 hello") {
+                        sub.v2 = cmd != "1 hello";
+                        state.panel_keyboard = None;
+                        state.visual_switcher = cmd == "3 hello";
+                        state.switch_direction = None;
                         sub.peer = Some(peer.to_owned());
                         sub.last.clear();
                         state.launcher = None;
                         continue;
                     }
                     if sub.peer.as_deref() != Some(peer) {
+                        continue;
+                    }
+                    if cmd == "3 dismiss-panel" && state.visual_switcher {
+                        state.panel_keyboard = None;
                         continue;
                     }
                     if let Some((out, raw)) = cmd
@@ -136,6 +143,8 @@ impl Control {
                         .strip_prefix("1 launcher ")
                         .and_then(|s| s.parse::<u64>().ok())
                     {
+                        state.panel_keyboard = None;
+                        state.switch_direction = None;
                         if i == 0 {
                             state.launcher = None
                         } else if state.topology.get(OutputId(i)).is_ok() {
@@ -148,7 +157,7 @@ impl Control {
         )?;
         Ok(ctl)
     }
-    pub fn update(&self, state: &AppState) {
+    pub fn update(&self, state: &mut AppState) {
         let mut sub = self.sub.borrow_mut();
         let Some(peer) = sub.peer.as_ref() else {
             return;
@@ -170,6 +179,9 @@ impl Control {
         }
         if sub.v2 {
             use std::fmt::Write;
+            if let Some(out) = state.panel_keyboard {
+                let _ = write!(msg, "\npanel-focus\t{}", out.0);
+            }
             for (out, _) in state.topology.iter().take(8) {
                 let (count, title, app) = state.task_summary(out);
                 let _ = write!(msg, "\n{}\t{}\t{}\t{}", out.0, count, title, app);
@@ -177,6 +189,9 @@ impl Control {
         }
         if let Some(out) = state.launcher.filter(|_| sub.v2) {
             use std::fmt::Write;
+            if let Some(next) = state.switch_direction {
+                let _ = write!(msg, "\nswitch\t{}", if next { "next" } else { "previous" });
+            }
             for (id, title, app) in state.task_rows(out) {
                 let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
             }
@@ -189,6 +204,10 @@ impl Control {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
             Err(e) => {
                 tracing::debug!(%e,"shell unsubscribed");
+                state.panel_keyboard = None;
+                state.visual_switcher = false;
+                state.switch_direction = None;
+                state.launcher = None;
                 sub.peer = None;
             }
         }

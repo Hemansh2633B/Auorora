@@ -16,6 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Hardware evidence schema (no device access)
+        run: python3 tests/test_native_report.py
       - name: Native libraries
         run: |
           sudo apt-get update
