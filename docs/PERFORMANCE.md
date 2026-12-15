@@ -303,3 +303,18 @@ Both d498cf4 1800 s jobs completed. CPU below is percent of one core, median / p
 | GTK d498cf4 | 0.80 / 1.00 | 4.81 / 12.03 | **7.27 / 11.93** | 349,175 / 349,219 |
 
 [Matched candidate measurements](evidence/0.5/matched-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16924292012) · [GTK measurements](evidence/0.5/gtk-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16923142323). Monitor FDs median/p95 stayed 11/11 throughout both candidate runs. Matched post median PSS for Monitor increased from 19,329 to 19,631 KiB. In the GTK workload the session retained 55,485 KiB more median readable PSS post than idle; attribution requires component measurements. The high post-activity CPU **does recur** under the longer GTK exercise, despite the faster parser. Focus at activity end varies with the last iteration; these samples alone do not establish the cause. Do not claim the desktop idle CPU problem is fixed.
+
+### What was left in front?
+
+The soak changes the selected task once per activity iteration, in the order Terminal → Files → Monitor. A time limit, not a fixed iteration count, ends activity. One phase sample is recorded per completed iteration. Same phase duration therefore **does not imply the same final foreground task**. Here is the last *requested* task reconstructed from each activity count; this is not an independent observation of focus.
+
+| Revision / workload | Completed activity iterations | Last task requested | Post Monitor CPU % median / p95 |
+|---|---:|---|---:|
+| eb63866 / 5 min activity | 48 | Monitor | 7.37 / 10.77 |
+| abde154 / 5 min | 49 | Terminal | 1.00 / 1.40 |
+| d498cf4 / 5 min | 49 | Terminal | 0.60 / 1.00 |
+| d498cf4 / 10 min GTK | 96 | Monitor | 7.27 / 11.93 |
+| [9105d16 / 5 min](evidence/0.5/matched-soak-9105d16.json) | 49 | Terminal | 1.00 / 1.20 |
+| [9105d16 / 10 min GTK](evidence/0.5/gtk-soak-9105d16.json) | 98 | Files | 0.60 / 1.00 |
+
+In the [short controlled test at 51d131f](https://github.com/Hemansh2633B/Auorora/actions/runs/49633968883/job/152862440391), the same Monitor PID used median **4.75%** while active (main thread **4.50%**), **0.00%** paused and **0.75%** sampling on another workspace. Four two-second intervals per condition; paused p95 was 8.50%, so this is not a steady-state or power claim. The data support visible UI work as a contributor; they don't apportion it between drawing, layout, AT-SPI and row updates. Later reports include iteration count, last requested task and a passive AT-SPI snapshot of active suite windows at the start of the post phase. Missing observation is not proof that nothing was focused.

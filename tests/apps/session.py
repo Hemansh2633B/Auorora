@@ -526,6 +526,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     snapshot("reopened")
     start_time = time.monotonic()
     iteration = 0
+    post_context = None
     while (elapsed := time.monotonic() - start_time) < args.seconds:
         if 300 <= elapsed < 300 + args.activity_seconds:
             iteration += 1
@@ -549,6 +550,30 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 helper.wait(3)
                 key("Super_L+2")
                 key("Super_L+1")
+        elif elapsed >= 300 + args.activity_seconds and post_context is None:
+            # One passive observation. Do not move focus to make the metric
+            # look like idle: the original workload deliberately leaves clients up.
+            post_context = {
+                "iterations": iteration,
+                "last_requested_task": (
+                    ("system-monitor", "terminal", "files")[iteration % 3]
+                    if iteration
+                    else None
+                ),
+                "atspi_active_suite_apps": [],
+            }
+            pids = {p.pid: name for name, p in apps.items()}
+            for application in pyatspi.Registry.getDesktop(0):
+                try:
+                    name = pids.get(application.get_process_id())
+                    if name and any(
+                        w and w.getState().contains(pyatspi.STATE_ACTIVE)
+                        for w in application
+                    ):
+                        post_context["atspi_active_suite_apps"].append(name)
+                except (LookupError, RuntimeError, AttributeError):
+                    # Empty means not observed, not proof that no window had focus.
+                    continue
         time.sleep(5)
         snapshot(
             "idle"
@@ -576,6 +601,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 duration=args.seconds,
                 shell=expected_shell,
                 activity_seconds=args.activity_seconds,
+                post_activity_context=post_context,
                 pty_15000_lines_producer_ms=burst_ms,
             ),
             indent=2,

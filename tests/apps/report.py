@@ -25,6 +25,8 @@ def summarize(d):
         "apps": {},
         "phases": {},
     }
+    if d.get("post_activity_context") is not None:
+        result["post_activity_context"] = d["post_activity_context"]
     for app in sorted({s["app"] for s in d["starts"]}):
         ss = [s for s in d["starts"] if s["app"] == app]
         result["apps"][app] = {
