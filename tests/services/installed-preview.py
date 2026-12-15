@@ -116,7 +116,9 @@ with tempfile.TemporaryDirectory(
         "Xwayland",
         "xwayland-satellite",
         "aurora-settings",
-        "aurora-terminal", "aurora-files", "aurora-system-monitor",
+        "aurora-terminal",
+        "aurora-files",
+        "aurora-system-monitor",
     ):
         if exe := shutil.which(name):
             (bindir / name).symlink_to(exe)
@@ -179,6 +181,15 @@ with tempfile.TemporaryDirectory(
         for p in [Path("/usr/bin/dbus-broker-launch"), Path("/usr/bin/dbus-broker")]
         if p.is_file()
     )
+    # GLib's GDesktopAppInfo launches via its own compiled helper before
+    # execing the desktop entry. Admit that packaged inode, not its directory
+    # or a generic interpreter. The child remains in the same exec domain.
+    (launch_helper,) = [
+        Path(f)
+        for f in sp.check_output(["rpm", "-ql", "glib2"], text=True).splitlines()
+        if Path(f).name == "gio-launch-desktop" and Path(f).is_file()
+    ]
+    allowed.append(launch_helper)
     domain = [os.environ["AURORA_TEST_DOMAIN"], *allowed, "--"]
     assert sp.run([*domain, "/usr/bin/bash", "-c", "exit 0"]).returncode == 0
     assert (
@@ -208,7 +219,9 @@ with tempfile.TemporaryDirectory(
         raise AssertionError("common domain admits Python")
     config = root / "session.toml"
     gtk_shell = os.environ.get("AURORA_GTK_SHELL") == "1"
-    config.write_text("[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n")
+    config.write_text(
+        "[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n"
+    )
     preview = sp.Popen(
         [*domain, "/usr/bin/aurora-integrated-preview", "--config", config],
         cwd=work,
@@ -258,10 +271,19 @@ with tempfile.TemporaryDirectory(
     until(lambda: (runtime / "bus").is_socket(), "private bus")
     if gtk_shell:
         driver = Path(__file__).with_name("installed-gtk-shell.py")
-        run_driver(driver, [str(preview.pid)], client, 90)
+        try:
+            run_driver(driver, [str(preview.pid)], client, 90)
+        except Exception:
+            for name in ("compositor.log", "shell.log"):
+                path = runtime / name
+                if path.exists():
+                    print(name, path.read_text(errors="replace")[-1100:], flush=True)
+            raise
         preview.terminate()
         assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
-        print("Installed GTK shell discovery, accessibility and supervised restart passed")
+        print(
+            "Installed GTK shell discovery, accessibility and supervised restart passed"
+        )
         raise SystemExit(0)
     name = "org.aurora.Settings1"
     assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")

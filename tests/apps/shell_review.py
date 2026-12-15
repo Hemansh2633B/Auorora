@@ -147,7 +147,14 @@ def run(
     wait(lambda: named("Aurora Terminal"), "search result by accessible name")
     ImageGrab.grab().save(out / "gtk-launcher.png")
     key("Return")
-    wait(lambda: named("New tab"), "launched Terminal window")
+
+    def terminal_ready():
+        error = node(lambda n: (n.name or "").startswith("Cannot launch"))
+        if error:
+            raise AssertionError(error.name)
+        return named("New tab")
+
+    wait(terminal_ready, "launched Terminal window")
     start = time.monotonic()
     key("alt+Tab")
     wait(lambda: named("Switch windows"), "task chooser opened")
