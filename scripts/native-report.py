@@ -94,6 +94,15 @@ def summarize(directory, rc):
             "seat_resume",
             "suspend_resume",
             "multi_monitor_start",
+            "mixed_timing_scale_transform",
+            "preview_keep",
+            "editor_death_rollback",
+            "touchpad_turnover",
+            "popup_unplug",
+            "panel_keyboard_top",
+            "panel_keyboard_bottom",
+            "orca_announcements",
+            "no_input_or_flips_while_inactive",
             "all_outputs_lost_restored",
             "keyboard_hotplug",
             "pointer_hotplug",
@@ -194,11 +203,12 @@ def summarize(directory, rc):
             if times:
                 report["supervised_elapsed_s"] = int(times[2]) - int(times[1])
         resources = {}
+        distributions = {}
         if (directory / "resources.log").exists():
             with (directory / "resources.log").open() as f:
                 for row in f:
                     cols = row.split()
-                    if len(cols) != 5 or not cols[3].isdigit():
+                    if len(cols) not in (5,6) or not cols[3].isdigit():
                         continue
                     name = (
                         "shell"
@@ -208,12 +218,17 @@ def summarize(directory, rc):
                     values = resources.setdefault(
                         name, {"samples": 0, "max_pss_kib": 0, "max_cpu_pct": None}
                     )
+                    series = distributions.setdefault(name,{"pss_kib":[],"cpu_pct_one_core":[],"fds":[]})
+                    for key, value in [("pss_kib",int(cols[3])),("cpu_pct_one_core",float(cols[4]) if cols[4]!="NA" else None),("fds",int(cols[5]) if len(cols)==6 and cols[5].isdigit() else None)]:
+                        if value is not None and len(series[key])<4096: series[key].append(value)
                     values["samples"] += 1
                     values["max_pss_kib"] = max(values["max_pss_kib"], int(cols[3]))
                     if cols[4] != "NA":
                         values["max_cpu_pct"] = max(
                             values["max_cpu_pct"] or 0, float(cols[4])
                         )
+        for name,series in distributions.items():
+            resources[name]["first_4096_per_field"]={k:distribution(v) for k,v in series.items()}
         report["sampled_resources"] = resources
     return report
 

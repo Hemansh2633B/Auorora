@@ -303,6 +303,17 @@ impl Card {
                     }
                 }
             }
+            if let Some(old) = self
+                .saved
+                .as_ref()
+                .filter(|_| state.displays.restoring.is_some())
+                .unwrap_or(&self.active)
+                .pipes
+                .values()
+                .find(|old| old.policy.name == policy.name)
+            {
+                routes.sort_by_key(|r| *r != old.route);
+            }
             choices.insert((*h).into(), routes);
             heads.insert(u32::from(*h), (policy, c, mode, ps, modes));
         }
@@ -490,6 +501,8 @@ impl Card {
             .values()
             .map(|p| p.layout.clone())
             .collect::<Vec<_>>();
+        self.serial.retain(|key, _| next.pipes.contains_key(key));
+        self.stamp.retain(|key, _| next.pipes.contains_key(key));
         state.displays.modes = std::mem::take(&mut next.inventory);
         state.prepare_physical_layout(&layout)?;
         for p in next.pipes.values_mut() {
@@ -512,7 +525,7 @@ impl Card {
         state.displays.invalidate();
         state.displays.atomic_ready = self.active.pipes.is_empty();
         if self.active.pipes.is_empty() {
-            state.displays.restoring.take();
+            state.restored_frame();
         }
         self.presented = false;
         self.dirty = true;
@@ -530,6 +543,9 @@ impl Card {
             return Ok(());
         }
         let key = u32::from(c);
+        if !self.flight.as_ref().unwrap().fence.expects(epoch, key) {
+            return Ok(());
+        }
         let meta = meta.ok_or("missing DRM completion metadata")?;
         let seq = meta.sequence;
         if self

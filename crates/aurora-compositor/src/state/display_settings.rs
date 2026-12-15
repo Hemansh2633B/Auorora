@@ -418,7 +418,21 @@ impl AppState {
     }
     #[cfg(feature = "native")]
     pub(crate) fn restored_frame(&mut self) {
-        if self.displays.restoring.take().is_some() {
+        if let Some(prior) = self.displays.restoring.take() {
+            let lost = prior
+                .iter()
+                .filter(|h| !self.displays.modes.contains_key(&h.name))
+                .count();
+            if lost != 0 {
+                tracing::warn!(
+                    lost,
+                    "incomplete restoration: prior outputs physically unavailable"
+                );
+                if let Some(e) = self.displays.editor.as_ref() {
+                    let _ = e.2.send(b"rollback failed: prior output unavailable");
+                }
+                return;
+            }
             tracing::info!("surviving restored scanouts presented");
             if let Some(e) = self.displays.editor.as_ref() {
                 let _ = e.2.send(b"reverted");
@@ -759,6 +773,39 @@ mod tests {
         assert!(s.check_restoration().unwrap_err().contains("aurora-1"));
         s.displays.modes.remove("aurora-1");
         assert!(s.check_restoration().is_ok());
+    }
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_editor_stages_without_publishing_or_confirming_a_single_head() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.outputs.virtual_pair = true;
+        let mut s = AppState::new(
+            d.handle(),
+            cfg,
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        s.native = true;
+        s.displays.atomic_ready = true;
+        let baseline = s.scanout_snapshot();
+        let list = s.display_command("list2").unwrap();
+        let generation = list.split_whitespace().nth(1).unwrap();
+        let before = s.config.native.outputs.clone();
+        let request=format!("batch {generation} aurora-1\naurora-0 1 400x600@60000 1 400 0 Normal\naurora-1 1 400x600@60000 1 0 0 Normal");
+        assert_eq!(s.display_command(&request).as_deref(), Some("preview 1"));
+        assert_eq!(s.scanout_snapshot(), baseline);
+        assert_eq!(s.config.native.outputs, before);
+        assert!(s.display_command("keep 1").is_none());
+        s.display_presented();
+        assert!(s.display_command("keep 1").is_none());
+        assert_eq!(
+            s.display_command("revert 1").as_deref(),
+            Some("restoration requested")
+        );
+        assert_eq!(s.displays.atomic_proposal(), Some(baseline));
     }
     #[test]
     fn preview_faults_without_a_device_or_clock_sleep() {

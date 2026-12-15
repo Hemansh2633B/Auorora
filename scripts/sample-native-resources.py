@@ -8,7 +8,7 @@ from pathlib import Path
 
 supervisor, compositor = map(int, sys.argv[1:3])
 root = Path("/proc")
-print("monotonic_s\tprocess\tpid\tpss_kib\tcpu_pct_one_core", flush=True)
+print("monotonic_s\tprocess\tpid\tpss_kib\tcpu_pct_one_core\tfds", flush=True)
 last = {}
 while os.getppid() == supervisor:
     try:
@@ -43,7 +43,8 @@ while os.getppid() == supervisor:
                 if previous is None
                 else f'{100*(ticks-previous[1])/os.sysconf("SC_CLK_TCK")/(now-previous[0]):.3f}'
             )
-            print(f"{now:.3f}\t{name}\t{child}\t{pss}\t{cpu}", flush=True)
+            fd_count=sum(1 for _ in p.joinpath("fd").iterdir())
+            print(f"{now:.3f}\t{name}\t{child}\t{pss}\t{cpu}\t{fd_count}", flush=True)
             live[child] = (now, ticks)
         except (FileNotFoundError, ProcessLookupError, PermissionError, StopIteration):
             pass  # exited or gone between procfs reads

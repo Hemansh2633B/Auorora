@@ -13,7 +13,15 @@ pub struct Route {
 /// legal routes. A bounded search can reject a complex topology, never return
 /// a partial assignment. No hardware is touched by search.
 pub fn assign(choices: &BTreeMap<u32, Vec<Route>>) -> Result<BTreeMap<u32, Route>, &'static str> {
-    if choices.len() > 8 || choices.values().any(|v| v.len() > 512 || v.is_empty()) {
+    if choices.len() > 8
+        || choices.iter().any(|(head, v)| {
+            *head == 0
+                || v.len() > 512
+                || v.is_empty()
+                || v.iter()
+                    .any(|r| r.encoder == 0 || r.crtc == 0 || r.plane == 0)
+        })
+    {
         return Err("unsupported routing inventory");
     }
     let mut rows: Vec<_> = choices.iter().collect();
@@ -91,6 +99,9 @@ impl Barrier {
     }
     pub fn acknowledge(&mut self, epoch: u64, crtc: u32) -> bool {
         epoch == self.epoch && self.remaining.remove(&crtc) && self.remaining.is_empty()
+    }
+    pub fn expects(&self, epoch: u64, crtc: u32) -> bool {
+        self.epoch == epoch && self.remaining.contains(&crtc)
     }
     pub fn pending(&self) -> usize {
         self.remaining.len()
@@ -171,6 +182,17 @@ mod tests {
             ]))
             .is_err());
         }
+    }
+    #[test]
+    fn disabled_heads_have_no_flip_and_bad_resources_fail_the_whole_plan() {
+        assert!(assign(&BTreeMap::new()).unwrap().is_empty());
+        let b = Barrier::new(9, []);
+        assert_eq!(b.pending(), 0);
+        assert!(!b.expects(9, 2));
+        for broken in [r(0, 2, 3), r(1, 0, 3), r(1, 2, 0)] {
+            assert!(assign(&BTreeMap::from([(4, vec![broken])])).is_err());
+        }
+        assert!(assign(&BTreeMap::from([(9, vec![r(1, 2, 3); 513])])).is_err());
     }
     #[test]
     fn duplicate_missing_out_of_order_and_revoked_events_do_not_retire() {

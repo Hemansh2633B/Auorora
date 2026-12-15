@@ -3,6 +3,7 @@ mod atomic;
 mod gpu;
 mod input;
 mod render;
+mod sleep;
 use crate::state::AppState;
 use aurora_core::{config::Config, native::SeatPhase, output::OutputId};
 use smithay::{
@@ -35,6 +36,8 @@ struct Events {
     // Survives pause; connector names are only unique on this card.
     topology_card: Option<u64>,
     card_removed: bool,
+    revoked: bool,
+    wake: bool,
     scan_at: Option<Instant>,
     reopen: bool,
     flips: Vec<(u64, crtc::Handle, Option<DrmEventMetadata>)>,
@@ -172,12 +175,24 @@ pub fn run(config: Config) -> NativeResult<()> {
     } else {
         SeatPhase::Waiting
     }));
+    let clock = Rc::new(RefCell::new(sleep::SleepClock::default()));
+    clock.borrow_mut().resumed();
+    let input_clock = clock.clone();
+    let input_events = events.clone();
+    let wake_devices = devices.clone();
+    let wake_assigned = assigned.clone();
     let input_phase = phase.clone();
     let active = session.clone();
     handle.insert_source(
         LibinputInputBackend::new(input.clone()),
         move |event, _, state| {
             use smithay::backend::input::InputEvent;
+            if input_clock.borrow_mut().resumed() {
+                input_events.borrow_mut().wake = true;
+            }
+            if input_events.borrow().wake {
+                return;
+            }
             if active.is_active()
                 && (input_phase.get().can_present()
                     || matches!(
@@ -198,6 +213,7 @@ pub fn run(config: Config) -> NativeResult<()> {
         e.flips.clear();
         match event {
             SeatEvent::PauseSession => {
+                e.revoked = true;
                 let mut p = seat_phase.get();
                 p.pause();
                 seat_phase.set(p);
@@ -224,7 +240,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     s.host_focus(false);
                     return;
                 }
-                s.host_focus(true);
+
                 tracing::info!("reacquiring active seat");
             }
         }
@@ -237,6 +253,20 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
+        if clock.borrow_mut().resumed() || std::mem::take(&mut e.wake) {
+            e.wake = false;
+            e.reopen = true;
+            e.flips.clear();
+            state.host_focus(false);
+            *wake_devices.borrow_mut() = Default::default();
+            if session.is_active() && wake_assigned.get() {
+                input.suspend();
+                input
+                    .resume()
+                    .map_err(|_| "input reacquisition failed after sleep")?;
+            }
+            tracing::info!("suspended-time discontinuity; rediscovering seat resources");
+        }
         let rescan = e.scan_at.is_some_and(|t| Instant::now() >= t);
         if e.reopen {
             state.revert_display();
@@ -258,6 +288,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         if e.reopen {
+            let revoked = std::mem::take(&mut e.revoked) || e.card_removed;
             if std::mem::take(&mut e.card_removed) {
                 e.topology_card = None;
                 if state.displays.restoring.take().is_some() {
@@ -276,7 +307,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             e.scan_at = None;
             if let Some(mut g) = card.take() {
                 g.owner.revoke();
-                if !session.is_active() {
+                if revoked || !session.is_active() {
                     g.drm.pause();
                 }
                 drop(g);
@@ -426,6 +457,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     let mut p = phase.get();
                     p.ready();
                     phase.set(p);
+                    state.host_focus(true);
                 }
                 if !ready && !e.reopen && g.owner.presented {
                     println!("AURORA_READY={socket_name}");
