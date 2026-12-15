@@ -71,7 +71,20 @@ def descendants(pid):
 
 
 def x(*args):
-    sp.run(["/usr/bin/xdotool", *args], check=True, timeout=5)
+    if args == ("key", "--clearmodifiers", "Super_L+F10"):
+        with (Path(os.environ["AURORA_REVIEW_DIR"]) / "synthetic-chord.txt").open(
+            "w"
+        ) as trace:
+            sp.run(
+                ["/usr/bin/xdotool", *args],
+                check=True,
+                timeout=5,
+                env=dict(os.environ, DEBUG="1"),
+                stdout=trace,
+                stderr=trace,
+            )
+    else:
+        sp.run(["/usr/bin/xdotool", *args], check=True, timeout=5)
 
 
 from types import SimpleNamespace

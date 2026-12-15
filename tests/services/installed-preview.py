@@ -311,7 +311,10 @@ with tempfile.TemporaryDirectory(
             ),
             "RPM shell executable",
         )
-        driver = Path(__file__).with_name("installed-gtk-shell.py")
+        probe = os.environ.get("AURORA_REPLAY_PROBE") == "1"
+        driver = Path(__file__).with_name(
+            "replay-panel.py" if probe else "installed-gtk-shell.py"
+        )
         try:
             run_driver(driver, [str(preview.pid)], client, 90)
         except Exception:
@@ -337,7 +340,9 @@ with tempfile.TemporaryDirectory(
         preview.terminate()
         assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
         print(
-            "Installed GTK shell discovery, accessibility and supervised restart passed"
+            "Diagnostic RPM probe complete"
+            if probe
+            else "Installed GTK shell discovery, accessibility and supervised restart passed"
         )
         raise SystemExit(0)
     if not Path("/dev/fuse").exists():
