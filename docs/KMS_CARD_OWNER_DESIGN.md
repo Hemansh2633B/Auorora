@@ -15,3 +15,5 @@
 ## Risks not proved by the software tests
 
 `checked_submit` and the completion tests use fake requests and synthetic events, not a driver's property implementation. Driver-specific FB modifiers, real EGL synchronization, sequence behaviour during disconnect, blocking ioctl latency, restoration of the previous tty and hardware resource release still require independent kernel/physical observations. A new buffer allocation can fail during restore. Do not call the native path qualified until the [operator matrix](HARDWARE_VALIDATION.md) and [candidate ledger](QUALIFICATION_0.8.md) support it.
+
+**Inactive CRTC nuance:** the complete desired state includes every unused object, but the request omits zero-to-zero detach writes. [Linux `drm_atomic_crtc_check`](https://github.com/torvalds/linux/blob/v6.18/drivers/gpu/drm/drm_atomic.c) rejects requesting an event for a CRTC that was off and remains off. TEST_ONLY does not allocate those events. Explicitly detach every *previously attached* unused resource without dragging unrelated powered-off CRTCs into the event request. The synthetic property test covers that distinction; it is not a hardware result.

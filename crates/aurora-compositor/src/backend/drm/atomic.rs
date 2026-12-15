@@ -68,6 +68,20 @@ fn props<H: ResourceHandle>(fd: &DrmDeviceFd, h: H) -> NativeResult<Props> {
         .map(|(&p, &v)| Ok((fd.get_property(p)?.name().to_str()?.to_owned(), (p, v))))
         .collect()
 }
+// Including an already-off CRTC in PAGE_FLIP_EVENT makes the real commit
+// invalid even when TEST_ONLY succeeds (drm_atomic_crtc_check). The complete
+// target still specifies off; only encode detach writes for nonzero state.
+fn detach_needed(props: &Props, keys: &[&str]) -> NativeResult<bool> {
+    let mut changed = false;
+    for key in keys {
+        changed |= props
+            .get(*key)
+            .ok_or_else(|| format!("missing KMS property {key}"))?
+            .1
+            != 0;
+    }
+    Ok(changed)
+}
 fn set(req: &mut AtomicModeReq, id: u32, props: &Props, key: &str, v: u64) -> NativeResult<()> {
     let prop = props
         .get(key)
@@ -271,13 +285,18 @@ impl Card {
         // this seat-acquired card participates. Cursor/overlay use GLES composition.
         for c in res.crtcs() {
             let ps = props(fd, *c)?;
+            if !detach_needed(&ps, &["MODE_ID", "ACTIVE"])? {
+                continue;
+            }
             set(&mut req, (*c).into(), &ps, "MODE_ID", 0)?;
             set(&mut req, (*c).into(), &ps, "ACTIVE", 0)?;
         }
         for plane in fd.plane_handles()? {
             let ps = props(fd, plane)?;
-            set(&mut req, plane.into(), &ps, "CRTC_ID", 0)?;
-            set(&mut req, plane.into(), &ps, "FB_ID", 0)?;
+            if detach_needed(&ps, &["CRTC_ID", "FB_ID"])? {
+                set(&mut req, plane.into(), &ps, "CRTC_ID", 0)?;
+                set(&mut req, plane.into(), &ps, "FB_ID", 0)?;
+            }
             let pi = fd.get_plane(plane)?;
             if ps.get("type").map(|p| p.1) == Some(1)
                 && pi.formats().contains(&(Fourcc::Xrgb8888 as u32))
@@ -295,7 +314,9 @@ impl Card {
             let c = fd.get_connector(*h, true)?;
             identity.push((*h, c.state(), c.modes().to_vec(), c.encoders().to_vec()));
             let ps = props(fd, *h)?;
-            set(&mut req, (*h).into(), &ps, "CRTC_ID", 0)?;
+            if detach_needed(&ps, &["CRTC_ID"])? {
+                set(&mut req, (*h).into(), &ps, "CRTC_ID", 0)?;
+            }
             if c.state() != connector::State::Connected {
                 continue;
             }
@@ -751,6 +772,20 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn inactive_untouched_crtcs_do_not_request_impossible_events() {
+        let handle = property::Handle::from(std::num::NonZeroU32::new(17).unwrap());
+        let mut props = Props::from([
+            ("MODE_ID".into(), (handle, 0)),
+            ("ACTIVE".into(), (handle, 0)),
+        ]);
+        let keys = ["MODE_ID", "ACTIVE"];
+        assert!(!detach_needed(&props, &keys).unwrap());
+        props.get_mut("MODE_ID").unwrap().1 = 22;
+        assert!(detach_needed(&props, &keys).unwrap());
+        props.remove("ACTIVE");
+        assert!(detach_needed(&props, &keys).is_err());
+    }
     #[test]
     fn fake_plane_property_inventory_builds_exact_fixed_point_request() {
         let mut properties = BTreeMap::new();
