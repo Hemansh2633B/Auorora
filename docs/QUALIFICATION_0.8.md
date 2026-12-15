@@ -15,3 +15,5 @@
 ## Candidate boundaries
 
 The card owner is experimental. Release requires independent evidence for the exact head and installed RPM set. `0.8.0-dev.1` is not an RC. With no seat, physical connector, VT or input device here, the following are **NOT RUN**: physical KMS commit/rollback, multi-monitor pixels and timing, input turnover, VT and suspend/resume. Manual Orca: **NOT RUN**. Do not convert a kernel event, nested image, accessibility-tree assertion, or a hardware inventory report to an operator PASS.
+
+The implementation passed the hosted [native build/Clippy/tests at `952d9b1`](https://github.com/Hemansh2633B/Auorora/actions/runs/49673878073/job/153004951667) and the [suspend-policy and native editor tests at `f7eb114`](https://github.com/Hemansh2633B/Auorora/actions/runs/49674197445/job/153006111396). These intermediate checks are not a release sign-off. Final-head CI and artifact links belong on [draft PR #13](https://github.com/Hemansh2633B/Auorora/pull/13) so updating the evidence need not cause a rebuild of a different revision.

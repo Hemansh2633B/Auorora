@@ -22,6 +22,45 @@ use smithay::{
     utils::{Rectangle, Transform},
 };
 use std::{cell::Cell, rc::Rc, time::Duration};
+#[derive(Default)]
+struct Lifetime {
+    live: Cell<bool>,
+    failed: Cell<bool>,
+}
+impl Lifetime {
+    fn retire(&self, may_be_scanned: bool, release: impl FnOnce() -> std::io::Result<()>) {
+        if !may_be_scanned && self.live.get() {
+            if let Err(err) = release() {
+                self.failed.set(true);
+                tracing::warn!(%err,"KMS retirement failed; device reacquisition required");
+            }
+        }
+    }
+}
+fn wait_gpu(
+    sync: &smithay::backend::renderer::sync::SyncPoint,
+    deadline: Instant,
+) -> NativeResult<()> {
+    use smithay::reexports::rustix::event::{poll, PollFd, PollFlags};
+    if sync.is_reached() {
+        return Ok(());
+    }
+    if let Some(fd) = sync.export() {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+        if poll(&mut fds, Some(&timeout.try_into()?))? != 1 || fds[0].revents() != PollFlags::IN {
+            return Err("GPU fence timeout or failure".into());
+        }
+    } else {
+        while !sync.is_reached() {
+            if Instant::now() >= deadline {
+                return Err("GPU synchronization timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    Ok(())
+}
 type Props = BTreeMap<String, (property::Handle, u64)>;
 fn props<H: ResourceHandle>(fd: &DrmDeviceFd, h: H) -> NativeResult<Props> {
     fd.get_properties(h)?
@@ -37,32 +76,53 @@ fn set(req: &mut AtomicModeReq, id: u32, props: &Props, key: &str, v: u64) -> Na
     req.add_raw_property(id.try_into()?, prop, v);
     Ok(())
 }
+// DRM source coordinates are 16.16 framebuffer pixels; destination coordinates
+// are integer CRTC pixels. Logical scale and rotation have already been composed.
+fn primary_properties<E>(
+    size: (u16, u16),
+    crtc: u32,
+    fb: u32,
+    mut put: impl FnMut(&'static str, u64) -> Result<(), E>,
+) -> Result<(), E> {
+    for (k, v) in [
+        ("FB_ID", u64::from(fb)),
+        ("CRTC_ID", crtc.into()),
+        ("SRC_X", 0),
+        ("SRC_Y", 0),
+        ("SRC_W", u64::from(size.0) << 16),
+        ("SRC_H", u64::from(size.1) << 16),
+        ("CRTC_X", 0),
+        ("CRTC_Y", 0),
+        ("CRTC_W", size.0.into()),
+        ("CRTC_H", size.1.into()),
+    ] {
+        put(k, v)?;
+    }
+    Ok(())
+}
 struct Blob {
     id: u64,
     fd: DrmDeviceFd,
-    live: Rc<Cell<bool>>,
+    live: Rc<Lifetime>,
 }
 impl Drop for Blob {
     fn drop(&mut self) {
-        if self.live.get() {
-            if let Err(e) = self.fd.destroy_property_blob(self.id) {
-                tracing::warn!(%e,"mode blob retirement failed");
-            }
-        }
+        self.live
+            .retire(false, || self.fd.destroy_property_blob(self.id));
     }
 }
 struct Slot {
     bo: GbmBuffer,
     fb: framebuffer::Handle,
     fd: DrmDeviceFd,
-    live: Rc<Cell<bool>>,
+    live: Rc<Lifetime>,
     scanout: bool,
 }
 impl Slot {
     fn new(
         allocator: &mut GbmAllocator<DrmDeviceFd>,
         fd: &DrmDeviceFd,
-        live: &Rc<Cell<bool>>,
+        live: &Rc<Lifetime>,
         size: (u16, u16),
     ) -> NativeResult<Self> {
         let bo = allocator.create_buffer(
@@ -95,11 +155,8 @@ impl Drop for Slot {
         // On unknown completion/revocation do NOT issue RMFB: that could disable a
         // still-active plane. The file's framebuffer refs close with the last FD;
         // the kernel owns any remaining hardware refs independently of GEM handles.
-        if !self.scanout && self.live.get() {
-            if let Err(e) = self.fd.destroy_framebuffer(self.fb) {
-                tracing::warn!(%e,"framebuffer retirement failed");
-            }
-        }
+        self.live
+            .retire(self.scanout, || self.fd.destroy_framebuffer(self.fb));
     }
 }
 struct Pipe {
@@ -142,7 +199,7 @@ struct Flight {
 }
 pub(super) struct Card {
     epoch: u64,
-    live: Rc<Cell<bool>>,
+    live: Rc<Lifetime>,
     active: Generation,
     flight: Option<Flight>,
     saved: Option<Generation>,
@@ -156,7 +213,10 @@ impl Card {
     pub fn new(epoch: u64) -> Self {
         Self {
             epoch,
-            live: Rc::new(Cell::new(true)),
+            live: Rc::new(Lifetime {
+                live: Cell::new(true),
+                ..Default::default()
+            }),
             active: Generation::default(),
             flight: None,
             saved: None,
@@ -168,7 +228,7 @@ impl Card {
         }
     }
     pub fn revoke(&self) {
-        self.live.set(false)
+        self.live.live.set(false)
     }
     pub fn pending(&self) -> bool {
         self.flight.is_some()
@@ -196,9 +256,10 @@ impl Card {
         state: &mut AppState,
         allow_empty: bool,
     ) -> NativeResult<()> {
-        if self.pending() || !drm.is_active() || !self.live.get() {
+        if self.pending() || !drm.is_active() || !self.live.live.get() {
             return Err("busy or revoked card".into());
         }
+        let fence_deadline = Instant::now() + Duration::from_secs(3);
         let generation = state.displays.generation();
         let fd = drm.device_fd();
         let res = fd.resource_handles()?;
@@ -383,9 +444,7 @@ impl Card {
                 {
                     return Err("primary plane does not support allocated format/modifier".into());
                 }
-            }
-            {
-                let mut dmabuf = slots[0].bo.export()?;
+                let mut dmabuf = slot.bo.export()?;
                 let mut fb = renderer.bind(&mut dmabuf)?;
                 let size = (i32::from(size.0), i32::from(size.1)).into();
                 let mut frame = renderer.render(&mut fb, size, Transform::Normal)?;
@@ -393,7 +452,7 @@ impl Card {
                     [0.055, 0.067, 0.085, 1.].into(),
                     &[Rectangle::from_size(size)],
                 )?;
-                frame.finish()?.wait()?;
+                wait_gpu(&frame.finish()?, fence_deadline)?;
             }
             let blob = Blob {
                 id: fd.create_property_blob(&mode)?.into(),
@@ -405,20 +464,9 @@ impl Card {
             set(&mut req, id, &cp, "CRTC_ID", route.crtc.into())?;
             set(&mut req, route.crtc, &cr, "MODE_ID", blob.id)?;
             set(&mut req, route.crtc, &cr, "ACTIVE", 1)?;
-            for (k, v) in [
-                ("FB_ID", u64::from(u32::from(slots[0].fb))),
-                ("CRTC_ID", route.crtc.into()),
-                ("SRC_X", 0),
-                ("SRC_Y", 0),
-                ("SRC_W", u64::from(size.0) << 16),
-                ("SRC_H", u64::from(size.1) << 16),
-                ("CRTC_X", 0),
-                ("CRTC_Y", 0),
-                ("CRTC_W", size.0.into()),
-                ("CRTC_H", size.1.into()),
-            ] {
-                set(&mut req, route.plane, &pp, k, v)?;
-            }
+            primary_properties(size, route.crtc, u32::from(slots[0].fb), |k, v| {
+                set(&mut req, route.plane, &pp, k, v)
+            })?;
             let mm = c.size().unwrap_or_default();
             let layout = HeadLayout {
                 name: policy.name.clone(),
@@ -493,7 +541,7 @@ impl Card {
                         return Err("connector changed after test".into());
                     }
                 }
-                if !self.live.get()
+                if !self.live.live.get()
                     || !drm.is_active()
                     || generation != state.displays.generation()
                     || state.displays.wait() == Some(Duration::ZERO)
@@ -561,7 +609,7 @@ impl Card {
         elapsed: Duration,
         state: &mut AppState,
     ) -> NativeResult<()> {
-        if epoch != self.epoch || !self.live.get() || self.flight.is_none() {
+        if epoch != self.epoch || !self.live.live.get() || self.flight.is_none() {
             return Ok(());
         }
         let key = u32::from(c);
@@ -638,10 +686,13 @@ impl Card {
         if !state.displays.changing_scanout() {
             self.saved.take();
         }
+        if self.live.failed.get() {
+            return Err("KMS resource retirement failed".into());
+        }
         if self.pending() || !self.dirty || self.rescan {
             return Ok(());
         }
-        if !self.live.get() || !drm.is_active() {
+        if !self.live.live.get() || !drm.is_active() {
             return Err("revoked card".into());
         }
         self.dirty = false;
@@ -665,7 +716,7 @@ impl Card {
                     &elements,
                     [0.055, 0.067, 0.085, 1.],
                 )?;
-            result.sync.wait()?;
+            wait_gpu(&result.sync, start + Duration::from_secs(3))?;
             let callbacks = render::watermarks(roots, &result.states);
             if self.presented && result.damage.is_none() && callbacks.is_empty() {
                 continue;
@@ -694,5 +745,46 @@ impl Card {
             self.flight(rows.keys().copied().collect(), Payload::Frames(rows));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fake_plane_property_inventory_builds_exact_fixed_point_request() {
+        let mut properties = BTreeMap::new();
+        primary_properties((1920, 1080), 17, 23, |k, v| {
+            properties.insert(k, v);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+        assert_eq!(properties.len(), 10);
+        assert_eq!(properties["SRC_W"], 1920 << 16);
+        assert_eq!(properties["CRTC_H"], 1080);
+        assert_eq!(properties["FB_ID"], 23);
+        assert_eq!(properties["CRTC_ID"], 17);
+        for key in properties.keys() {
+            let result =
+                primary_properties(
+                    (800, 600),
+                    1,
+                    2,
+                    |k, _| if k == *key { Err(k) } else { Ok(()) },
+                );
+            assert_eq!(result, Err(*key));
+        }
+    }
+    #[test]
+    fn failed_release_is_a_fault_but_revocation_or_unknown_scanout_never_issues_rmfb() {
+        let l = Lifetime::default();
+        l.retire(false, || panic!("revoked"));
+        l.live.set(true);
+        l.retire(true, || panic!("slot still in use"));
+        assert!(!l.failed.get());
+        l.retire(false, || {
+            Err(std::io::Error::other("fake kernel rejected RMFB"))
+        });
+        assert!(l.failed.get());
     }
 }
