@@ -4,7 +4,10 @@ use rustix::fs::{open, renameat_with, Mode, OFlags, RenameFlags, CWD};
 use std::{
     fs,
     io::{self, Read, Write},
-    os::fd::AsRawFd,
+    os::{
+        fd::AsRawFd,
+        unix::fs::{DirBuilderExt, OpenOptionsExt},
+    },
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
@@ -42,7 +45,7 @@ fn copy(
             Mode::empty(),
         )?;
         let pinned = PathBuf::from(format!("/proc/self/fd/{}", fd.as_raw_fd()));
-        fs::create_dir(dst)?;
+        fs::DirBuilder::new().mode(0o700).create(dst)?;
         for e in fs::read_dir(&pinned)? {
             let name = e?.file_name();
             copy(&pinned.join(&name), &dst.join(name), c, bytes, depth + 1, n)?
@@ -60,7 +63,11 @@ fn copy(
     if !input.metadata()?.is_file() {
         return Err(io::Error::other("Source type changed"));
     }
-    let mut out = fs::File::create_new(dst)?;
+    let mut out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dst)?;
     let mut buf = vec![0; 128 * 1024];
     loop {
         check(c)?;

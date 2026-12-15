@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     for k in ('PYTHONHOME','PYTHONPATH','WAYLAND_DISPLAY','WAYLAND_SOCKET','DBUS_SESSION_BUS_ADDRESS'):env.pop(k,None)
     # Grant individual executable inodes, never /usr/bin as a directory.
     allowed=[*bindir.iterdir(),Path('/lib64/ld-linux-x86-64.so.2')]
-    for pkg in ('aurora-desktop','aurora-desktop-settings','aurora-desktop-xwayland','aurora-desktop-config','aurora-desktop-portal','aurora-desktop-notifications'):
+    for pkg in ('aurora-desktop','aurora-desktop-settings','aurora-desktop-xwayland','aurora-desktop-config','aurora-desktop-portal','aurora-desktop-notifications','aurora-desktop-files','aurora-desktop-terminal','aurora-desktop-system-monitor'):
         allowed.extend(p for f in sp.check_output(['rpm','-ql',pkg],text=True).splitlines() if (p:=Path(f)).is_file() and os.access(p,os.X_OK) and not f.startswith('/usr/share/'))
     allowed.extend(p for f in ('xdg-desktop-portal','xdg-document-portal','xdg-permission-store','at-spi-bus-launcher','at-spi2-registryd') if (p:=Path('/usr/libexec',f)).is_file())
     allowed.extend(p for p in [Path('/usr/bin/dbus-broker-launch'),Path('/usr/bin/dbus-broker')] if p.is_file())
@@ -116,6 +116,16 @@ with tempfile.TemporaryDirectory(prefix="a",dir="/tmp") as work, ExitStack() as 
     clients=[]
     for exe,busname in [('/usr/bin/aurora-settings','org.aurora.Settings'),('/usr/libexec/aurora/aurora-clipboard','org.aurora.ClipboardHistory')]:
         proc=sp.Popen([*domain,exe],env=client,cwd=work);cleanup.callback(stop,proc);clients.append(proc);require(busname,str(Path(exe).resolve()))
+    # Ordinary apps own independent user-bus names. Close, reopen, and
+    # verify that a crashed instance has not taken the compositor with it.
+    for binary,app in [('files','Files'),('terminal','Terminal'),('system-monitor','SystemMonitor')]:
+        exe='/usr/bin/aurora-'+binary;identity='org.aurora.'+app
+        for iteration in range(2):
+            proc=sp.Popen([exe],env=dict(client,SHELL='/bin/bash'),cwd=home);cleanup.callback(stop,proc)
+            assert require(identity,exe)==proc.pid
+            if iteration==0:proc.kill();proc.wait(timeout=5)
+            else:stop(proc)
+            until(lambda:not owner(identity),identity+' released')
     # The optional X server is separate from the Xvfb hosting the compositor.
     marker=until(lambda:next(runtime.glob('aurora-x11-*/display'),None),'X11 credentials',25)
     xclient=dict(client,DISPLAY=':'+marker.read_text().strip(),XAUTHORITY=str(marker.parent/'authority'))

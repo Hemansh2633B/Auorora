@@ -55,10 +55,10 @@ jobs:
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config}-0*.rpm
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
-          if ! python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings >/tmp/payload.log 2>&1; then
+          if ! python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings aurora-desktop-files aurora-desktop-terminal aurora-desktop-system-monitor >/tmp/payload.log 2>&1; then
             detail=$(tail -c 3300 /tmp/payload.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           cat /tmp/payload.log
@@ -67,18 +67,19 @@ jobs:
           /usr/bin/aurora-compositor --backend drm --diagnose
           test -e /usr/share/aurora/staging/aurora-experimental.desktop
           test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop
-          dnf remove -y aurora-desktop-{portal,notifications,settings,xwayland}
+          dnf remove -y aurora-desktop-{portal,notifications,settings,xwayland,files,terminal,system-monitor}
           test -x /usr/bin/aurora-compositor
           sha256sum --check /tmp/profile.sha256
           dnf remove -y aurora-desktop aurora-desktop-config
           sha256sum --check /tmp/profile.sha256
+          for app in files terminal system-monitor; do test ! -e "/usr/bin/aurora-$app"; done
           test ! -e /usr/bin/aurora-settings
           test ! -e /usr/libexec/aurora-portal
       - name: Exercise installed preview as a graphical user
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
+          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
           install -m644 tests/services/{installed-preview,session-actions,history-runtime,portal-client}.py /tmp/
@@ -102,5 +103,8 @@ jobs:
             /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
             /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
           if-no-files-found: error
           retention-days: 7
