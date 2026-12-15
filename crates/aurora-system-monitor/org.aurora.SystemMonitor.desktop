@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Aurora System Monitor
+Comment=Inspect processes and system resources
+Icon=utilities-system-monitor
+Exec=aurora-system-monitor
+Terminal=false
+Categories=System;Monitor;
+Keywords=system-monitor;utilities-system-monitor;
