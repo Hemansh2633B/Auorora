@@ -350,6 +350,30 @@ mod lifecycle_tests {
         assert_eq!(d.remove("b"), vec![key]);
     }
     #[test]
+    fn repeated_device_and_seat_lifetimes() {
+        let mut d = Devices::default();
+        let mut phase = SeatPhase::Waiting;
+        for _ in 0..128 {
+            phase.activation();
+            assert!(!phase.can_present());
+            phase.ready();
+            assert!(phase.can_present());
+            for name in ["kbd", "mouse"] {
+                assert!(d.register(name));
+            }
+            let k = Press::Key(37);
+            let b = Press::Button(272);
+            assert!(d.transition("kbd", k, true));
+            assert!(d.transition("mouse", b, true));
+            assert_eq!(d.remove("mouse"), vec![b]);
+            assert!(d.contains("kbd"));
+            assert_eq!(d.remove("kbd"), vec![k]);
+            phase.pause();
+            phase.ready();
+            assert!(!phase.can_present());
+        }
+    }
+    #[test]
     fn revoke_and_reacquire() {
         let mut s = SeatPhase::Waiting;
         s.activation();

@@ -37,6 +37,7 @@ type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Events {
     cards: BTreeMap<u64, PathBuf>,
     selected: Option<u64>,
+    card_removed: bool,
     scan_at: Option<Instant>,
     reopen: bool,
     flips: HashMap<crtc::Handle, Option<DrmEventMetadata>>,
@@ -101,6 +102,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             UdevEvent::Removed { device_id } => {
                 e.cards.remove(&device_id);
                 if e.selected == Some(device_id) {
+                    e.card_removed = true;
                     e.reopen = true
                 }
             }
@@ -117,20 +119,28 @@ pub fn run(config: Config) -> NativeResult<()> {
     }
     let devices = Rc::new(RefCell::new(aurora_core::native::Devices::default()));
     let input_devices = devices.clone();
-    let active = session.clone();
-    handle.insert_source(
-        LibinputInputBackend::new(input.clone()),
-        move |event, _, state| {
-            if active.is_active() {
-                input::dispatch(event, state, &mut input_devices.borrow_mut());
-            }
-        },
-    )?;
     let phase = Rc::new(Cell::new(if session.is_active() {
         SeatPhase::Acquiring
     } else {
         SeatPhase::Waiting
     }));
+    let input_phase = phase.clone();
+    let active = session.clone();
+    handle.insert_source(
+        LibinputInputBackend::new(input.clone()),
+        move |event, _, state| {
+            use smithay::backend::input::InputEvent;
+            if active.is_active()
+                && (input_phase.get().can_present()
+                    || matches!(
+                        event,
+                        InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
+                    ))
+            {
+                input::dispatch(event, state, &mut input_devices.borrow_mut());
+            }
+        },
+    )?;
     let seat_phase = phase.clone();
     let e = events.clone();
     let mut seat_input = input.clone();
@@ -197,6 +207,17 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         if e.reopen {
+            if std::mem::take(&mut e.card_removed) {
+                let ids: Vec<_> = state.topology.iter().map(|(id, _)| id).collect();
+                for id in ids {
+                    state.withdraw(id);
+                }
+            }
+            if session.is_active() {
+                let mut p = phase.get();
+                p.activation();
+                phase.set(p);
+            }
             e.scan_at = None;
             if let Some(mut g) = card.take() {
                 if !session.is_active() {
@@ -215,6 +236,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .map(|(d, p)| (*d, p.clone()))
                     .filter(|(_, p)| !explicit || Some(p) == preferred.as_ref())
                     .collect();
+                let had_candidate = !choices.is_empty();
                 choices.sort_by_key(|(_, p)| Some(p) != preferred.as_ref());
                 let mut reason = "no selected DRM device is available".to_owned();
                 for (d, p) in choices {
@@ -267,7 +289,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     }
                 }
                 if card.is_none() {
-                    if !ready || (state.displays.restoring.is_some() && !e.cards.is_empty()) {
+                    if !ready || had_candidate {
                         return Err(reason.into());
                     }
                     state.revert_display();
