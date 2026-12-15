@@ -277,3 +277,7 @@ The [paired service comparison](https://github.com/Hemansh2633B/Auorora/actions/
 | Post-activity | 240 | 237,141 / 237,625 | 0 / 0 | 0 / 0 | **7.37 / 10.77** |
 
 Post-activity per-app PSS median/p95 KiB: Files 20,479/20,479, Terminal 20,249/20,249, Monitor 19,337/19,817. File descriptor median/p95: Files 15/15 throughout; Terminal 13/13 idle, 14/15 active, 15/15 post-activity; Monitor 11/11 throughout. The fixture completed orderly teardown. This does **not** prove zero growth: the tree retained about 4.3 MiB more median PSS post-activity than initially idle. Monitor CPU was substantially higher after activity. Focus/visibility and workload history are not matched across these two phases; profile the visible monitor before making a power or efficiency claim. `0.00%` means no tick delta at the reporting resolution, not zero instructions executed.
+
+## 0.5 development
+
+The 0.5 Monitor changes avoid tokenizing every proc stat into a vector, unnecessary case folding for empty searches, and formatting/GTK label lookups for unchanged visible rows. Sampling still awaits one worker, with the configured interval, a 120-point chart, 256 displayed rows and PID/start-time identity. This removes work by inspection; it does **not** by itself explain or quantify the historical post-activity rise. Compare identical software-rendered workloads, sampler intervals, focus/visibility and process counts.

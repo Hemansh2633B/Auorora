@@ -16,3 +16,7 @@ surface tree + popup offsets + window origin + output origin = canvas scene
 `aurora-core::output::Topology` validates bounded nonoverlapping rectangles, connector names and scale, and allocates monotonically increasing IDs. A removed/recreated connector is a new instance even if its name is reused. Window ownership is separate from workspace membership and stacking order. There is one global selected workspace, not one switch per monitor. A workspace's ordered members are filtered by owner before reflow. Moving a window retains its Wayland resources and workspace. Modes configure from destination bounds (fullscreen) or work area (maximized); saved floating origins are constrained without scaling the buffer.
 
 New roles use the selected output. Pointer motion selects the containing connector; focus and `Super+O` can also change selection. `Super+Shift+O` removes/recreates the second virtual connector. Its layers close, members move to a surviving output and are not automatically moved back on recreation. The pure model can park ownership at `None` when no output survives. The Winit backend itself needs a host window: closing it exits rather than running a headless no-output session.
+
+## 0.5 development
+
+The display editor can preview a [complete virtual layout](MULTI_OUTPUT_TRANSACTIONS.md) inside the host bounds. Host size changes regenerate slices. Physical output discovery and layout proposals are separate from atomic device commits.

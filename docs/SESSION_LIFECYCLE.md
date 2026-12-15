@@ -15,3 +15,7 @@ On disable: balance delivered presses, cancel grabs, clear device state, suspend
 On card loss or no remaining connectors after startup, withdraw missing outputs; use core fallback, or park application members when there is nowhere to move them. On initial startup without an eligible card/connected output, fail rather than advertise an empty successful desktop. Device errors and failed presentation are logged; an unrecoverable error exits the session. If the broker itself disappears a clean broker-mediated restore cannot be guaranteed (the pinned upstream notifier also owns its dispatch error behavior). A compositor exit necessarily disconnects Wayland applications. This is not persistent application session restore.
 
 The **native** supervisor preserves the original login `XDG_RUNTIME_DIR` for user services, validates a local active login, and listens for its own child's readiness record. It does not scan the host for an arbitrary Wayland socket. It appends shell logs across bounded restarts. SIGINT/SIGTERM/HUP cleanup addresses owned children and the supervisor-created log directory only. The **nested** supervisor instead isolates the preview under a fresh child runtime and preserves the host graphical connection. Never use either supervisor as root.
+
+## 0.5 development
+
+See [0.5 recovery boundaries](SESSION_RECOVERY.md) for input gating, connector event coalescing and actual scanout restoration.

@@ -362,3 +362,7 @@ Only create a crate when a real responsibility or dependency boundary exists. Do
 - [SCTK shell abstractions](https://docs.rs/smithay-client-toolkit/latest/smithay_client_toolkit/shell/index.html)
 - [Wayland protocols](https://wayland.app/protocols/)
 - [freedesktop.org specifications](https://specifications.freedesktop.org/)
+
+## 0.5 development
+
+The [staged GTK shell](GTK4_SHELL.md) is a separate Wayland client, not a compositor dependency. [Display proposals](MULTI_OUTPUT_TRANSACTIONS.md) remain on the private editor fd; shell task commands do not confer modeset authority.

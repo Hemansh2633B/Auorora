@@ -125,3 +125,7 @@ The initial target is an idle session with a combined persistent-process proport
 ## License
 
 This repository already contains the GNU General Public License, version 3.0. Preserve it unless the project owner explicitly decides otherwise. Contributions are expected to be compatible with GPL-3.0.
+
+## 0.5 development
+
+The [0.5 development preview](docs/GTK4_SHELL.md) stages a GTK4 interactive shell behind `AURORA_GTK_SHELL=1`. See the [virtual display transaction and native limitations](docs/MULTI_OUTPUT_TRANSACTIONS.md) before testing outputs.

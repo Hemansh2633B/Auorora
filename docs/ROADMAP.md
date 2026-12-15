@@ -245,3 +245,7 @@ Features deferred until the foundation is stable:
 - X11 session support.
 
 These features may be reconsidered through an architecture decision, but they are not prerequisites for the first usable desktop.
+
+## 0.5 development
+
+0.5 work in progress: staged GTK shell and complete virtual topology previews. Release gates still include device-wide KMS ownership, manual Orca and physical recovery. See [transaction boundaries](MULTI_OUTPUT_TRANSACTIONS.md).

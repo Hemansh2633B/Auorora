@@ -7,3 +7,7 @@ In the launcher, type to filter, use arrows, Home/End or Page Up/Down (five rows
 GTK Settings binds visible field labels to widgets and names editable controls. The display editor names connector/mode/scale/position controls; its Preview/Keep/Revert have mnemonics. The notification dismiss icon has an accessible name and tooltip. Toasts do not request keyboard focus. GTK high-contrast styling is not replaced with Aurora's palette. Public chooser tests locate visible widgets via AT-SPI, and the Settings test inspects an editable shortcut field's accessibility object. These are **not** a full Orca, large text, high contrast, multilingual or reduced-motion qualification.
 
 `@` in the keyboard launcher searches running windows by title or app id. Up/Down and Return select a live window; Escape returns without launching anything. Files' **Ctrl+L** and **Ctrl+F** focus its location and filter; Monitor's **Ctrl+F** filters immutable samples even while paused. Monitor chart series differ by dash pattern as well as hue. Shared destructive dialogs default to Cancel.
+
+## 0.5 development
+
+The [GTK panel and chooser](GTK4_SHELL.md) are staged; the [AT-SPI contract and manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md) specify separate automated, keyboard-only and listening gates.

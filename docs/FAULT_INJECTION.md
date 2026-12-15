@@ -14,3 +14,7 @@ The native build job tests acquisition refusal. It does not inject GPU resets or
 The public FileChooser fixture also opens two requests with the same handle token, closes an independent client connection mid-dialog and shortens only the separately started backend's timer to check expiration (response code 1, no URI). The production entry point always uses 300 seconds. `profile-faults.py` exits a child immediately before final rename, verifies old profile/backup and exercises recovery with a second writer.
 
 Selection churn exposed an intermittent missing offer with Settings/history and the burst running: [2428c3c soak](https://github.com/Hemansh2633B/Auorora/actions/runs/48828148702). The standalone nested clipboard suite passed on the same build. The soak now separates its fixture windows onto workspace 2 and waits for actual text formats, not just XDG activation. Failure diagnostics count protocol events on the two synthetic clients only. To investigate the original overlap, run the soak on `2428c3c`; do not weaken focus/serial checks or retry a failed paste until it passes.
+
+## 0.5 development
+
+0.5: `display_plan::tests` checks complete two/three/eight-connector plans and rejects one bad row. The compositor test `two_head_preview_is_all_or_nothing` uses an in-memory Wayland server to check both targets, stale generation, prior scales, primary and identity restoration. `repeated_device_and_seat_lifetimes` checks 128 simulated cycles. These are not kernel atomic commits or physical device removals.

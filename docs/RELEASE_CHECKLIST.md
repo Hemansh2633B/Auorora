@@ -23,3 +23,7 @@ Still gating broader claims: satellite bounded streaming/deadlines, DnD peer los
 - [x] [Native build/tests/docs](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527007) and [paired compositor/services regression run](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807642).
 - [ ] Profile post-activity visible Monitor CPU on a representative installed system before claiming low power use.
 - [ ] Physical DRM/GPU, VT/logind, suspend/resume, input/output and removable-media tests; full assistive-technology review. No change to the staged login entry or a stable-release claim.
+
+## 0.5 development
+
+0.5 gates: [AT-SPI and manual listening worksheet](SHELL_ACCESSIBILITY_TESTING.md); matched Monitor CPU/FD/PSS phases; virtual transaction failure and rollback; installed GTK restart and discovery; [physical recovery](HARDWARE_VALIDATION.md). Native atomic multi-head remains unsupported. Keep the fallback and staged login entry until separately qualified.

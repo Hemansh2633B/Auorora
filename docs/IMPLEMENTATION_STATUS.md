@@ -213,3 +213,7 @@ Next, validate the Winit backend in a graphical host session with at least two r
 * **Installed / physical:** The Fedora gate is independent of all the above. No live VT switch, physical input hotplug, logind handoff, suspend, GPU reset, real removable-drive removal or physical monitor rollback is claimed by nested CI.
 
 The [30-minute application soak](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/job/152718181261) and [complete Fedora 44 package/installed gate](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527219/job/152735075374) passed on the same production sources. [Unsigned 0.4 development RPMs](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527219/artifacts/16909143555) include the three independent application packages. The higher visible Monitor CPU after simulated activity is an open performance finding, not a physical power measurement.
+
+## 0.5 development
+
+The 0.5 branch stages a GTK client alongside the fallback; it does not qualify the experimental login entry. [Shell contract](GTK4_SHELL.md), [rollback boundary](SESSION_RECOVERY.md), [operator evidence](SHELL_ACCESSIBILITY_TESTING.md).
