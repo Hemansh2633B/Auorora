@@ -30,8 +30,17 @@ def wait(f, what, timeout=15):
         text=True,
         timeout=3,
     )
+    # Passive diagnostics only: do not replace the shell subscriber or send
+    # a second shortcut that could hide a lost first request.
+    info = sp.run(
+        ["/usr/bin/aurora-session-info"], capture_output=True, text=True, timeout=12
+    ).stdout
+    state = next(
+        (line for line in info.splitlines() if line.startswith("backend=")),
+        "unavailable",
+    )
     raise TimeoutError(
-        f"{what}: host={host.stdout.strip()!r}; focused role={focused.getRoleName() if focused else None!r}"
+        f"{what}: {state}; host={host.stdout.strip()!r}; focused role={focused.getRoleName() if focused else None!r}"
     )
 
 

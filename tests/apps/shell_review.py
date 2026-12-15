@@ -79,24 +79,6 @@ def run(
         2,
     )
     snapshot("panel")
-    key("Super_L+F10")
-    wait(
-        lambda: node(
-            lambda n: n.name == "Applications"
-            and n.getState().contains(pyatspi.STATE_FOCUSED)
-        ),
-        "keyboard focus enters panel",
-    )
-    key("Tab")
-    wait(
-        lambda: node(
-            lambda n: n.getState().contains(pyatspi.STATE_FOCUSED)
-            and n.name != "Applications"
-        ),
-        "panel focus advances",
-    )
-    key("Escape")
-
     # Inspect compositor-authoritative work areas, not GTK's requested height.
     info = Path(f"/proc/{pid}/exe").readlink().with_name("aurora-session-info")
 
@@ -133,6 +115,24 @@ def run(
     wait(visible_panels, "rendered panel pixels on both outputs").save(
         out / "gtk-panels.png"
     )
+    key("Super_L+F10")
+    wait(
+        lambda: node(
+            lambda n: n.name == "Applications"
+            and n.getState().contains(pyatspi.STATE_FOCUSED)
+        ),
+        "keyboard focus enters panel",
+    )
+    key("Tab")
+    wait(
+        lambda: node(
+            lambda n: n.getState().contains(pyatspi.STATE_FOCUSED)
+            and n.name != "Applications"
+        ),
+        "panel focus advances",
+    )
+    key("Escape")
+
     start = time.monotonic()
     key("Super_L+d")
     wait(

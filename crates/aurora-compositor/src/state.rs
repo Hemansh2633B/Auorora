@@ -203,7 +203,7 @@ impl AppState {
             self.topology.iter().count(),
             self.active_workspace()
         );
-        let _ = write!(info, " protocol=2 compositor={}", env!("CARGO_PKG_VERSION"));
+        let _ = write!(info, " protocol=2 compositor={} host_focused={} active_output={} gtk_peer={} panel_keyboard={} chooser_output={}", env!("CARGO_PKG_VERSION"),self.host_focused,self.topology.active.map_or(0,|id|id.0),self.visual_switcher,self.panel_keyboard.map_or(0,|id|id.0),self.launcher.map_or(0,|id|id.0));
         for (id, m) in self.topology.iter().take(8) {
             let name: String = m
                 .name
