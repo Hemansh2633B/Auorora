@@ -8,17 +8,17 @@ from pathlib import Path
 
 from PIL import Image
 
-# Checks limits both per-step notices and total job annotations. Six images
-# at seven chunks each leave room for metrics within the 50-annotation cap.
+# Seven independent reviews share the 50-annotation job limit; leave
+# eight slots for the measured summaries and runner diagnostics.
 CHUNK = 3500
-NOTICE_LIMIT = 7
+NOTICE_LIMIT = 6
 
 
-def thumbnail(path, max_chunks=NOTICE_LIMIT):
+def thumbnail(path):
     if path.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("capture exceeds 64 MiB input limit")
     with Image.open(path, formats=["PNG"]) as image:
-        # All six CI captures come from the same configured Xvfb screen.
+        # All CI captures come from the same configured Xvfb screen.
         # A tiny placeholder or an accidental crop is not visual evidence.
         if image.size != (1280, 800):
             raise ValueError(f"unexpected capture dimensions {image.size}")
@@ -30,16 +30,16 @@ def thumbnail(path, max_chunks=NOTICE_LIMIT):
             buf = io.BytesIO()
             im.save(buf, format="JPEG", quality=quality, optimize=True)
             data = base64.b64encode(buf.getvalue()).decode("ascii")
-            if len(data) <= CHUNK * max_chunks:
+            if len(data) <= CHUNK * NOTICE_LIMIT:
                 return data
     raise ValueError("cannot fit a legible preview in the checks annotation budget")
 
 
 def main(path, supplemental=False):
     try:
-        data = thumbnail(path, 3 if supplemental else NOTICE_LIMIT)
+        data = thumbnail(path)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
-        sys.exit(f"Visual review failed for {path}: {error}")
+        sys.exit(f"::error title=Visual review rejected::{path.name}: {error}")
     chunks = [data[i : i + CHUNK] for i in range(0, len(data), CHUNK)]
     name = ("contrast-" if supplemental else "") + path.stem
     for i, chunk in enumerate(chunks, 1):
@@ -52,7 +52,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--supplemental",
         action="store_true",
-        help="use the three reserved notices for the contrast review",
+        help="label the independent contrast review",
     )
     args = parser.parse_args()
     main(args.path, args.supplemental)
