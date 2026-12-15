@@ -58,14 +58,17 @@ with tempfile.TemporaryDirectory(prefix='s',dir='/tmp') as t, ExitStack() as cle
     def close(binary):key('ctrl+q');assert apps[binary].wait(timeout=8)==0;del apps[binary]
     files=start('files',lambda:named('Welcome.txt'),folder);key('ctrl+shift+n');wait(lambda:named('Create folder'),'new folder dialog');type_text('Created by Aurora');key('Return');wait(lambda:(folder/'Created by Aurora').is_dir(),'folder created');wait(lambda:named('Created by Aurora'),'folder visible');capture('files');close('files')
     def term_ready():return named('New tab') and any(Path('/proc',str(p),'comm').read_text().strip()=='bash' for p in descendants(apps['terminal'].pid) if Path('/proc',str(p),'comm').is_file())
-    term=start('terminal',term_ready);type_text("printf '\\033[36mAurora PTY\\033[0m · Unicode λ\\n'; printf '%s\\n' \"$$\" > pty-result");key('Return');pid=int(wait(lambda:marker.read_text().strip() if marker.exists() else '', 'interactive shell'));key('ctrl+shift+t');wait(lambda:len([p for p in descendants(term.pid) if Path('/proc',str(p),'comm').exists() and Path('/proc',str(p),'comm').read_text().strip()=='bash'])>=2,'two PTY shells');type_text('sleep 30');key('Return');key('ctrl+c');type_text('printf ok > interrupted');key('Return');wait(lambda:(home/'interrupted').exists(),'Ctrl+C restored shell');key('ctrl+d');wait(lambda:node(lambda n:n.name.startswith('Exited (')),'EOF reaped child');key('ctrl+shift+w');capture('terminal');close('terminal');wait(lambda:not Path('/proc',str(pid)).exists(),'shell cleaned up')
-    monitor=start('system-monitor',lambda:node(lambda n:'readable processes' in n.name));click('Pause');capture('system-monitor');click('Pause');close('system-monitor')
+    term=start('terminal',term_ready);type_text("printf '\\033[36mAurora PTY\\033[0m · Unicode \\316\\273\\n'; printf '%s\\n' \"$$\" > pty-result");key('Return');pid=int(wait(lambda:marker.read_text().strip() if marker.exists() else '', 'interactive shell'))
+    type_text("stty size > size-before; printf '\\316\\273' > unicode");key('Return');wait(lambda:(home/'unicode').exists() and (home/'unicode').read_bytes()=='λ'.encode(),'UTF-8 PTY input/output fixture');key('Super_L+m');time.sleep(.45);type_text('stty size > size-after');key('Return');wait(lambda:(home/'size-after').exists() and (home/'size-after').read_bytes()!=(home/'size-before').read_bytes(),'PTY resized');key('Super_L+m')
+    burst=time.monotonic();type_text('seq 1 15000; printf done > burst-end');key('Return');wait(lambda:(home/'burst-end').exists(),'terminal output burst');burst_ms=(time.monotonic()-burst)*1000
+    type_text("clear; printf '\\033[36mAurora PTY\\033[0m  Unicode \\316\\273\\n'");key('Return');key('ctrl+shift+t');wait(lambda:len([p for p in descendants(term.pid) if Path('/proc',str(p),'comm').exists() and Path('/proc',str(p),'comm').read_text().strip()=='bash'])>=2,'two PTY shells');type_text('sleep 30');key('Return');key('ctrl+c');type_text('printf ok > interrupted');key('Return');wait(lambda:(home/'interrupted').exists(),'Ctrl+C restored shell');key('ctrl+d');wait(lambda:node(lambda n:n.name.startswith('Exited (')),'EOF reaped child');key('ctrl+shift+w');capture('terminal');close('terminal');wait(lambda:not Path('/proc',str(pid)).exists(),'shell cleaned up')
+    monitor=start('system-monitor',lambda:node(lambda n:'readable processes' in n.name));wait(lambda:node(lambda n:n.name.startswith('CPU ') and '%' in n.name.split('Memory')[0]),'CPU delta displayed');time.sleep(2.1);click('Pause');capture('system-monitor');click('Pause');close('system-monitor')
     for binary,ready,argv in [('files',lambda:named('Welcome.txt'),[folder]),('terminal',term_ready,[]),('system-monitor',lambda:node(lambda n:'readable processes' in n.name),[])]:start(binary,ready,*argv)
     def snapshot(phase):
         data={k:sample(p.pid) for k,p in apps.items()};total=0;missing=[]
         for p in set(descendants(supervisor.pid)+[p.pid for p in apps.values()]+[c for p in apps.values() for c in descendants(p.pid)]):
             try:total+=sample(p)['pss_kib']
-            except FileNotFoundError:pass
+            except (FileNotFoundError,ProcessLookupError,StopIteration):pass
             except PermissionError:missing.append(p)
         samples.append(dict(time=time.monotonic(),phase=phase,apps=data,readable_session_pss_kib=total,unreadable=missing))
     snapshot('reopened');start_time=time.monotonic()
@@ -75,4 +78,4 @@ with tempfile.TemporaryDirectory(prefix='s',dir='/tmp') as t, ExitStack() as cle
         time.sleep(5);snapshot('idle' if elapsed<300 else 'activity' if elapsed<600 else 'soak')
     for p in apps.values():stop(p)
     supervisor.terminate();assert supervisor.wait(timeout=20)==143 and not list(r.iterdir())
-    (out/'measurements.json').write_text(json.dumps(dict(starts=starts,samples=samples,ticks_per_second=os.sysconf('SC_CLK_TCK'),duration=args.seconds),indent=2))
+    (out/'measurements.json').write_text(json.dumps(dict(starts=starts,samples=samples,ticks_per_second=os.sysconf('SC_CLK_TCK'),duration=args.seconds,pty_15000_lines_producer_ms=burst_ms),indent=2))

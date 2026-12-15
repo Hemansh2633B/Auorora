@@ -256,6 +256,19 @@ impl WindowManager {
             .map(|w| (w.id, w.geometry))
     }
 
+    /// Frontmost first, including windows occluded by monocle, but never
+    /// detached, unmapped, or on another workspace or output.
+    pub fn tasks_on(&self, output: OutputId) -> impl Iterator<Item = WindowId> + '_ {
+        self.windows
+            .iter()
+            .rev()
+            .filter(move |w| {
+                w.output == Some(output)
+                    && w.workspace == self.active
+                    && w.state == WindowState::Mapped
+            })
+            .map(|w| w.id)
+    }
     /// Update logical surface geometry without changing stacking order or focus.
     pub fn set_geometry(&mut self, id: WindowId, rect: Rect) -> Result<(), WindowError> {
         let index = self.index(id)?;

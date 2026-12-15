@@ -153,11 +153,8 @@ impl AppState {
     }
     pub(crate) fn task_summary(&self, output: OutputId) -> (usize, String, String) {
         use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
-        let mut mapped = self
-            .windows
-            .visible()
-            .filter(|(id, _)| self.windows.output(*id) == Ok(Some(output)));
-        let Some((id, _)) = mapped.next() else {
+        let mut mapped = self.windows.tasks_on(output);
+        let Some(id) = mapped.next() else {
             return (0, String::new(), String::new());
         };
         let count = 1 + mapped.count();

@@ -44,6 +44,15 @@ fn window(app: &gtk::Application) {
         {
             cr.set_source_rgb(r, g, b);
             cr.set_line_width(2.);
+            cr.set_dash(
+                match i {
+                    1 => &[6., 2.][..],
+                    2 => &[2., 2.][..],
+                    3 => &[8., 2., 2., 2.][..],
+                    _ => &[],
+                },
+                0.,
+            );
             let max = if i == 3 {
                 h.iter().filter_map(|p| p[i]).fold(1., f64::max)
             } else {
@@ -52,7 +61,7 @@ fn window(app: &gtk::Application) {
             let mut drawing = false;
             for (j, p) in h.iter().enumerate() {
                 if let Some(v) = p[i] {
-                    let x = j as f64 * w as f64 / 119.;
+                    let x = j as f64 * w as f64 / h.len().saturating_sub(1).max(1) as f64;
                     let y = height as f64 * (1. - (v / max).clamp(0., 1.));
                     if drawing {
                         cr.line_to(x, y)
@@ -67,6 +76,9 @@ fn window(app: &gtk::Application) {
             let _ = cr.stroke();
         }
     });
+    body.append(&gtk::Label::new(Some(
+        "History · CPU (solid)   Memory (dashed)   Swap (dotted)   Network (relative)",
+    )));
     body.append(&graph);
     let cores = gtk::Label::new(None);
     cores.set_wrap(true);

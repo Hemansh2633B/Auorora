@@ -911,7 +911,7 @@ mod tests {
                 assert!(enumerate(&f, &g, 0).await.unwrap().is_empty());
                 std::fs::remove_file(dir.join("0.txt")).unwrap();
                 assert!(enumerate(&f.child("0.txt"), &g, 1).await.is_err());
-                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0)).unwrap();
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
                 if !rustix::process::getuid().is_root() {
                     assert!(enumerate(&f, &g, 1).await.is_err())
                 }

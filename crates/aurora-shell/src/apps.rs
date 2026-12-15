@@ -268,6 +268,9 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     apps
 }
 impl App {
+    pub fn matches_entry(&self, name: &str) -> bool {
+        self.entry.file_name().and_then(|s| s.to_str()) == Some(name)
+    }
     pub fn launch(&self) -> std::io::Result<Child> {
         if !executable(&self.argv[0]) {
             return Err(std::io::Error::new(

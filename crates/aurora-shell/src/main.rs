@@ -46,6 +46,13 @@ use wayland_client::{
     Connection, QueueHandle,
 };
 
+const SHORTCUTS: [(&str, &str); 4] = [
+    ("Files", "org.aurora.Files.desktop"),
+    ("Term", "org.aurora.Terminal.desktop"),
+    ("Stats", "org.aurora.SystemMonitor.desktop"),
+    ("Alerts", "aurora-notifications.desktop"),
+];
+const SHORTCUT_WIDTH: i32 = 50;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -192,7 +199,7 @@ fn session(
         error: None,
         query: String::new(),
         selected: 0,
-        apps: vec![],
+        apps: apps::discover(),
         minute: 0,
         status: String::new(),
         children: vec![],
@@ -440,6 +447,14 @@ impl Shell {
                             },
                         );
                     }
+                    if w >= 1100 {
+                        for (i, (label, entry)) in SHORTCUTS.iter().enumerate() {
+                            let x = BRAND + 9 * STEP + i as i32 * SHORTCUT_WIDTH;
+                            if self.apps.iter().any(|a| a.matches_entry(entry)) {
+                                c.text(x + 3, y, 14., label, fg);
+                            }
+                        }
+                    }
                     if w >= 800 {
                         if let Some(title) = self
                             .output_state
@@ -448,7 +463,10 @@ impl Shell {
                             .and_then(|s| self.outputs.get(&s))
                             .and_then(|id| self.tasks.get(id))
                         {
-                            let left = BRAND + 9 * STEP + 6;
+                            let left = BRAND
+                                + 9 * STEP
+                                + 6
+                                + if w >= 1100 { 4 * SHORTCUT_WIDTH } else { 0 };
                             let space = (w - 355 - left).max(0) / 13;
                             c.text(
                                 left,
@@ -779,7 +797,10 @@ impl PointerHandler for Shell {
                 && width >= 540
                 && x >= width - if width >= 800 { 355 } else { 182 }
                 && x < width - 90;
-            let target = if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
+            let start = paint::BRAND + 9 * paint::STEP;
+            let target = if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
+                -3 - (x - start) / SHORTCUT_WIDTH
+            } else if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
                 -2
             } else if quick {
                 -1
@@ -801,7 +822,17 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(-2) {
+                    if let Some(code @ -6..=-3) = hover {
+                        let entry = SHORTCUTS[(-3 - code) as usize].1;
+                        if self.children.len() < 64 {
+                            if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
+                                match app.launch() {
+                                    Ok(c) => self.children.push(c),
+                                    Err(e) => eprintln!("Aurora panel: cannot launch {entry}: {e}"),
+                                }
+                            }
+                        }
+                    } else if hover == Some(-2) {
                         if let Some(i) = self.id(&out) {
                             self.send(format!("2 cycle {i}"));
                         }
