@@ -11,9 +11,14 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
 parser.add_argument("--shell-review", action="store_true")
+parser.add_argument(
+    "--contrast-bottom",
+    action="store_true",
+    help="exercise bottom panels with HighContrast and larger text",
+)
 parser.add_argument("--activity-seconds", type=int, choices=(300, 600), default=300)
 args = parser.parse_args()
-assert args.seconds in (0, 1800)
+assert args.seconds in (0, 1800) and (not args.contrast_bottom or args.shell_review)
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 bin_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug"
@@ -112,7 +117,16 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     command = ["scripts/run-integrated-preview.sh"]
     if args.shell_review:
         env["AURORA_GTK_SHELL"] = "1"
-        command.extend(["--config", "examples/desktop.toml"])
+        config = Path("examples/desktop.toml")
+        if args.contrast_bottom:
+            env.update(GTK_THEME="HighContrast", GDK_DPI_SCALE="1.35")
+            text = config.read_text().replace(
+                'panel_edge = "top"',
+                'panel_edge = "bottom"\ngtk_theme = "HighContrast"',
+            )
+            config = root / "bottom.toml"
+            config.write_text(text)
+        command.extend(["--config", str(config)])
     supervisor = sp.Popen(command, env=env, start_new_session=True)
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
@@ -172,7 +186,15 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
 
         try:
             shell_review.run(
-                wait, named, node, key, type_text, supervisor, descendants, out
+                wait,
+                named,
+                node,
+                key,
+                type_text,
+                supervisor,
+                descendants,
+                out,
+                bottom=args.contrast_bottom,
             )
         except Exception:
             for name in ("compositor.log", "shell.log"):

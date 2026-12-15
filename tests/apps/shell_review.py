@@ -4,11 +4,15 @@ import json
 import time
 import os
 import signal
+import re
+import subprocess as sp
 from pathlib import Path
 from PIL import ImageGrab
 
 
-def run(wait, named, node, key, type_text, supervisor, descendants, out):
+def run(
+    wait, named, node, key, type_text, supervisor, descendants, out, *, bottom=False
+):
     import pyatspi
 
     def shell_pid():
@@ -93,16 +97,35 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     )
     key("Escape")
 
+    # Inspect compositor-authoritative work areas, not GTK's requested height.
+    info = Path(f"/proc/{pid}/exe").readlink().with_name("aurora-session-info")
+
+    def zones():
+        rows = re.findall(
+            r"^output=\d+ \S+ (\d+)x(\d+) at (\d+),(\d+) .* work=(\d+)x(\d+)\+(\d+)\+(\d+)$",
+            sp.check_output([info], text=True, timeout=10),
+            re.M,
+        )
+        areas = []
+        for row in rows:
+            w, h, x, y, ww, wh, wx, wy = map(int, row)
+            reserve = h - wh
+            if ww != w or wx != 0 or reserve < 36 or (wy != (0 if bottom else reserve)):
+                return None
+            areas.append((x, y + (wh if bottom else 0), w, reserve))
+        return areas if len(areas) == 2 else None
+
+    areas = wait(zones, "both panels reserve the configured edge")
+    metrics["panel_rectangles"] = areas
+
     def visible_panels():
-        # AT-SPI publication can precede the first GTK frame. Each half must
-        # independently contain glyphs/controls, not just the compositor clear.
         frame = ImageGrab.grab().convert("RGB")
-        w, _ = frame.size
         return (
             frame
             if all(
-                frame.crop((x + 4, 2, x + w // 3, 31)).getcolors(4) is None
-                for x in (0, w // 2)
+                frame.crop((x + 4, y + 2, x + w // 2, y + height - 2)).getcolors(4)
+                is None
+                for x, y, w, height in areas
             )
             else None
         )

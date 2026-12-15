@@ -214,8 +214,19 @@ impl AppState {
             let b = m.bounds;
             let _ = write!(
                 info,
-                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?}",
-                id.0, name, b.width, b.height, b.x, b.y, m.scale, m.orientation
+                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?} work={}x{}+{}+{}",
+                id.0,
+                name,
+                b.width,
+                b.height,
+                b.x,
+                b.y,
+                m.scale,
+                m.orientation,
+                m.work.width,
+                m.work.height,
+                m.work.x,
+                m.work.y
             );
         }
         info

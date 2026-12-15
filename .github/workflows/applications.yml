@@ -90,6 +90,14 @@ jobs:
       - name: Publish GTK switcher review
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-switcher.png"
+      - name: HighContrast, enlarged text and bottom exclusive zones
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
+        run: |
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --shell-review --contrast-bottom --output "$RUNNER_TEMP/suite/contrast-bottom" >/tmp/contrast-shell 2>&1; then
+            tail -80 /tmp/contrast-shell
+            tail -c 3600 /tmp/contrast-shell | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:

@@ -24,3 +24,5 @@ In a disposable login with Orca installed, record commit, GTK/AT-SPI/Orca versio
 | Notification center | Open, navigate actions, dismiss, close | Sender, body, action names and focus restoration |
 
 Repeat with HighContrast and enlarged text on narrow and mixed-scale outputs. Verify labels don't clip and that focus is visible without relying on accent colour. Repeat panel/switcher checks after shell restart and output reconnect. Record **PASS / FAIL / NOT RUN / NOT AVAILABLE** per surface and configuration, with limitations. Manual Orca and physical mixed-DPI review: **NOT RUN** here; no screen-reader certification is implied.
+
+The short suite also exercises a second output arrangement: `--shell-review --contrast-bottom` requests HighContrast, 1.35× text scaling and bottom-edge panels. It checks the compositor's local work rectangle on **both** heads, then inspects the reserved pixel bands, opens real Files and Terminal and verifies two-way task selection and confirmed PTY input. Captures for the additional configuration are separate originals under `contrast-bottom/`; do not confuse these with an Orca recording or a physical mixed-scale test.
