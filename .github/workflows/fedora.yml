@@ -13,13 +13,14 @@ jobs:
       image: fedora:44
       options: --security-opt seccomp=unconfined
     steps:
-      - name: Install Fedora build tools and native headers
-        run: |
-          dnf install -y 'pkgconfig(vte-2.91-gtk4)' 'pkgconfig(gtk4-layer-shell-0)' gtk4-devel git cargo rust gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(egl)' 'pkgconfig(gl)' 'pkgconfig(x11-xcb)' 'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libinput)' 'pkgconfig(libudev)' 'pkgconfig(libseat)'
-          echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
+      - run: dnf install -y git
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Install Fedora build tools and native headers
+        run: |
+          bash .github/scripts/fedora-build-deps.sh
+          echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
       - name: Build locked offline RPM and inspect payload
         id: build
         shell: bash
@@ -31,19 +32,55 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: |
+            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
+            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
+          if-no-files-found: error
+          retention-days: 7
+  upgrade:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+      options: --security-opt seccomp=unconfined
+    steps:
+      - run: dnf install -y git
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/download
+      - name: Collect this run's candidate payload
+        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - uses: actions/checkout@v4
+        with:
+          ref: abde154e54942ac993c9fafd8228932660480b54
+          path: .previous
+      - name: Previous release build requirements
+        run: bash .github/scripts/fedora-build-deps.sh
       - name: Base-only transaction, previous RPM upgrade, runtime audit and removal
         shell: bash
         run: |
           trap 'echo "::error::Installed transaction failed at shell line $LINENO: $BASH_COMMAND"' ERR
           # Clean base-only installation is a separate transaction from upgrade.
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop-0*.rpm
           test -x /usr/bin/aurora-gtk-shell
           test ! -e /usr/libexec/aurora-configd
           test ! -e /usr/libexec/aurora-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
           dnf remove -y aurora-desktop
           for app in files terminal system-monitor; do
-            dnf install -y /tmp/rpms/RPMS/*/aurora-desktop-"$app"-0*.rpm
+            dnf install -y /tmp/candidate/aurora-desktop-"$app"-0*.rpm
             test -x "/usr/bin/aurora-$app"
             test ! -e /usr/bin/aurora-compositor
             dnf remove -y "aurora-desktop-$app"
@@ -51,20 +88,15 @@ jobs:
           done
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
-          mkdir -p "$old"/{SOURCES,SPECS,BUILD,BUILDROOT,RPMS,SRPMS}
-          git archive --prefix=aurora-0.4.0-dev.1/ abde154 | gzip -n > "$old/SOURCES/aurora-0.4.0-dev.1.tar.gz"
-          # New vendor archive is a superset of the previous lock. Old spec's locked,
-          # offline Cargo build fails if the current vendor archive ever lacks one.
-          ln /tmp/rpms/SOURCES/aurora-vendor.tar.gz "$old/SOURCES/aurora-vendor.tar.gz"
-          git show abde154:packaging/fedora/aurora.spec > "$old/SPECS/aurora.spec"
-          rpmbuild -bb --define "_topdir $old" "$old/SPECS/aurora.spec" >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/.previous"
+          AURORA_RPM_DIR="$old" .previous/scripts/build-fedora-rpm.sh >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
           dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,files,terminal,system-monitor}-0*.rpm
           test ! -e /usr/libexec/aurora-portal
           export XDG_CONFIG_HOME=$(mktemp -d)
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
           if ! python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings aurora-desktop-files aurora-desktop-terminal aurora-desktop-system-monitor >/tmp/payload.log 2>&1; then
@@ -84,11 +116,25 @@ jobs:
           for app in files terminal system-monitor; do test ! -e "/usr/bin/aurora-$app"; done
           test ! -e /usr/bin/aurora-settings
           test ! -e /usr/libexec/aurora-portal
+  installed:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+      options: --security-opt seccomp=unconfined
+    steps:
+      - run: dnf install -y git
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/download
+      - name: Collect this run's candidate payload
+        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          dnf install -y /tmp/rpms/RPMS/*/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
+          dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
           install -m644 tests/services/{installed-preview,installed-app-actions,session-actions,history-runtime,portal-client}.py /tmp/
@@ -113,18 +159,3 @@ jobs:
             exit 1
           fi
           cat /tmp/gtk-shell.log
-      - uses: actions/upload-artifact@v4
-        with:
-          name: experimental-fedora-rpm
-          path: |
-            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
-          if-no-files-found: error
-          retention-days: 7
