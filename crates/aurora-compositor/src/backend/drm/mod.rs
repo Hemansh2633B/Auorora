@@ -339,7 +339,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     state.dirty = false;
                 }
                 for h in g.heads.values_mut() {
-                    let result = if h.queued_at.is_some_and(|t| t.elapsed().as_secs() >= 3) {
+                    let result = if h.gate.wait(Instant::now()) == Some(std::time::Duration::ZERO) {
                         Err("page flip timed out".into())
                     } else {
                         h.render(&mut g.renderer, &state, &cursor)
@@ -400,10 +400,11 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .into_iter()
                     .chain(state.displays.wait())
                     .chain(scan_wait)
-                    .chain(card.iter().flat_map(|g| g.heads.values()).filter_map(|h| {
-                        h.queued_at
-                            .map(|t| std::time::Duration::from_secs(3).saturating_sub(t.elapsed()))
-                    }))
+                    .chain(
+                        card.iter()
+                            .flat_map(|g| g.heads.values())
+                            .filter_map(|h| h.gate.wait(Instant::now())),
+                    )
                     .min()
             },
             &mut state,

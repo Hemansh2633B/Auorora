@@ -92,7 +92,6 @@ pub(super) struct Head {
     pub damage: OutputDamageTracker,
     pub gate: FrameGate,
     pub last_flip: Option<Instant>,
-    pub queued_at: Option<Instant>,
     pub last_kernel_stamp: Option<(u32, std::time::Duration)>,
 }
 impl Head {
@@ -210,8 +209,7 @@ impl Head {
         if result.damage.is_some() || !callbacks.is_empty() {
             self.queue
                 .queue_buffer(Some(result.sync), result.damage.cloned(), callbacks)?;
-            self.gate.queued();
-            self.queued_at = Some(Instant::now());
+            self.gate.queued(Instant::now());
             tracing::debug!(output=%self.name,submit_us=start.elapsed().as_micros(),"queued KMS frame");
         }
         Ok(())
@@ -223,7 +221,6 @@ impl Head {
     ) -> NativeResult<()> {
         if let Some(callbacks) = self.queue.frame_submitted()? {
             self.gate.complete();
-            self.queued_at = None;
             for (w, last) in callbacks {
                 if !w.is_alive() {
                     continue;

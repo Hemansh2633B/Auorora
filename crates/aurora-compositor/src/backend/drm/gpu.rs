@@ -235,7 +235,6 @@ impl Gpu {
                         damage,
                         gate: Default::default(),
                         last_flip: None,
-                        queued_at: None,
                         last_kernel_stamp: None,
                     },
                 );
