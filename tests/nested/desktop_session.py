@@ -55,7 +55,9 @@ def run(stack, work, binary, runtime, start, until, quiet):
 
     bg = (76, 46, 85)  # distinct from the configured solid fallback
     wallpaper = work / "session wallpaper.png"
-    Image.new("RGB", (8, 4), bg).save(wallpaper)
+    # A native-sized flat field gives exact RGB oracles independent of the
+    # image scaler’s interpolation and rounding at extreme magnifications.
+    Image.new("RGB", (1280, 800), bg).save(wallpaper)
     env["AURORA_WALLPAPER"] = str(wallpaper)
     shell = shell_start()
     panel = (21, 35, 45)
@@ -72,8 +74,12 @@ def run(stack, work, binary, runtime, start, until, quiet):
     def key(k):
         mouse("key", "super+" + k)
 
+    def has_panels(frame):
+        return frame.getpixel((3, 4)) == panel and frame.getpixel((643, 4)) == panel
+
     def panels():
-        return px(3, 4) == panel and px(643, 4) == panel and px(643, 790) == bg
+        frame = ImageGrab.grab().convert("RGB")
+        return has_panels(frame) and frame.getpixel((643, 790)) == bg
 
     wait("two shell panels and wallpaper", panels)
 
@@ -324,7 +330,20 @@ def run(stack, work, binary, runtime, start, until, quiet):
         ["scripts/run-nested-session.sh", "--config", config],
         os.environ.copy(),
     )
-    until("session script desktop", panels, session)
+    # Unlike the directly launched shell above, the public entry point picks
+    # real artwork. Observe the artwork on both outputs, not the fixture RGB.
+    def session_art():
+        frame = ImageGrab.grab().convert("RGB")
+        if not has_panels(frame):
+            return None
+        # Same relative patch on two equal-sized outputs, outside panel/cursor.
+        left = frame.crop((64, 300, 320, 500))
+        right = frame.crop((704, 300, 960, 500))
+        if left.getbbox() and left.getcolors(1) is None and left.tobytes() == right.tobytes():
+            return left.tobytes()
+        return None
+
+    chosen_art = until("session wallpaper on both outputs", session_art, session)
 
     def session_shell():
         children = (
@@ -340,7 +359,7 @@ def run(stack, work, binary, runtime, start, until, quiet):
     os.kill(child, signal.SIGTERM)
     until(
         "supervisor restarts shell",
-        lambda: session_shell() not in (None, child) and panels(),
+        lambda: session_shell() not in (None, child) and session_art() == chosen_art,
         session,
     )
     session.terminate()
