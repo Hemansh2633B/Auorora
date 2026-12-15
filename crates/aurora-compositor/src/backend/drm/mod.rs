@@ -37,6 +37,8 @@ type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Events {
     cards: BTreeMap<u64, PathBuf>,
     selected: Option<u64>,
+    // Survives pause; connector names are only unique on this card.
+    topology_card: Option<u64>,
     card_removed: bool,
     scan_at: Option<Instant>,
     reopen: bool,
@@ -101,7 +103,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
             UdevEvent::Removed { device_id } => {
                 e.cards.remove(&device_id);
-                if e.selected == Some(device_id) {
+                if e.topology_card == Some(device_id) {
                     state.displays.invalidate();
                     state.revert_display();
                     e.card_removed = true;
@@ -212,6 +214,10 @@ pub fn run(config: Config) -> NativeResult<()> {
         }
         if e.reopen {
             if std::mem::take(&mut e.card_removed) {
+                e.topology_card = None;
+                if state.displays.restoring.take().is_some() {
+                    tracing::warn!("card removed; cannot restore its scanouts");
+                }
                 let ids: Vec<_> = state.topology.iter().map(|(id, _)| id).collect();
                 for id in ids {
                     state.withdraw(id);
@@ -246,6 +252,21 @@ pub fn run(config: Config) -> NativeResult<()> {
                 for (d, p) in choices {
                     match gpu::Gpu::open(&p, session.clone()) {
                         Ok((mut gpu, src)) => {
+                            if e.topology_card.is_some_and(|old| old != d) {
+                                state.displays.invalidate();
+                                state.revert_display();
+                                // An old card's working modes are not evidence of a
+                                // working scanout on this replacement device.
+                                if state.displays.restoring.take().is_some() {
+                                    tracing::warn!("previous card unavailable; retiring its restoration snapshot");
+                                }
+                                let gone: Vec<_> =
+                                    state.topology.iter().map(|(id, _)| id).collect();
+                                for id in gone {
+                                    state.withdraw(id);
+                                }
+                            }
+                            e.topology_card = Some(d);
                             if let Err(err) = gpu.scan(&mut state) {
                                 reason =
                                     format!("{}: connector discovery failed: {err}", p.display());

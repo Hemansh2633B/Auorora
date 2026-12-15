@@ -264,6 +264,29 @@ impl AppState {
             pointer.unset_grab(self, serial, time);
         }
     }
+    /// A synthetic release on unplug balances the seat but must not authorize
+    /// a drop, commit a resize or complete a move. Devices::remove already
+    /// filtered buttons still physically held on another admitted device.
+    #[cfg(feature = "native")]
+    pub(crate) fn lost_pointer_button(&mut self, button: u32) {
+        if self
+            .pointer
+            .grab_start_data()
+            .is_some_and(|g| g.button == button)
+        {
+            self.cancel_client_drag(SERIAL_COUNTER.next_serial());
+            if let Some(id) = self.dragging {
+                self.cancel_drag(id);
+            }
+            self.cancel_popup_grab();
+        }
+        self.input_token = None;
+        self.seat_button(
+            button,
+            ButtonState::Released,
+            self.pointer_time.unwrap_or(0),
+        );
+    }
     pub fn host_blur(&mut self) {
         self.cancel_client_drag(SERIAL_COUNTER.next_serial());
         self.input_token = None;
