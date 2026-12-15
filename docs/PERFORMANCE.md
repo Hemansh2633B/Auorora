@@ -291,3 +291,15 @@ For a traced physical session `report.json` summarizes up to the first 4,096 obs
 [Short GTK observation, c6a4194](https://github.com/Hemansh2633B/Auorora/actions/runs/49627811403/job/152840365508): process start → observed panel **208 ms**, launcher shortcut → focused search **140 ms**, Alt+Tab → accessible task **87 ms**, shell termination → two replacement panels **517 ms**. Shell PSS/FDs were 76,135 KiB/15 initially, 79,172/16 after reconnect and 74,883/15 after process restart. [Single observation](evidence/0.5/shell-c6a4194.json), not a phase distribution or a leak test.
 
 The short source GTK review has a separate `desktop-census.json` fixture, outside the matched 1800 s phase timer. With Terminal, Files, Monitor, Settings and Clipboard open it measures the same required process instances before and after virtual output removal/recreation; after shell restart only the shell may be replaced. Known notification and portal bus owners are looked up without activation; optional XWayland is counted only if running. Each observation pairs tick counts over a measured two-second window and records PSS/FDs per process. The named PSS subtotal is not whole-system memory; missing roles are explicit.
+
+### Matched candidate and longer GTK workload
+
+Both d498cf4 1800 s jobs completed. CPU below is percent of one core, median / p95. These are per-run distributions, **not confidence intervals**. The first two rows ran the original 5 min idle / 5 min activity / 20 min post workload with the fallback shell; the GTK row has 10 minutes of activity and 15 minutes post and is **not** the same treatment.
+
+| Shell and revision | Monitor idle | Monitor activity | Monitor post | Readable session PSS KiB, post median / p95 |
+|---|---:|---:|---:|---:|
+| SCTK abde154 | 1.00 / 1.20 | 4.95 / 7.55 | 1.00 / 1.40 | 262,080 / 262,116 |
+| SCTK d498cf4 | 0.60 / 1.00 | 3.29 / 6.83 | 0.60 / 1.00 | 262,637 / 262,637 |
+| GTK d498cf4 | 0.80 / 1.00 | 4.81 / 12.03 | **7.27 / 11.93** | 349,175 / 349,219 |
+
+[Matched candidate measurements](evidence/0.5/matched-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16924292012) · [GTK measurements](evidence/0.5/gtk-soak-d498cf4.json) · [raw artifact](https://github.com/Hemansh2633B/Auorora/actions/runs/49626273021/artifacts/16923142323). Monitor FDs median/p95 stayed 11/11 throughout both candidate runs. Matched post median PSS for Monitor increased from 19,329 to 19,631 KiB. In the GTK workload the session retained 55,485 KiB more median readable PSS post than idle; attribution requires component measurements. The high post-activity CPU **does recur** under the longer GTK exercise, despite the faster parser. Focus at activity end varies with the last iteration; these samples alone do not establish the cause. Do not claim the desktop idle CPU problem is fixed.
