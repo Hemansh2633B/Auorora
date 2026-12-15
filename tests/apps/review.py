@@ -17,7 +17,9 @@ def thumbnail(path):
     if path.stat().st_size > 64 * 1024 * 1024:
         raise ValueError("capture exceeds 64 MiB input limit")
     with Image.open(path, formats=["PNG"]) as image:
-        if image.width * image.height > 16_777_216:
+        # All six CI captures come from the same configured Xvfb screen.
+        # A tiny placeholder or an accidental crop is not visual evidence.
+        if image.size != (1280, 800):
             raise ValueError(f"unexpected capture dimensions {image.size}")
         original = image.convert("RGB")  # decode now, including truncated-file checks
     for width in (800, 640, 512, 400, 320):

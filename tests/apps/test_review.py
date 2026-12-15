@@ -26,6 +26,9 @@ class Review(unittest.TestCase):
             path = Path(root) / "files.png"
             with self.assertRaises(FileNotFoundError):
                 thumbnail(path)
+            Image.new("RGB", (32, 32)).save(path)
+            with self.assertRaisesRegex(ValueError, "unexpected capture dimensions"):
+                thumbnail(path)
             path.write_bytes(b"not a PNG")
             with self.assertRaises(OSError):
                 thumbnail(path)

@@ -141,6 +141,39 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     type_text(": > ~/restored")
     key("Return")
     wait(marker.exists, "restored PTY keyboard focus")
+    # Exercise a nontrivial stack, not just a one-row selector. Focused
+    # list rows expose the task identity; final PTY input verifies routing.
+    key("Super_L+d")
+    wait(
+        lambda: node(
+            lambda n: n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY)
+            and n.getState().contains(pyatspi.STATE_FOCUSED)
+        ),
+        "second launcher search",
+    )
+    type_text("Aurora Files")
+    wait(lambda: named("Aurora Files"), "Files launcher result")
+    key("Return")
+    wait(lambda: named("Refresh"), "launched Files window")
+    key("alt+shift+Tab")
+
+    def focused_task(app):
+        return node(
+            lambda n: " · " in n.name
+            and app in n.name
+            and n.getState().contains(pyatspi.STATE_FOCUSED)
+        )
+
+    wait(lambda: focused_task("Terminal"), "previous task highlighted")
+    key("Tab")
+    wait(lambda: focused_task("Files"), "forward wraps to Files")
+    key("shift+Tab")
+    wait(lambda: focused_task("Terminal"), "reverse restores Terminal selection")
+    key("Return")
+    wait(lambda: not named("Switch windows"), "task selection confirmed")
+    type_text(": > ~/confirmed")
+    key("Return")
+    wait((Path.home() / "confirmed").exists, "confirmed task receives input")
     key("Super_L+Shift_L+o")
     wait(lambda: len(panels()) == 1, "removed panel")
     key("Super_L+Shift_L+o")
