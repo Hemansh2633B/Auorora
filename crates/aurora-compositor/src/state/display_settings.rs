@@ -69,6 +69,7 @@ struct Preview {
     was_custom: bool,
     virtual_before: Option<Vec<aurora_core::output::HeadLayout>>,
     old_primary: String,
+    primary: String,
     before: Vec<Connector>,
     prior_scanout: Vec<Connector>,
     scale: u8,
@@ -291,6 +292,10 @@ impl AppState {
                     );
                 }
                 if p.presented && self.host_focused {
+                    if self.native {
+                        self.config.native.outputs = p.targets.iter().map(Target::policy).collect();
+                        self.config.outputs.primary_output = p.primary.clone();
+                    }
                     self.displays.preview = None;
                     return Some("kept".into());
                 }
@@ -347,6 +352,7 @@ impl AppState {
             was_custom: self.displays.custom_canvas,
             virtual_before: None,
             old_primary: self.config.outputs.primary_output.clone(),
+            primary: self.config.outputs.primary_output.clone(),
             targets: vec![target.clone()],
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
@@ -403,6 +409,21 @@ impl AppState {
                 })
             })
             .collect()
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn scanout_published(&mut self) {
+        if let Some(p) = self.displays.preview.as_ref() {
+            self.config.outputs.primary_output = p.primary.clone();
+        }
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn restored_frame(&mut self) {
+        if self.displays.restoring.take().is_some() {
+            tracing::info!("surviving restored scanouts presented");
+            if let Some(e) = self.displays.editor.as_ref() {
+                let _ = e.2.send(b"reverted");
+            }
+        }
     }
     #[cfg(feature = "native")]
     pub(crate) fn check_restoration(&self) -> Result<(), String> {
@@ -497,6 +518,7 @@ impl AppState {
                     .collect()
             }),
             old_primary: self.config.outputs.primary_output.clone(),
+            primary: proposal.primary.clone(),
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
@@ -508,7 +530,6 @@ impl AppState {
             presented: false,
         };
         if self.native {
-            self.config.native.outputs = heads;
             self.displays.recreate = true;
         } else {
             self.replace_virtual(&layout).ok()?;
@@ -521,8 +542,8 @@ impl AppState {
                     self.config.outputs.secondary_scale = Some(h.scale)
                 }
             }
+            self.config.outputs.primary_output = proposal.primary;
         }
-        self.config.outputs.primary_output = proposal.primary;
         self.displays.preview = Some(p);
         self.displays.listed = None;
         self.displays.sequence = sequence;

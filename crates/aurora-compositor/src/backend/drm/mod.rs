@@ -353,7 +353,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                             });
                             let mut acquired = phase.get();
                             acquired.activation();
-                            acquired.ready();
+
                             phase.set(acquired);
                             card = Some(gpu);
                             e.selected = Some(d);
@@ -388,7 +388,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
-        if phase.get().can_present() && session.is_active() {
+        if matches!(phase.get(), SeatPhase::Acquiring | SeatPhase::Active) && session.is_active() {
             if let Some(g) = card.as_mut() {
                 let advance = (|| -> NativeResult<()> {
                     if e.scan_at.is_some() {
@@ -421,6 +421,11 @@ pub fn run(config: Config) -> NativeResult<()> {
                 if let Err(err) = advance {
                     recovery.fault(&mut state, &err)?;
                     e.reopen = true;
+                }
+                if !e.reopen && g.owner.presented {
+                    let mut p = phase.get();
+                    p.ready();
+                    phase.set(p);
                 }
                 if !ready && !e.reopen && g.owner.presented {
                     println!("AURORA_READY={socket_name}");
@@ -477,16 +482,15 @@ mod tests {
     use super::Recovery;
     #[test]
     fn hotplug_drains_before_reassigning_crtc() {
-        use super::{scan_step, FrameGate, Instant, ScanStep::*};
+        use super::{scan_step, Instant, ScanStep::*};
+        use aurora_core::card::Barrier;
         let now = Instant::now();
-        let mut old = FrameGate::default();
-        old.queued(now);
+        let mut old = Barrier::new(12, [10, 20]);
         assert_eq!(scan_step(None, now, true), NotDue);
-        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Drain);
-        old.invalidate();
-        assert!(!old.start());
-        old.complete(); // dispatched against OLD queue
-        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Discover);
+        assert!(!old.acknowledge(12, 20));
+        assert_eq!(scan_step(Some(now), now, old.pending() != 0), Drain);
+        assert!(old.acknowledge(12, 10));
+        assert_eq!(scan_step(Some(now), now, old.pending() != 0), Discover);
     }
     #[test]
     fn presentation_errors_revert_before_retry_and_fail_closed_on_restore() {

@@ -2,7 +2,7 @@
 //! Smithay handles event dispatch, seat integration and rendering, not scanout submission.
 use super::*;
 use aurora_core::{
-    card::{assign, Barrier, Route},
+    card::{assign, checked_submit, pair, Barrier, Route, Submission},
     native::Connector,
     output::{HeadLayout, Orientation},
 };
@@ -147,6 +147,7 @@ pub(super) struct Card {
     flight: Option<Flight>,
     saved: Option<Generation>,
     serial: BTreeMap<u32, u32>,
+    stamp: BTreeMap<u32, Duration>,
     dirty: bool,
     pub(super) presented: bool,
     pub(super) rescan: bool,
@@ -160,6 +161,7 @@ impl Card {
             flight: None,
             saved: None,
             serial: BTreeMap::new(),
+            stamp: BTreeMap::new(),
             dirty: true,
             presented: false,
             rescan: true,
@@ -348,10 +350,23 @@ impl Card {
             placed.register(policy.name.clone(), bounds, policy.scale)?;
             policy.x = Some(bounds.x);
             policy.y = Some(bounds.y);
-            let slots = [
-                Slot::new(&mut alloc, fd, &self.live, size)?,
-                Slot::new(&mut alloc, fd, &self.live, size)?,
-            ];
+            let slots = pair(|| Slot::new(&mut alloc, fd, &self.live, size))?;
+            let info = drm
+                .planes(&crtc)?
+                .primary
+                .into_iter()
+                .find(|p| u32::from(p.handle) == route.plane)
+                .ok_or("primary plane disappeared")?;
+            for slot in &slots {
+                let modifier = PlanarBuffer::modifier(&slot.bo).unwrap_or(Modifier::Invalid);
+                if !info
+                    .formats
+                    .iter()
+                    .any(|f| f.code == Fourcc::Xrgb8888 && f.modifier == modifier)
+                {
+                    return Err("primary plane does not support allocated format/modifier".into());
+                }
+            }
             {
                 let mut dmabuf = slots[0].bo.export()?;
                 let mut fb = renderer.bind(&mut dmabuf)?;
@@ -424,21 +439,38 @@ impl Card {
         if state.displays.previewing() && inventory != state.displays.modes {
             return Err("inventory changed since proposal".into());
         }
-        fd.atomic_commit(Flags::TEST_ONLY | Flags::ALLOW_MODESET, req.clone())?;
-        if !self.live.get()
-            || !drm.is_active()
-            || generation != state.displays.generation()
-            || state.displays.wait() == Some(Duration::ZERO)
-        {
-            return Err("stale tested plan".into());
-        }
-        // Blocking modeset also fences detaches (disabled CRTCs need not send an event).
+        // Blocking ALLOW_MODESET also fences detaches; disabled CRTCs are not
+        // expected to produce an event. Do not treat acceptance as presentation.
         let events = if pipes.is_empty() {
             Flags::empty()
         } else {
             Flags::PAGE_FLIP_EVENT
         };
-        fd.atomic_commit(Flags::ALLOW_MODESET | events, req)?;
+        checked_submit(
+            req,
+            |stage, r| -> NativeResult<()> {
+                fd.atomic_commit(
+                    Flags::ALLOW_MODESET
+                        | match stage {
+                            Submission::Test => Flags::TEST_ONLY,
+                            Submission::Apply => events,
+                        },
+                    r,
+                )?;
+                Ok(())
+            },
+            || {
+                if !self.live.get()
+                    || !drm.is_active()
+                    || generation != state.displays.generation()
+                    || state.displays.wait() == Some(Duration::ZERO)
+                {
+                    Err("stale tested plan".into())
+                } else {
+                    Ok(())
+                }
+            },
+        )?;
         for p in pipes.values_mut() {
             p.slots[0].scanout = true;
         }
@@ -462,11 +494,14 @@ impl Card {
         state.prepare_physical_layout(&layout)?;
         for p in next.pipes.values_mut() {
             let id = state.physical_output(&p.policy, p.mode.into(), p.props.clone(), &p.modes)?;
+            let mode = Mode::from(p.mode);
+            tracing::info!(connector=%p.policy.name,width_px=mode.size.w,height_px=mode.size.h,refresh_mhz=mode.refresh,scale=p.policy.scale,transform=?p.policy.transform,"physical output enabled");
             p.output = Some(id);
             p.damage = Some(OutputDamageTracker::from_output(
                 &state.monitors[&id].output,
             ));
         }
+        state.scanout_published();
         state.finish_physical_layout();
         let mut old = std::mem::replace(&mut self.active, next);
         old.retired();
@@ -495,7 +530,8 @@ impl Card {
             return Ok(());
         }
         let key = u32::from(c);
-        let seq = meta.ok_or("missing DRM completion metadata")?.sequence;
+        let meta = meta.ok_or("missing DRM completion metadata")?;
+        let seq = meta.sequence;
         if self
             .serial
             .get(&key)
@@ -503,7 +539,23 @@ impl Card {
         {
             return Ok(());
         }
-        self.serial.insert(key, seq);
+        let previous = self.serial.insert(key, seq);
+        if let smithay::backend::drm::DrmEventTime::Monotonic(stamp) = meta.time {
+            if !stamp.is_zero() {
+                if let Some(dt) = self
+                    .stamp
+                    .insert(key, stamp)
+                    .and_then(|last| stamp.checked_sub(last))
+                {
+                    tracing::debug!(
+                        crtc = key,
+                        kernel_flip_interval_us = dt.as_micros(),
+                        sequence_delta = previous.map(|p| seq.wrapping_sub(p)),
+                        "KMS completion"
+                    );
+                }
+            }
+        }
         if !self.flight.as_mut().unwrap().fence.acknowledge(epoch, key) {
             return Ok(());
         }
@@ -527,7 +579,7 @@ impl Card {
                 if !self.rescan {
                     self.presented = true;
                     state.displays.atomic_ready = true;
-                    state.displays.restoring.take();
+                    state.restored_frame();
                     state.display_presented();
                 }
             }
@@ -555,6 +607,7 @@ impl Card {
             return Err("revoked card".into());
         }
         self.dirty = false;
+        let start = Instant::now();
         let mut rows = BTreeMap::new();
         let mut req = AtomicModeReq::new();
         for (&c, p) in &mut self.active.pipes {
@@ -575,7 +628,11 @@ impl Card {
                     [0.055, 0.067, 0.085, 1.],
                 )?;
             result.sync.wait()?;
-            rows.insert(c, render::watermarks(roots, &result.states));
+            let callbacks = render::watermarks(roots, &result.states);
+            if self.presented && result.damage.is_none() && callbacks.is_empty() {
+                continue;
+            }
+            rows.insert(c, callbacks);
             set(
                 &mut req,
                 p.route.plane,
@@ -587,7 +644,13 @@ impl Card {
         if !rows.is_empty() {
             drm.device_fd()
                 .atomic_commit(Flags::NONBLOCK | Flags::PAGE_FLIP_EVENT, req)?;
-            for p in self.active.pipes.values_mut() {
+            tracing::debug!(
+                heads = rows.len(),
+                submit_us = start.elapsed().as_micros(),
+                "queued KMS frame"
+            );
+            for c in rows.keys() {
+                let p = self.active.pipes.get_mut(c).unwrap();
                 p.slots[p.front ^ 1].scanout = true;
             }
             self.flight(rows.keys().copied().collect(), Payload::Frames(rows));

@@ -52,6 +52,28 @@ pub fn assign(choices: &BTreeMap<u32, Vec<Route>>) -> Result<BTreeMap<u32, Route
         Err("no complete routing within search budget")
     }
 }
+/// Test exactly the request which will be submitted, and re-check the seat and
+/// inventory immediately before submitting it. A rejected/expired test must not
+/// fall through to a second, partial request. Success means *accepted* only.
+pub fn checked_submit<R: Clone, E>(
+    request: R,
+    mut issue: impl FnMut(Submission, R) -> Result<(), E>,
+    current: impl FnOnce() -> Result<(), E>,
+) -> Result<(), E> {
+    issue(Submission::Test, request.clone())?;
+    current()?;
+    issue(Submission::Apply, request)
+}
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Submission {
+    Test,
+    Apply,
+}
+/// Allocate the complete set or release the partially built candidate via Drop.
+/// The active generation is not borrowed or modified by preparation.
+pub fn pair<T, E>(mut allocate: impl FnMut() -> Result<T, E>) -> Result<[T; 2], E> {
+    Ok([allocate()?, allocate()?])
+}
 /// Generation fence: the old scanout is retained while even one enabled CRTC
 /// is outstanding. Disabled heads are never part of this set. Deadlines are
 /// recovery triggers, not completion signals.
@@ -77,6 +99,60 @@ impl Barrier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_second_allocation_does_not_leak_or_touch_front() {
+        use std::rc::Rc;
+        let front = Rc::new(());
+        let allocator = Rc::new(());
+        let mut calls = 0;
+        let result = pair(|| {
+            calls += 1;
+            if calls == 2 {
+                Err("out of memory")
+            } else {
+                Ok(allocator.clone())
+            }
+        });
+        assert!(result.is_err());
+        assert_eq!(Rc::strong_count(&front), 1);
+        assert_eq!(Rc::strong_count(&allocator), 1);
+    }
+    #[test]
+    fn test_rejection_stale_generation_and_real_rejection_never_publish() {
+        for failure in [Some("test"), Some("epoch"), Some("commit"), None] {
+            let props = [(4, 17, 0), (5, 17, 7), (7, 43, 100)];
+            let mut log = Vec::new();
+            let result = checked_submit(
+                props,
+                |stage, req| {
+                    assert_eq!(req, props);
+                    log.push(stage);
+                    match (stage, failure) {
+                        (Submission::Test, Some("test")) | (Submission::Apply, Some("commit")) => {
+                            Err("rejected")
+                        }
+                        _ => Ok(()),
+                    }
+                },
+                || {
+                    if failure == Some("epoch") {
+                        Err("revoked")
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            assert_eq!(result.is_ok(), failure.is_none());
+            assert_eq!(
+                log.len(),
+                if matches!(failure, Some("test" | "epoch")) {
+                    1
+                } else {
+                    2
+                }
+            );
+        }
+    }
     fn r(e: u32, c: u32, p: u32) -> Route {
         Route {
             encoder: e,

@@ -128,6 +128,7 @@ fn restore_rows(live: &[Output], primary: &str, body: &str) -> Result<Vec<Output
     Ok(rows)
 }
 struct Editor {
+    native: Cell<bool>,
     generation: Cell<u64>,
     primary: gtk::ComboBoxText,
     stage: gtk::Button,
@@ -220,7 +221,7 @@ impl Editor {
         )
     }
     fn load_layout(&self) -> Result<(), String> {
-        let record = kept::read().map_err(|e| e.to_string())?;
+        let record = kept::read(self.native.get()).map_err(|e| e.to_string())?;
         let (primary, body) = record.split_once('\n').ok_or("missing layout")?;
         let rows = restore_rows(&self.outputs.borrow(), primary, body)?;
         self.primary.set_active(
@@ -266,7 +267,8 @@ impl Editor {
                 parse_inventory(body)?,
             ))
         });
-        if let Some((generation, primary, (_native, rows))) = inventory {
+        if let Some((generation, primary, (native, rows))) = inventory {
+            self.native.set(native);
             self.generation.set(generation);
             self.primary.remove_all();
             for r in &rows {
@@ -331,7 +333,7 @@ impl Editor {
             self.cancel_timer();
             if text == "kept" {
                 if let Some(body) = self.pending_record.take() {
-                    if let Err(e) = kept::save(&body) {
+                    if let Err(e) = kept::save(self.native.get(), &body) {
                         self.pending(None);
                         self.note
                             .set_text(&format!("Kept for this session; could not save: {e}"));
@@ -390,6 +392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         load: gtk::Button::with_label("Load kept layout"),
         pending_record: RefCell::default(),
         generation: Cell::default(),
+        native: Cell::default(),
         peer,
         done: glib::MainLoop::new(None, false),
         name: gtk::ComboBoxText::new(),
