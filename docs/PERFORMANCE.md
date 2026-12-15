@@ -251,3 +251,15 @@ Each preview release should include:
 Sum **244946 KiB (239.2 MiB)**, not total machine/session memory. Wakeups unavailable. This does not demonstrate the 220 MiB ambition. Separate two-output test: startup to observed pixels 273 ms, 3 clients/6 surfaces, two frames in 125 s idle, render submit median 7330.5 µs/p95 24689 µs (106 samples), SIGINT to exit 32 ms. Not native scanout or end-to-end input latency. One Qt launch/close series ended at 109863, 112263, 114663 KiB compositor PSS; three observations cannot distinguish allocator retention from leakage. Reproduce before inferring a trend.
 
 `tests/apps/report.py` summarizes the raw session artifact (`summary.json`): median and nearest-rank p95 observed frame/usable latency, startup PSS and FDs by app, readable session PSS and per-app CPU-tick deltas by phase. CPU is percent of one logical CPU. The six starts include the initial interactive run, four consecutive warm starts and a final reopen with other apps resident; raw ordering is preserved. Copy interaction includes issuing Paste and waiting for the directory view, not just the copy syscall. PTY burst measures producer completion, not the last painted character. Debug build under Xvfb/software rendering; do not extrapolate to installed startup, hardware graphics or battery life.
+
+### Candidate `eb63866`: interactive nested run
+
+[Passing short job](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/job/152718180247) · [raw measurements and full frames](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/artifacts/16904554529) · [summary JSON](evidence/0.4/short-eb63866.json). Ubuntu 24.04 hosted runner, Winit on a private 1280×800 Xvfb, software rendering, GTK Cairo; six launches per app. Profile and test fixtures were local and disposable. p95 is nearest-rank (therefore the maximum of six), not a population-level latency estimate.
+
+| App | First observed frame ms, median / p95 | First usable control ms, median / p95 | Startup PSS KiB, median / p95 | FDs median / p95 |
+|---|---:|---:|---:|---:|
+| Files | 95.70 / 239.62 | 141.51 / 282.43 | 24,571.5 / 24,607 | 15 / 15 |
+| Terminal | 97.92 / 183.74 | 112.35 / 252.18 | 23,727 / 23,759 | 13 / 13 |
+| System Monitor | 93.25 / 98.36 | 95.67 / 291.57 | 22,935.5 / 23,012 | 11 / 11 |
+
+Files copied 13,631,488 bytes, verified byte-for-byte, in **69.71 ms** from Paste to observing the new destination entry (about 186.5 MiB/s for this cached local case). Terminal's 15,000-line producer completed in **133.47 ms** including input dispatch. After reopening all three apps the measured session tree used **232,821 KiB PSS** (one snapshot; no unreadable entries reported). This short run is not idle CPU or leak evidence. Neither new application startup nor copy throughput has a matching 0.3 application baseline.
