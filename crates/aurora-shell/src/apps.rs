@@ -287,7 +287,11 @@ impl App {
             }
         }
         cmd.args(&self.argv[1..]);
-        if let Some(dir) = &self.cwd {
+        if let Some(dir) = self.cwd.clone().or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+        }) {
             cmd.current_dir(dir);
         }
         cmd.spawn()

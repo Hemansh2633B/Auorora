@@ -185,23 +185,33 @@ fn window(app: &gtk::Application) {
                         .sort_by(|a, b| b.cpu.unwrap_or(0.).total_cmp(&a.cpu.unwrap_or(0.))),
                 }
                 s.processes.truncate(256);
-                while let Some(r) = list.first_child() {
+                while let Some(r) = list.row_at_index(s.processes.len() as i32) {
                     list.remove(&r)
+                }
+                if key.is_some_and(|key| !s.processes.iter().any(|p| (p.pid, p.start) == key)) {
+                    list.unselect_all()
                 }
                 for (i, p) in s.processes.iter().enumerate() {
                     let cpu = p.cpu.map_or("—".into(), |c| format!("{c:.1}%"));
-                    let l = gtk::Label::builder()
-                        .xalign(0.)
-                        .label(format!(
-                            "{:>7}   {:<20}  UID {}    {}    {cpu}    {:.1} MiB",
-                            p.pid,
-                            p.name,
-                            p.uid,
-                            p.state,
-                            p.rss as f64 / 1048576.
-                        ))
-                        .build();
-                    list.append(&l);
+                    let text = format!(
+                        "{:>7}   {:<20}  UID {}    {}    {cpu}    {:.1} MiB",
+                        p.pid,
+                        p.name,
+                        p.uid,
+                        p.state,
+                        p.rss as f64 / 1048576.
+                    );
+                    if let Some(l) = list
+                        .row_at_index(i as i32)
+                        .and_then(|r| r.child())
+                        .and_downcast::<gtk::Label>()
+                    {
+                        if l.text().as_str() != text {
+                            l.set_text(&text)
+                        }
+                    } else {
+                        list.append(&gtk::Label::builder().xalign(0.).label(text).build())
+                    }
                     if key == Some((p.pid, p.start)) {
                         list.select_row(list.row_at_index(i as i32).as_ref());
                     }

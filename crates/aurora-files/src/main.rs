@@ -21,7 +21,17 @@ struct Item {
     hidden: bool,
     bytes: i64,
 }
+struct Job {
+    src: PathBuf,
+    dest: PathBuf,
+    cut: bool,
+    both: bool,
+}
 struct View {
+    queue: RefCell<VecDeque<Job>>,
+    history: RefCell<VecDeque<String>>,
+    reveal: RefCell<Vec<gio::File>>,
+    crumbs: gtk::Box,
     win: glib::WeakRef<gtk::ApplicationWindow>,
     cwd: RefCell<gio::File>,
     back: RefCell<VecDeque<gio::File>>,
@@ -59,6 +69,30 @@ impl View {
             }
             back.push_back(self.cwd.borrow().clone());
             self.forward.borrow_mut().clear();
+        }
+        while let Some(c) = self.crumbs.first_child() {
+            self.crumbs.remove(&c)
+        }
+        let mut trail = vec![file.clone()];
+        while trail.len() < 6 {
+            if let Some(parent) = trail.last().and_then(|f| f.parent()) {
+                trail.push(parent)
+            } else {
+                break;
+            }
+        }
+        for f in trail.into_iter().rev() {
+            let b = gtk::Button::with_label(
+                &f.basename()
+                    .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned()),
+            );
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    v.go(f.clone(), true)
+                }
+            });
+            self.crumbs.append(&b)
         }
         self.location.set_text(&file.parse_name());
         self.cwd.replace(file.clone());
@@ -113,7 +147,18 @@ impl View {
                 .then_with(|| a.name.cmp(&b.name))
         });
         let n = rows.len();
-        let page = self.page.get().min(n.saturating_sub(1) / PAGE);
+        let pending = if rows.is_empty() {
+            Vec::new()
+        } else {
+            self.reveal.take()
+        };
+        let offset = rows
+            .iter()
+            .position(|i| pending.contains(&i.file))
+            .map(|i| i / PAGE);
+        let page = offset
+            .unwrap_or(self.page.get())
+            .min(n.saturating_sub(1) / PAGE);
         self.page.set(page);
         let icons = self.icons.is_active();
         self.grid
@@ -144,6 +189,13 @@ impl View {
             }
             row.set_tooltip_text(Some(&i.name));
             self.grid.insert(&row, -1)
+        }
+        for (i, item) in rows.iter().enumerate() {
+            if pending.contains(&item.file) {
+                if let Some(child) = self.grid.child_at_index(i as i32) {
+                    self.grid.select_child(&child)
+                }
+            }
         }
         self.visible.replace(rows);
         self.status.set_text(&if n == 0 {
@@ -197,7 +249,54 @@ impl View {
             }
         }
         for m in self.volume.mounts().into_iter().take(32) {
-            add(&m.name(), m.root())
+            add(&m.name(), m.root());
+            if m.can_unmount() {
+                let b = gtk::Button::with_label(&format!("Unmount {}", m.name()));
+                let weak = Rc::downgrade(self);
+                b.connect_clicked(move |_| {
+                    if let Some(v) = weak.upgrade() {
+                        let op = gtk::MountOperation::new(v.win.upgrade().as_ref());
+                        let m = m.clone();
+                        glib::spawn_future_local(async move {
+                            if let Err(e) = m
+                                .unmount_with_operation_future(
+                                    gio::MountUnmountFlags::NONE,
+                                    Some(&op),
+                                )
+                                .await
+                            {
+                                v.status.set_text(&e.to_string())
+                            }
+                        });
+                    }
+                });
+                self.places.append(&b)
+            }
+        }
+        for disk in self
+            .volume
+            .volumes()
+            .into_iter()
+            .filter(|v| v.can_mount() && v.get_mount().is_none())
+            .take(32)
+        {
+            let b = gtk::Button::with_label(&format!("Mount {}", disk.name()));
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(v) = weak.upgrade() {
+                    let op = gtk::MountOperation::new(v.win.upgrade().as_ref());
+                    let disk = disk.clone();
+                    glib::spawn_future_local(async move {
+                        if let Err(e) = disk
+                            .mount_future(gio::MountMountFlags::NONE, Some(&op))
+                            .await
+                        {
+                            v.status.set_text(&e.to_string())
+                        }
+                    });
+                }
+            });
+            self.places.append(&b)
         }
         for uri in self.marks.borrow().iter() {
             let f = gio::File::for_uri(uri);
@@ -235,6 +334,79 @@ impl View {
         d.destroy();
         ok.then(|| e.text().to_string())
     }
+    fn start_queue(self: &Rc<Self>) {
+        if self.busy.replace(true) {
+            return;
+        }
+        let v = self.clone();
+        glib::spawn_future_local(async move {
+            loop {
+                let job = v.queue.borrow_mut().pop_front();
+                let Some(job) = job else { break };
+                v.cancel.store(false, Ordering::Relaxed);
+                let cancel = v.cancel.clone();
+                let bytes = Arc::new(AtomicU64::new(0));
+                let count = bytes.clone();
+                let total = Arc::new(AtomicU64::new(0));
+                let size = total.clone();
+                let started = std::time::Instant::now();
+                let weak = Rc::downgrade(&v);
+                let progress = glib::timeout_add_local(Duration::from_millis(250), move || {
+                    if let Some(v) = weak.upgrade() {
+                        let n = count.load(Ordering::Relaxed);
+                        let t = size.load(Ordering::Relaxed);
+                        let suffix = if n > 0 && t >= n {
+                            format!(
+                                " · {:.1} seconds remaining",
+                                started.elapsed().as_secs_f64() * (t - n) as f64 / n as f64
+                            )
+                        } else {
+                            String::new()
+                        };
+                        v.status.set_text(&format!(
+                            "{n} bytes transferred{suffix} · {} queued",
+                            v.queue.borrow().len()
+                        ));
+                    }
+                    glib::ControlFlow::Continue
+                });
+                let name = job
+                    .src
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let r = gio::spawn_blocking(move || {
+                    if let Ok(m) = std::fs::symlink_metadata(&job.src) {
+                        if m.is_file() {
+                            total.store(m.len(), Ordering::Relaxed)
+                        }
+                    }
+                    transfer::run(&job.src, &job.dest, job.cut, job.both, &cancel, &bytes)
+                })
+                .await;
+                progress.remove();
+                let line = match r {
+                    Ok(Ok(_)) => format!("Completed: {name}"),
+                    Ok(Err(e)) => format!("{name}: {e}"),
+                    Err(_) => format!("Worker stopped: {name}"),
+                };
+                v.status.set_text(&line);
+                {
+                    let mut h = v.history.borrow_mut();
+                    if h.len() >= 32 {
+                        h.pop_front();
+                    }
+                    h.push_back(line);
+                }
+                if v.win.upgrade().is_none() {
+                    break;
+                }
+            }
+            v.busy.set(false);
+            v.reload();
+        });
+    }
     fn cmd(self: &Rc<Self>, key: &'static str) {
         let v = self.clone();
         let dir = self.cwd.borrow().clone();
@@ -270,7 +442,10 @@ impl View {
                 v.render()
             }
             "all" => v.grid.select_all(),
-            "cancel" => v.cancel.store(true, Ordering::Relaxed),
+            "cancel" => {
+                v.queue.borrow_mut().clear();
+                v.cancel.store(true, Ordering::Relaxed)
+            }
             "copy" | "cut" => {
                 let p: Vec<_> = sel.iter().filter_map(|i| i.file.path()).collect();
                 let n = p.len();
@@ -326,53 +501,35 @@ impl View {
                     }
                 });
             }
+            "history" => v.status.set_text(
+                &v.history
+                    .borrow()
+                    .iter()
+                    .rev()
+                    .take(4)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            ),
             "paste" => {
-                if v.busy.replace(true) {
-                    v.status.set_text("Transfer in progress");
+                let (cut, files) = v.clip.borrow().clone();
+                let Some(dest) = dir.path() else { return };
+                if v.queue.borrow().len() + files.len() > 256 {
+                    v.status.set_text("Transfer queue full");
                     return;
                 }
-                let (cut, files) = v.clip.borrow().clone();
-                let Some(dest) = dir.path() else {
-                    v.busy.set(false);
-                    return;
-                };
-                let both = v.both.is_active();
-                v.cancel.store(false, Ordering::Relaxed);
-                let cancel = v.cancel.clone();
-                let bytes = Arc::new(AtomicU64::new(0));
-                let count = bytes.clone();
-                let weak = Rc::downgrade(&v);
-                let progress = glib::timeout_add_local(Duration::from_millis(250), move || {
-                    if let Some(v) = weak.upgrade() {
-                        v.status.set_text(&format!(
-                            "Transferred {} bytes",
-                            count.load(Ordering::Relaxed)
-                        ));
-                    }
-                    glib::ControlFlow::Continue
-                });
-                glib::spawn_future_local(async move {
-                    let r = gio::spawn_blocking(move || {
-                        for f in files {
-                            transfer::run(&f, &dest, cut, both, &cancel, &bytes)
-                                .map_err(|e| e.to_string())?;
-                        }
-                        Ok::<_, String>(())
-                    })
-                    .await;
-                    progress.remove();
-                    v.busy.set(false);
-                    match r {
-                        Ok(Ok(())) => {
-                            if cut {
-                                v.clip.borrow_mut().1.clear()
-                            }
-                            v.reload()
-                        }
-                        Ok(Err(e)) => v.status.set_text(&e),
-                        Err(_) => v.status.set_text("Transfer worker stopped"),
-                    }
-                });
+                for src in files {
+                    v.queue.borrow_mut().push_back(Job {
+                        src,
+                        dest: dest.clone(),
+                        cut,
+                        both: v.both.is_active(),
+                    });
+                }
+                if cut {
+                    v.clip.borrow_mut().1.clear()
+                }
+                v.start_queue();
             }
             _ => {
                 glib::spawn_future_local(async move {
@@ -459,7 +616,10 @@ impl View {
 fn bookmarks() -> gio::File {
     gio::File::for_path(glib::user_config_dir().join("aurora-files.bookmarks"))
 }
-fn open(app: &gtk::Application, dir: gio::File) {
+fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
+    if app.windows().len() >= 16 {
+        return;
+    }
     let (w, body, header) = aurora_ui::app_window(app, "Aurora Files");
     let loc = gtk::Entry::builder()
         .hexpand(true)
@@ -469,6 +629,13 @@ fn open(app: &gtk::Application, dir: gio::File) {
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Filter folder"));
     header.pack_end(&search);
+    let crumbs = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .child(&crumbs)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .build(),
+    );
     let middle = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     middle.set_vexpand(true);
     body.append(&middle);
@@ -501,6 +668,10 @@ fn open(app: &gtk::Application, dir: gio::File) {
     let status = gtk::Label::builder().wrap(true).build();
     body.append(&status);
     let v = Rc::new(View {
+        queue: Default::default(),
+        history: Default::default(),
+        crumbs,
+        reveal: RefCell::new(reveal),
         win: w.downgrade(),
         cwd: RefCell::new(dir.clone()),
         back: Default::default(),
@@ -535,6 +706,7 @@ fn open(app: &gtk::Application, dir: gio::File) {
         ("copy", "Copy", vec!["<Control>c"]),
         ("cut", "Cut", vec!["<Control>x"]),
         ("paste", "Paste", vec!["<Control>v"]),
+        ("history", "Transfer history", vec![]),
         ("cancel", "Cancel transfer", vec![]),
         ("trash", "Move to trash", vec!["Delete"]),
         ("delete", "Delete permanently", vec!["<Shift>Delete"]),
@@ -649,6 +821,7 @@ fn open(app: &gtk::Application, dir: gio::File) {
     v.go(dir, false);
     let signals = RefCell::new(Some((added, removed)));
     w.connect_destroy(move |_| {
+        v.queue.borrow_mut().clear();
         v.cancel.store(true, Ordering::Relaxed);
         v.generation.set(v.generation.get().wrapping_add(1));
         if let Some((a, b)) = signals.take() {
@@ -660,17 +833,93 @@ fn open(app: &gtk::Application, dir: gio::File) {
 }
 fn main() -> glib::ExitCode {
     let app = aurora_ui::application("org.aurora.Files", gio::ApplicationFlags::HANDLES_OPEN);
+    app.connect_startup(file_manager);
     app.connect_activate(|a| {
         if let Some(w) = a.active_window() {
             w.present()
         } else {
-            open(a, gio::File::for_path(glib::home_dir()))
+            open_at(a, gio::File::for_path(glib::home_dir()), vec![])
         }
     });
     app.connect_open(|a, files, _| {
         for f in files.iter().take(8) {
-            open(a, f.clone())
+            open_at(a, f.clone(), vec![])
         }
     });
     app.run()
+}
+
+fn file_manager(app: &gtk::Application) {
+    const NAME: &str = "org.freedesktop.FileManager1";
+    let Some(bus) = app.dbus_connection() else {
+        return;
+    };
+    let xml = gio::DBusNodeInfo::for_xml(include_str!("file-manager.xml"))
+        .expect("static FileManager1 XML");
+    let weak = app.downgrade();
+    let result = bus
+        .register_object("/org/freedesktop/FileManager1", &xml.interfaces()[0])
+        .method_call(move |_, _, _, _, method, args, inv| {
+            let Some(app) = weak.upgrade() else { return };
+            if args.size() > 32768 {
+                inv.return_dbus_error(
+                    "org.freedesktop.DBus.Error.LimitsExceeded",
+                    "Request too large",
+                );
+                return;
+            }
+            let Some((uris, _)) = args.get::<(Vec<String>, String)>() else {
+                inv.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "Expected URIs");
+                return;
+            };
+            let mut groups = std::collections::BTreeMap::<PathBuf, Vec<gio::File>>::new();
+            for uri in uris {
+                let f = gio::File::for_uri(&uri);
+                let Some(p) = f.path().filter(|p| p.is_absolute()) else {
+                    inv.return_dbus_error(
+                        "org.freedesktop.DBus.Error.InvalidArgs",
+                        "Local URI required",
+                    );
+                    return;
+                };
+                let folder = if method == "ShowItems" {
+                    p.parent().unwrap_or(&p).to_owned()
+                } else {
+                    p
+                };
+                groups.entry(folder).or_default().push(f);
+            }
+            if groups.len() > 8 || app.windows().len() + groups.len() > 16 {
+                inv.return_dbus_error(
+                    "org.freedesktop.DBus.Error.LimitsExceeded",
+                    "Too many windows",
+                );
+                return;
+            }
+            for (p, items) in groups {
+                open_at(
+                    &app,
+                    gio::File::for_path(p),
+                    if method == "ShowItems" { items } else { vec![] },
+                );
+            }
+            inv.return_value(None);
+        })
+        .build();
+    if let Ok(reg) = result {
+        let owner = gio::bus_own_name_on_connection(
+            &bus,
+            NAME,
+            gio::BusNameOwnerFlags::DO_NOT_QUEUE,
+            |_, _| {},
+            |_, _| {},
+        );
+        let owned = RefCell::new(Some((reg, owner)));
+        app.connect_shutdown(move |_| {
+            if let Some((reg, id)) = owned.take() {
+                gio::bus_unown_name(id);
+                let _ = bus.unregister_object(reg);
+            }
+        });
+    }
 }

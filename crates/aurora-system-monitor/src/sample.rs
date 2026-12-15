@@ -210,6 +210,21 @@ pub fn collect(old: Prior) -> Sample {
 mod tests {
     use super::*;
     #[test]
+    fn signals_bind_to_identity() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("20")
+            .spawn()
+            .unwrap();
+        let mut p = process(child.id() as i32).unwrap();
+        p.start += 1;
+        assert!(signal(&p, false).is_err());
+        assert!(child.try_wait().unwrap().is_none());
+        p.start -= 1;
+        signal(&p, false).unwrap();
+        assert!(!child.wait().unwrap().success());
+        assert!(signal(&p, true).is_err());
+    }
+    #[test]
     fn fractions() {
         assert_eq!(delta((120, 55), (100, 50)), Some(75.));
         assert_eq!(delta((1, 2), (3, 4)), None);

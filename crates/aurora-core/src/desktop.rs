@@ -637,6 +637,7 @@ mod tests {
 
     #[test]
     fn task_cycle_is_output_scoped_and_skips_unmapped() {
+        use crate::output::OutputId;
         let mut w = WindowManager::new(8);
         let mut ids = vec![];
         for o in [1, 2, 1, 1] {
