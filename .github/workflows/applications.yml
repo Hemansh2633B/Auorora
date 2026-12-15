@@ -18,10 +18,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        seconds: [0, 1800]
-    name: Wayland suite (${{ matrix.seconds }}s)
+        include:
+          - seconds: 0
+            gtk_soak: false
+          - seconds: 1800
+            gtk_soak: true
+          - seconds: 1800
+            gtk_soak: false
+    name: ${{ matrix.gtk_soak && 'GTK desktop soak' || 'Wayland suite' }} (${{ matrix.seconds }}s)
     concurrency:
-      group: apps-qualification-${{ github.ref }}-${{ matrix.seconds }}
+      group: apps-qualification-${{ github.ref }}-${{ matrix.seconds }}-${{ matrix.gtk_soak }}
       # Do not discard a nearly completed soak when only its evidence changes.
       cancel-in-progress: false
     runs-on: ubuntu-24.04
@@ -44,8 +50,10 @@ jobs:
         name: Build the suite and compositor
         run: cargo build --workspace --no-default-features --locked
       - name: Exercise applications and capture rendered windows
+        env:
+          AURORA_GTK_SHELL: ${{ matrix.gtk_soak && '1' || '0' }}
         run: |
-          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds ${{ matrix.seconds }} > /tmp/apps.log 2>&1; then
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds ${{ matrix.seconds }} --activity-seconds ${{ matrix.gtk_soak && 600 || 300 }} > /tmp/apps.log 2>&1; then
             tail -100 /tmp/apps.log
             detail=$(tail -c 3600 /tmp/apps.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
@@ -84,6 +92,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
-          name: native-applications-${{ matrix.seconds }}
+          name: native-applications-${{ matrix.seconds }}${{ matrix.gtk_soak && '-gtk' || '' }}
           path: ${{ runner.temp }}/suite/
           if-no-files-found: error

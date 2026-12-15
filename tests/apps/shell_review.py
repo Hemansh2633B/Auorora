@@ -41,9 +41,9 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     def shell_pid():
         for pid in descendants(supervisor.pid):
             try:
-                if Path(f'/proc/{pid}/comm').read_text().strip() == 'aurora-gtk-shell':
+                if Path(os.readlink(f'/proc/{pid}/exe')).name == 'aurora-gtk-shell':
                     return pid
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 pass
     pid = wait(shell_pid, 'GTK shell PID')
     os.kill(pid, signal.SIGTERM)

@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
 parser.add_argument("--shell-review", action="store_true")
+parser.add_argument("--activity-seconds", type=int, choices=(300, 600), default=300)
 args = parser.parse_args()
 assert args.seconds in (0, 1800)
 out = args.output.resolve()
@@ -180,9 +181,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         supervisor.terminate()
         assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
         raise SystemExit(0)
+    expected_shell = "aurora-gtk-shell" if env.get("AURORA_GTK_SHELL") == "1" else "aurora-shell"
     wait(
         lambda: any(
-            Path("/proc", str(p), "comm").read_text().strip() == "aurora-shell"
+            Path("/proc", str(p), "comm").read_text().strip() == expected_shell[:15]
             for p in descendants(supervisor.pid)
             if Path("/proc", str(p), "comm").exists()
         ),
@@ -423,6 +425,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     def snapshot(phase):
         data = {k: sample(p.pid) for k, p in apps.items()}
         total = 0
+        components = {}
         missing = []
         for p in set(
             descendants(supervisor.pid)
@@ -430,7 +433,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             + [c for p in apps.values() for c in descendants(p.pid)]
         ):
             try:
-                total += sample(p)["pss_kib"]
+                observed = sample(p)
+                total += observed["pss_kib"]
+                # Only collect named desktop binaries, never command arguments.
+                comm = Path(f"/proc/{p}/comm").read_text().strip()
+                if comm.startswith("aurora-") or comm in ("Xwayland", "xdg-desktop-por"):
+                    components[str(p)] = dict(name=comm, **observed)
             except (FileNotFoundError, ProcessLookupError, StopIteration):
                 pass
             except PermissionError:
@@ -439,7 +447,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             dict(
                 time=time.monotonic(),
                 phase=phase,
-                apps=data,
+                apps=data, components=components,
                 readable_session_pss_kib=total,
                 unreadable=missing,
             )
@@ -465,7 +473,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     start_time = time.monotonic()
     iteration = 0
     while (elapsed := time.monotonic() - start_time) < args.seconds:
-        if 300 <= elapsed < 600:
+        if 300 <= elapsed < 300 + args.activity_seconds:
             iteration += 1
             if iteration % 3 == 1:
                 choose_task("aurora terminal")
@@ -488,7 +496,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 key("Super_L+2")
                 key("Super_L+1")
         time.sleep(5)
-        snapshot("idle" if elapsed < 300 else "activity" if elapsed < 600 else "soak")
+        snapshot("idle" if elapsed < 300 else "activity" if elapsed < 300 + args.activity_seconds else "soak")
     for p in apps.values():
         stop(p)
     supervisor.terminate()
@@ -501,7 +509,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 copy_bytes=payload.stat().st_size,
                 copy_interaction_ms=copy_ms,
                 ticks_per_second=os.sysconf("SC_CLK_TCK"),
-                duration=args.seconds,
+                duration=args.seconds, shell=expected_shell, activity_seconds=args.activity_seconds,
                 pty_15000_lines_producer_ms=burst_ms,
             ),
             indent=2,

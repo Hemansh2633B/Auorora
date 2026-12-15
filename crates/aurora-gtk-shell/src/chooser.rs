@@ -127,7 +127,7 @@ pub(super) fn chooser(
         }
     };
     populate("");
-    search.connect_search_changed(move |s| populate(&s.text()));
+    search.connect_changed(move |s| populate(&s.text()));
     if switch {
         let n = actions.borrow().len() as i32;
         if n > 1 {
