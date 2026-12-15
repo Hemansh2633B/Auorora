@@ -7,9 +7,10 @@ from pathlib import Path
 
 from PIL import Image
 
-# Checks accepts ten notices per step. Budget the encoded payload, not PNG size.
+# Checks limits both per-step notices and total job annotations. Six images
+# at seven chunks each leave room for metrics within the 50-annotation cap.
 CHUNK = 3500
-NOTICE_LIMIT = 10
+NOTICE_LIMIT = 7
 
 
 def thumbnail(path):
@@ -36,7 +37,7 @@ def main(path):
         data = thumbnail(path)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
         sys.exit(f"Visual review failed for {path}: {error}")
-    chunks = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)]
+    chunks = [data[i : i + CHUNK] for i in range(0, len(data), CHUNK)]
     for i, chunk in enumerate(chunks, 1):
         print(f"::notice title=Review-{path.stem}-{i}-{len(chunks)}::{chunk}")
 

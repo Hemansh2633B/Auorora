@@ -47,6 +47,7 @@ def sample(pid):
     return {
         "pid": pid,
         "ticks": int(f[11]) + int(f[12]),
+        "start_ticks": int(f[19]),
         "pss_kib": int(
             next(
                 l.split()[1]
@@ -112,9 +113,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     if args.shell_review:
         env["AURORA_GTK_SHELL"] = "1"
         command.extend(["--config", "examples/desktop.toml"])
-    supervisor = sp.Popen(
-        command, env=env, start_new_session=True
-    )
+    supervisor = sp.Popen(command, env=env, start_new_session=True)
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
     runtime = sock.parent
@@ -170,8 +169,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     )
     if args.shell_review:
         import shell_review
+
         try:
-            shell_review.run(wait, named, node, key, type_text, supervisor, descendants, out)
+            shell_review.run(
+                wait, named, node, key, type_text, supervisor, descendants, out
+            )
         except Exception:
             for name in ("compositor.log", "shell.log"):
                 path = runtime / name
@@ -181,7 +183,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         supervisor.terminate()
         assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
         raise SystemExit(0)
-    expected_shell = "aurora-gtk-shell" if env.get("AURORA_GTK_SHELL") == "1" else "aurora-shell"
+    expected_shell = (
+        "aurora-gtk-shell" if env.get("AURORA_GTK_SHELL") == "1" else "aurora-shell"
+    )
     wait(
         lambda: any(
             Path("/proc", str(p), "comm").read_text().strip() == expected_shell[:15]
@@ -425,7 +429,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     def snapshot(phase):
         data = {k: sample(p.pid) for k, p in apps.items()}
         monitor_pid = apps["system-monitor"].pid
-        stat = Path(f"/proc/{monitor_pid}/task/{monitor_pid}/stat").read_text().rsplit(")", 1)[1].split()
+        stat = (
+            Path(f"/proc/{monitor_pid}/task/{monitor_pid}/stat")
+            .read_text()
+            .rsplit(")", 1)[1]
+            .split()
+        )
         data["system-monitor"]["ui_ticks"] = int(stat[11]) + int(stat[12])
         data["system-monitor"]["threads"] = int(stat[17])
         total = 0
@@ -441,7 +450,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 total += observed["pss_kib"]
                 # Only collect named desktop binaries, never command arguments.
                 comm = Path(f"/proc/{p}/comm").read_text().strip()
-                if comm.startswith("aurora-") or comm in ("Xwayland", "xdg-desktop-por"):
+                if comm.startswith("aurora-") or comm in (
+                    "Xwayland",
+                    "xdg-desktop-por",
+                ):
                     components[str(p)] = dict(name=comm, **observed)
             except (FileNotFoundError, ProcessLookupError, StopIteration):
                 pass
@@ -451,7 +463,8 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             dict(
                 time=time.monotonic(),
                 phase=phase,
-                apps=data, components=components,
+                apps=data,
+                components=components,
                 readable_session_pss_kib=total,
                 unreadable=missing,
             )
@@ -500,7 +513,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 key("Super_L+2")
                 key("Super_L+1")
         time.sleep(5)
-        snapshot("idle" if elapsed < 300 else "activity" if elapsed < 300 + args.activity_seconds else "soak")
+        snapshot(
+            "idle"
+            if elapsed < 300
+            else "activity" if elapsed < 300 + args.activity_seconds else "soak"
+        )
     for p in apps.values():
         stop(p)
     supervisor.terminate()
@@ -513,7 +530,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 copy_bytes=payload.stat().st_size,
                 copy_interaction_ms=copy_ms,
                 ticks_per_second=os.sysconf("SC_CLK_TCK"),
-                duration=args.seconds, shell=expected_shell, activity_seconds=args.activity_seconds,
+                duration=args.seconds,
+                shell=expected_shell,
+                activity_seconds=args.activity_seconds,
                 pty_15000_lines_producer_ms=burst_ms,
             ),
             indent=2,

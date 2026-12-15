@@ -1,4 +1,5 @@
 """Runs inside the inherited installed-test domain; invoked via run_driver."""
+
 import os
 from pathlib import Path
 import subprocess as sp
@@ -13,7 +14,7 @@ def wait(f, what, timeout=15):
     while time.monotonic() < end:
         if value := f():
             return value
-        time.sleep(.05)
+        time.sleep(0.05)
     raise TimeoutError(what)
 
 
@@ -34,18 +35,28 @@ def node(pred):
 
 def descendants(pid):
     try:
-        kids = [int(p) for p in Path(f'/proc/{pid}/task/{pid}/children').read_text().split()]
+        kids = [
+            int(p) for p in Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+        ]
     except FileNotFoundError:
         return []
     return kids + [g for child in kids for g in descendants(child)]
 
 
 def x(*args):
-    sp.run(['/usr/bin/xdotool', *args], check=True, timeout=5)
+    sp.run(["/usr/bin/xdotool", *args], check=True, timeout=5)
 
 
 from types import SimpleNamespace
-x('search', '--onlyvisible', '--name', '^Smithay$', 'windowfocus', '--sync')
-run(wait, lambda name: node(lambda n: n.name == name), node,
-    lambda k: x('key', '--clearmodifiers', k), lambda text: x('type', '--delay', '3', text),
-    SimpleNamespace(pid=int(sys.argv[1])), descendants, Path(os.environ['HOME']))
+
+x("search", "--onlyvisible", "--name", "^Smithay$", "windowfocus", "--sync")
+run(
+    wait,
+    lambda name: node(lambda n: n.name == name),
+    node,
+    lambda k: x("key", "--clearmodifiers", k),
+    lambda text: x("type", "--delay", "3", text),
+    SimpleNamespace(pid=int(sys.argv[1])),
+    descendants,
+    Path(os.environ["HOME"]),
+)

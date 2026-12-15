@@ -80,6 +80,7 @@ jobs:
             tail -c 3800 /tmp/shell-review | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+          grep '^::notice title=GTK shell observations::' /tmp/shell-review
       - name: Publish GTK panels review
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-panels.png"
