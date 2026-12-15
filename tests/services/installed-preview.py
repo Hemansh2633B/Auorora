@@ -262,7 +262,7 @@ with tempfile.TemporaryDirectory(
         XDG_DATA_HOME=str(outer / "data"),
     )
 
-    def call(name, path, method, *args):
+    def call(name, path, method, *args, stderr=None):
         return sp.check_output(
             [
                 "/usr/bin/gdbus",
@@ -280,6 +280,7 @@ with tempfile.TemporaryDirectory(
             ],
             env=client,
             text=True,
+            stderr=stderr,
             timeout=8,
         )
 
@@ -294,10 +295,15 @@ with tempfile.TemporaryDirectory(
                 "/org/freedesktop/DBus",
                 "org.freedesktop.DBus.GetConnectionUnixProcessID",
                 name,
+                stderr=sp.PIPE,
             )
             return int(re.search(r"uint32 (\d+)", reply)[1])
-        except sp.CalledProcessError:
-            return None
+        except sp.CalledProcessError as error:
+            if "NameHasNoOwner" in error.stderr:
+                return None  # normal during start or deliberate restart
+            raise RuntimeError(
+                f"cannot query owner of {name}: {error.stderr[:240]}"
+            ) from error
 
     def require(name, path):
         pid = until(lambda: owner(name), name)
@@ -349,6 +355,17 @@ with tempfile.TemporaryDirectory(
             "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications.GetServerInformation",
         )
+        if not probe:
+            old = require(name, "/usr/libexec/aurora-configd")
+            started = time.monotonic()
+            os.kill(old, signal.SIGTERM)
+            until(lambda: not executable(old), "terminated Settings1 instance")
+            assert "true" in call(name, "/org/aurora/Settings1", name + ".Read")
+            new = require(name, "/usr/libexec/aurora-configd")
+            assert old != new
+            print(
+                f"::notice title=Installed Settings1 restart::old={old} new={new} usable_ms={1000*(time.monotonic()-started):.2f}"
+            )
         survivors = (
             []
             if probe

@@ -257,6 +257,21 @@ def run(
     wait(lambda: named("Aurora System Monitor"), "Monitor launcher result")
     key("Return")
     wait(lambda: named("Pause"), "launched Monitor with sampler control")
+    # Observe compositor workspace changes, not just synthetic key delivery.
+    key("Super_L+2")
+    wait(lambda: " workspace=2 " in compositor(), "switched to workspace 2")
+    key("Super_L+1")
+    wait(lambda: " workspace=1 " in compositor(), "returned to workspace 1")
+    key("Super_L+d")
+    wait(
+        lambda: named("Search applications and windows"), "launcher before cancellation"
+    )
+    key("Escape")
+    wait(
+        lambda: " chooser_output=0" in compositor()
+        and not named("Search applications and windows"),
+        "launcher dismissed without launching",
+    )
     key("Super_L+Shift_L+o")
     wait(lambda: panels() == ["Aurora panel · aurora-0"], "removed panel")
     areas = wait(lambda: zones(1), "single surviving work area")
