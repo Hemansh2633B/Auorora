@@ -217,3 +217,5 @@ The [30-minute application soak](https://github.com/Hemansh2633B/Auorora/actions
 ## 0.5 development
 
 The 0.5 branch stages a GTK client alongside the fallback; it does not qualify the experimental login entry. [Shell contract](GTK4_SHELL.md), [rollback boundary](SESSION_RECOVERY.md), [operator evidence](SHELL_ACCESSIBILITY_TESTING.md).
+
+`e78f8be`: [two rendered panels, explicit panel keyboard focus/traversal, launcher, chooser cancel to PTY and shell restart](https://github.com/Hemansh2633B/Auorora/actions/runs/49626838883/job/152836863434) passed under Xvfb. [Panel capture](evidence/0.5/gtk-panels-e78f8be.jpg) · [launcher](evidence/0.5/gtk-launcher-e78f8be.jpg). `c6a4194`: [native build/tests/docs](https://github.com/Hemansh2633B/Auorora/actions/runs/49627811392/job/152840363973) and [short app and shell suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49627811403/job/152840365508) passed after factoring out shared shell resources. These results do not qualify physical output or manual screen-reader behavior.
