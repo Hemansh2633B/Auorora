@@ -11,3 +11,5 @@ There is one background window and one GTK top-layer panel for each matched pair
 `Super+F10` (`focus_panel` in keybindings) explicitly requests panel keyboard navigation on the selected output. Tab moves among GTK controls; Escape releases the request. Outside this mode the panel uses `KeyboardMode::None`. `Super+D` can enter the launcher directly without first focusing a panel.
 
 Both clients now consume the same bounded `aurora-status` feed when available (NetworkManager, battery and volume summaries). The GTK shell uses GIO connectivity when the optional helper provides no data. Neither client opens input or display devices.
+
+[Ownership audit](0.5_SOURCE_AUDIT.md) · [two rendered top panels](evidence/0.5/gtk-panels-e78f8be.jpg) · [HighContrast launcher and bottom panels](evidence/0.5/gtk-contrast-996b1ef.jpg). These are thumbnails of individual real Xvfb captures, not replacement art. In the bottom-panel shot the two workspaces have separate Applications/workspace controls; the launcher on `aurora-1` has a selected Terminal result. This is visual and keyboard evidence, not Orca sign-off.
