@@ -351,6 +351,7 @@ with tempfile.TemporaryDirectory(
                 proc.kill()
                 proc.wait(timeout=5)
             else:
+                run_driver(harness / "installed-app-actions.py", [binary], client, 55)
                 stop(proc)
             until(lambda: not owner(identity), identity + " released")
     # The optional X server is separate from the Xvfb hosting the compositor.

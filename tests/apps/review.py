@@ -7,6 +7,9 @@ from pathlib import Path
 from PIL import Image
 
 path = Path(sys.argv[1])
+if not path.is_file():
+    print("No capture reached for", path.stem)
+    sys.exit(0)
 im = Image.open(path).convert("RGB")
 im.thumbnail((640, 400))
 buf = io.BytesIO()

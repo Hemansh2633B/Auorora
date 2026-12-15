@@ -44,9 +44,13 @@ with tempfile.TemporaryDirectory() as tmp:
     try:
         call("GrantPermissions", GLib.Variant("(ssas)", (doc, app, ["read"])))
         assert "read" in call("Info", GLib.Variant("(s)", (doc,)))[1][app]
+        # The host-wide export is not evidence of the app's read grant.
+        view = root / "by-app" / app / doc / file.name
+        assert view.read_bytes() == file.read_bytes()
         assert (root / doc / file.name).read_bytes() == file.read_bytes()
         call("RevokePermissions", GLib.Variant("(ssas)", (doc, app, ["read"])))
         assert "read" not in call("Info", GLib.Variant("(s)", (doc,)))[1].get(app, [])
+        assert not view.exists(), "revoked app still sees exported file"
     finally:
         call("Delete", GLib.Variant("(s)", (doc,)))
     assert not (root / doc / file.name).exists()

@@ -244,6 +244,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         env=env,
     )
     wait(lambda: named("transfer.bin"), "ShowItems enumerated source")
+    wait(lambda: named("1 selected"), "FileManager1 selection applied")
     key("ctrl+c")
     wait(lambda: named("1 items ready to paste"), "ShowItems selected requested item")
     key("ctrl+l")
@@ -341,11 +342,19 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     capture("system-monitor")
     click("Pause")
     close("system-monitor")
-    for binary, ready, argv in [
+    launches = [
         ("files", lambda: named("Welcome.txt"), [folder]),
         ("terminal", term_ready, []),
         ("system-monitor", lambda: node(lambda n: "readable processes" in n.name), []),
-    ]:
+    ]
+    # Warm repeated single-process launches; do not call this a cold-cache
+    # benchmark. Each cycle actually closes the last window and waits for exit.
+    for binary, ready, argv in launches:
+        for _ in range(4):
+            start(binary, ready, *argv)
+            close(binary)
+            time.sleep(0.15)
+    for binary, ready, argv in launches:
         start(binary, ready, *argv)
 
     def snapshot(phase):
