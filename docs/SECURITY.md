@@ -132,3 +132,5 @@ Logs should focus on component lifecycle, errors, protocol failures, timing, and
 - [ ] Dependencies and licenses are reviewed.
 - [ ] No secrets are committed.
 - [ ] Known critical/high-severity issues are resolved or explicitly documented with mitigation.
+
+Transfer staging and destination publication use a pinned destination directory and reject removal/replacement of the selected directory. No operation follows a symlink to copy or recursively erase its target. Process commands reject UID 0 and elevated effective UIDs as well as foreign, stale and special identities. File paths, window titles and process names are plain text, never Pango markup or shell fragments. The task picker receives only the active output/workspace's bounded live metadata, not application buffers.

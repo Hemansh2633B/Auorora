@@ -70,6 +70,10 @@ impl AppState {
                 }
             }
             Action::Layout => self.windows.cycle_layout(),
+            Action::Activate(id) => {
+                self.launcher = None;
+                let _ = self.windows.focus(id);
+            }
             Action::Task(next, out) => {
                 if let Some(o) = out.or(self.topology.active) {
                     self.windows.cycle_task(o, next)

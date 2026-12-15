@@ -101,6 +101,18 @@ impl Control {
                     if sub.peer.as_deref() != Some(peer) {
                         continue;
                     }
+                    if let Some((out, raw)) = cmd
+                        .strip_prefix("2 focus ")
+                        .and_then(|s| s.split_once(' '))
+                        .and_then(|(o, w)| Some((OutputId(o.parse().ok()?), w.parse().ok()?)))
+                    {
+                        if sub.v2 && state.launcher == Some(out) {
+                            if let Some(id) = state.resolve_task(out, raw) {
+                                state.shortcut(Action::Activate(id), SERIAL_COUNTER.next_serial());
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(id) = cmd.strip_prefix("2 cycle ").and_then(|s| s.parse().ok()) {
                         if sub.v2 && state.topology.iter().any(|(i, _)| i == OutputId(id)) {
                             state.shortcut(
@@ -161,6 +173,12 @@ impl Control {
             for (out, _) in state.topology.iter().take(8) {
                 let (count, title, app) = state.task_summary(out);
                 let _ = write!(msg, "\n{}\t{}\t{}\t{}", out.0, count, title, app);
+            }
+        }
+        if let Some(out) = state.launcher.filter(|_| sub.v2) {
+            use std::fmt::Write;
+            for (id, title, app) in state.task_rows(out) {
+                let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
             }
         }
         if msg == sub.last {

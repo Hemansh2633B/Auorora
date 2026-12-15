@@ -340,7 +340,50 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     time.sleep(2.1)
     click("Pause")
     capture("system-monitor")
+    # Only ever signal this synthetic owned child. Filter by its exact PID;
+    # confirm both the displayed row and the PID-bearing confirmation text.
+    fixture = sp.Popen(["/bin/sleep", "90"])
+    cleanup.callback(stop, fixture)
     click("Pause")
+    key("ctrl+f")
+    type_text(str(fixture.pid))
+    row = wait(
+        lambda: node(lambda n: n.name.strip().startswith(f"{fixture.pid}   sleep")),
+        "owned test process row",
+    )
+    r = row.parent
+    assert r.parent.querySelection().selectChild(r.getIndexInParent())
+    click("Details")
+    wait(
+        lambda: node(lambda n: f"PID {fixture.pid} · UID" in n.name), "identity details"
+    )
+    click("Force terminate")
+    wait(
+        lambda: node(lambda n: f"Force terminate sleep (PID {fixture.pid})?" in n.name),
+        "force confirmation",
+    )
+    key("Escape")
+    assert fixture.poll() is None
+    click("Terminate")
+    wait(
+        lambda: node(lambda n: f"Terminate sleep (PID {fixture.pid})?" in n.name),
+        "terminate confirmation",
+    )
+    dialog = wait(
+        lambda: node(
+            lambda n: n.getRole() in (pyatspi.ROLE_ALERT, pyatspi.ROLE_DIALOG)
+            and pyatspi.findDescendant(
+                n, lambda c: c.name == f"Terminate sleep (PID {fixture.pid})?"
+            )
+        ),
+        "confirmed fixture identity",
+    )
+    button = pyatspi.findDescendant(
+        dialog,
+        lambda c: c.name == "Terminate" and c.getRole() == pyatspi.ROLE_PUSH_BUTTON,
+    )
+    assert button and button.queryAction().doAction(0)
+    assert fixture.wait(timeout=5) == -15
     close("system-monitor")
     launches = [
         ("files", lambda: named("Welcome.txt"), [folder]),
@@ -382,6 +425,19 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             )
         )
 
+    # Select a running task by app/title and require subsequent keyboard input
+    # to reach its existing PTY, not an accidental new terminal window.
+    key("Super_L+d")
+    time.sleep(0.35)
+    type_text("@aurora terminal")
+    time.sleep(0.15)
+    key("Return")
+    time.sleep(0.3)
+    type_text("printf active > focus-result")
+    key("Return")
+    wait(
+        lambda: (home / "focus-result").is_file(), "task picker restored terminal focus"
+    )
     snapshot("reopened")
     start_time = time.monotonic()
     while (elapsed := time.monotonic() - start_time) < args.seconds:

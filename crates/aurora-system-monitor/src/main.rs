@@ -93,6 +93,10 @@ fn window(app: &gtk::Application) {
     let search = gtk::SearchEntry::new();
     search.set_placeholder_text(Some("Filter process name or PID"));
     tools.append(&search);
+    let filter = search.clone();
+    aurora_ui::action(&w, "filter", &["<Control>f"], move || {
+        filter.grab_focus();
+    });
     let order = gtk::ComboBoxText::new();
     for s in ["CPU", "Memory", "PID", "Name"] {
         order.append_text(s)

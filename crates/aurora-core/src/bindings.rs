@@ -28,6 +28,7 @@ pub enum Action {
     Layout,
     Focus(bool),
     Task(bool, Option<crate::output::OutputId>),
+    Activate(crate::desktop::WindowId),
     Reorder(bool),
     Float,
     Fullscreen,

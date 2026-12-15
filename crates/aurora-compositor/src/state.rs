@@ -152,12 +152,27 @@ impl AppState {
         self.windows.workspace(id).is_ok()
     }
     pub(crate) fn task_summary(&self, output: OutputId) -> (usize, String, String) {
-        use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
         let mut mapped = self.windows.tasks_on(output);
         let Some(id) = mapped.next() else {
             return (0, String::new(), String::new());
         };
-        let count = 1 + mapped.count();
+        let (title, app) = self.task_text(id);
+        (1 + mapped.count(), title, app)
+    }
+    pub(crate) fn task_rows(
+        &self,
+        out: OutputId,
+    ) -> impl Iterator<Item = (u64, String, String)> + '_ {
+        self.windows.tasks_on(out).take(24).map(|id| {
+            let (title, app) = self.task_text(id);
+            (id.get(), title, app)
+        })
+    }
+    pub(crate) fn resolve_task(&self, out: OutputId, raw: u64) -> Option<WindowId> {
+        self.windows.tasks_on(out).find(|w| w.get() == raw)
+    }
+    fn task_text(&self, id: WindowId) -> (String, String) {
+        use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
         let scrub = |s: Option<&str>| {
             s.unwrap_or("")
                 .chars()
@@ -174,11 +189,7 @@ impl AppState {
                 .unwrap()
                 .lock()
                 .unwrap();
-            (
-                count,
-                scrub(data.title.as_deref()),
-                scrub(data.app_id.as_deref()),
-            )
+            (scrub(data.title.as_deref()), scrub(data.app_id.as_deref()))
         })
     }
     pub(crate) fn session_info(&self) -> String {
