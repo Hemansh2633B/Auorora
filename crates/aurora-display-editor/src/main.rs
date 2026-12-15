@@ -270,6 +270,9 @@ impl Editor {
             if let Ok(n) = seq.parse::<u64>() {
                 if self.sequence.get() == Some(n) {
                     self.keep.set_sensitive(event == "presented");
+                    if event == "presented" {
+                        println!("editor preview presented {n}");
+                    }
                     self.note.set_text(if event == "presented" {
                         "All enabled outputs presented. Keep this configuration?"
                     } else {
