@@ -22,7 +22,8 @@ jobs:
     name: Wayland suite (${{ matrix.seconds }}s)
     concurrency:
       group: apps-qualification-${{ github.ref }}-${{ matrix.seconds }}
-      cancel-in-progress: true
+      # Do not discard a nearly completed soak when only its evidence changes.
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
