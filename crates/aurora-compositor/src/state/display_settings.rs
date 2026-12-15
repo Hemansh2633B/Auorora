@@ -73,11 +73,12 @@ struct Preview {
     prior_scanout: Vec<Connector>,
     scale: u8,
     secondary: Option<u8>,
+    started: Instant,
     deadline: Instant,
     expected: Vec<String>,
     presented: bool,
 }
-struct Editor(Child, RegistrationToken);
+struct Editor(Child, RegistrationToken, UnixDatagram);
 impl Drop for Editor {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -130,6 +131,7 @@ impl AppState {
         let start = || -> io::Result<Editor> {
             let (socket, peer) = UnixDatagram::pair()?;
             socket.set_nonblocking(true)?;
+            let events = socket.try_clone()?;
             let token = handle
                 .insert_source(
                     Generic::new(socket, Interest::READ, PollMode::Level),
@@ -163,7 +165,7 @@ impl AppState {
             {
                 Ok(p) => {
                     use smithay::reexports::rustix::process::{pidfd_open, Pid, PidfdFlags};
-                    let editor = Editor(p, token);
+                    let editor = Editor(p, token, events);
                     let watch = || -> io::Result<()> {
                         let fd = pidfd_open(Pid::from_child(&editor.0), PidfdFlags::empty())?;
                         handle
@@ -259,7 +261,9 @@ impl AppState {
                     return None;
                 }
                 if verb == "revert" {
-                    self.revert_display();
+                    if !self.revert_display() {
+                        return Some("rollback failed: ending session".into());
+                    }
                     return Some(
                         if self.native {
                             "restoration requested"
@@ -285,9 +289,10 @@ impl AppState {
         {
             return None;
         }
+        let started = Instant::now();
         let sequence = self.displays.sequence.checked_add(1)?;
         if cmd.starts_with("batch ") {
-            return self.batch(cmd, sequence);
+            return self.batch(cmd, sequence, started);
         }
         // V1 scale previews cannot describe an already-custom virtual layout.
         if self.displays.custom_canvas {
@@ -327,7 +332,8 @@ impl AppState {
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
             secondary: self.config.outputs.secondary_scale,
-            deadline: Instant::now() + Duration::from_secs(15),
+            started,
+            deadline: started + Duration::from_secs(15),
             expected,
             presented: false,
         };
@@ -425,7 +431,7 @@ impl AppState {
         }
         Ok(())
     }
-    fn batch(&mut self, cmd: &str, sequence: u64) -> Option<String> {
+    fn batch(&mut self, cmd: &str, sequence: u64, started: Instant) -> Option<String> {
         use aurora_core::display_plan::{plan, Timings};
         let mut lines = cmd.lines();
         let mut header = lines.next()?.split_whitespace();
@@ -513,7 +519,8 @@ impl AppState {
             secondary: self.config.outputs.secondary_scale,
             expected: proposal.bounds.keys().cloned().collect(),
             targets,
-            deadline: Instant::now() + Duration::from_secs(15),
+            started,
+            deadline: started + Duration::from_secs(15),
             presented: false,
         };
         self.replace_virtual(&layout).ok()?;
@@ -548,11 +555,28 @@ impl AppState {
                     },
                 )
             });
+            let previously_presented = p.presented;
             p.presented = target_ok
                 && self.topology.iter().count() == p.expected.len()
                 && p.expected
                     .iter()
                     .all(|name| self.topology.iter().any(|(_, m)| m.name == *name));
+            if p.presented != previously_presented {
+                let seq = self.displays.sequence;
+                let event = if p.presented {
+                    tracing::debug!(
+                        sequence = seq,
+                        preview_present_us = p.started.elapsed().as_micros(),
+                        "preview targets presented"
+                    );
+                    "presented"
+                } else {
+                    "waiting"
+                };
+                if let Some(editor) = self.displays.editor.as_ref() {
+                    let _ = editor.2.send(format!("{event} {seq}").as_bytes());
+                }
+            }
         }
     }
     pub(crate) fn check_display_timeout(&mut self) {
@@ -577,6 +601,7 @@ impl AppState {
                 tracing::error!(%e,"virtual restoration failed");
                 self.running
                     .store(false, std::sync::atomic::Ordering::Relaxed);
+                return false;
             }
             self.displays.invalidate();
         } else {
@@ -661,6 +686,38 @@ mod tests {
             assert!(ids[1].0 >= first[1].0 + n);
             s.host_focus(true);
         }
+    }
+    #[test]
+    fn broken_virtual_restore_never_acknowledges_success() {
+        let display = Display::<AppState>::new().unwrap();
+        let mut state = AppState::new(
+            display.handle(),
+            Config::default(),
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        state.display_command("list2");
+        let cmd = format!(
+            "batch {} aurora-0\naurora-0 1 800x600@60000 1 0 0 Normal",
+            state.displays.generation
+        );
+        assert_eq!(state.display_command(&cmd).as_deref(), Some("preview 1"));
+        state
+            .displays
+            .preview
+            .as_mut()
+            .unwrap()
+            .virtual_before
+            .as_mut()
+            .unwrap()[0]
+            .scale = 0;
+        assert_eq!(
+            state.display_command("revert 1").as_deref(),
+            Some("rollback failed: ending session")
+        );
+        assert!(!state.running.load(std::sync::atomic::Ordering::Relaxed));
     }
     #[cfg(feature = "native")]
     #[test]

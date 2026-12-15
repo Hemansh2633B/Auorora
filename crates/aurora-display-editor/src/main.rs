@@ -86,6 +86,7 @@ struct Editor {
     revert: gtk::Button,
     outputs: RefCell<Vec<Output>>,
     sequence: Cell<Option<u64>>,
+    awaiting_preview: Cell<bool>,
     deadline: RefCell<Option<glib::SourceId>>,
 }
 impl Editor {
@@ -96,12 +97,13 @@ impl Editor {
     }
     fn pending(&self, sequence: Option<u64>) {
         self.sequence.set(sequence);
+        self.awaiting_preview.set(false);
         self.stage.set_sensitive(sequence.is_none());
         self.load.set_sensitive(sequence.is_none());
         self.legacy.set_sensitive(sequence.is_none());
         self.preview
             .set_sensitive(sequence.is_none() && self.name.active().is_some());
-        self.keep.set_sensitive(sequence.is_some());
+        self.keep.set_sensitive(false);
         self.revert.set_sensitive(sequence.is_some());
     }
     fn select(&self) {
@@ -192,8 +194,13 @@ impl Editor {
             .set_text(&format!("Loaded for review, not applied:\n{body}"));
         Ok(())
     }
+    fn begin_submission(&self) {
+        self.awaiting_preview.set(true);
+        self.preview.set_sensitive(false);
+        self.legacy.set_sensitive(false);
+    }
     fn apply(&self, single: bool) {
-        if self.stage().is_none() {
+        if self.awaiting_preview.get() || self.sequence.get().is_some() || self.stage().is_none() {
             return;
         }
         let outputs = self.outputs.borrow();
@@ -202,6 +209,7 @@ impl Editor {
             let Some(row) = self.name.active().and_then(|i| outputs.get(i as usize)) else {
                 return;
             };
+            self.begin_submission();
             self.send(&format!("try {}", Self::row(row)));
             return;
         }
@@ -211,6 +219,7 @@ impl Editor {
                 self.pending_record
                     .replace(Some(format!("{primary}\n{lines}")));
             }
+            self.begin_submission();
             self.send(&format!(
                 "batch {} {primary}\n{lines}",
                 self.generation.get()
@@ -254,10 +263,24 @@ impl Editor {
                 "No outputs available"
             });
             println!("editor inventory ready");
+        } else if let Some((event, seq)) = text
+            .split_once(' ')
+            .filter(|(e, _)| matches!(*e, "presented" | "waiting"))
+        {
+            if let Ok(n) = seq.parse::<u64>() {
+                if self.sequence.get() == Some(n) {
+                    self.keep.set_sensitive(event == "presented");
+                    self.note.set_text(if event == "presented" {
+                        "All enabled outputs presented. Keep this configuration?"
+                    } else {
+                        "Waiting for presentation; Revert is available."
+                    });
+                }
+            }
         } else if let Some(seq) = text.strip_prefix("preview ").and_then(|s| s.parse().ok()) {
             self.pending(Some(seq));
             self.note
-                .set_text("Keep this configuration? Reverts in 15 seconds.");
+                .set_text("Waiting for all enabled outputs. Reverts after 15 seconds unless kept.");
             self.cancel_timer();
             let weak = Rc::downgrade(self);
             self.deadline.replace(Some(glib::timeout_add_local_once(
@@ -290,8 +313,15 @@ impl Editor {
             self.pending(None);
             self.send("list2")
         } else {
+            if self.awaiting_preview.get() {
+                self.pending_record.take();
+                self.pending(None);
+            }
             self.note.set_text(
-                if text.starts_with("unsupported:") || text.starts_with("invalid:") {
+                if text.starts_with("unsupported:")
+                    || text.starts_with("invalid:")
+                    || text.starts_with("rollback failed:")
+                {
                     text
                 } else {
                     "Rejected: check mode, overlap, presentation and seat focus."
@@ -346,6 +376,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         revert: gtk::Button::with_mnemonic("_Revert"),
         outputs: RefCell::default(),
         sequence: Cell::default(),
+        awaiting_preview: Cell::default(),
         deadline: RefCell::default(),
     });
     for r in ROTATIONS {
