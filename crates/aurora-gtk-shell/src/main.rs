@@ -234,7 +234,16 @@ impl Shell {
                 continue;
             };
             live.push(id);
-            let h = heads.entry(id).or_insert_with(|| self.head(mon, id));
+            if heads.get(&id).is_some_and(|h| h.mon != mon) {
+                heads.remove(&id);
+            }
+            let h = heads.entry(id).or_insert_with(|| {
+                eprintln!(
+                    "GTK panel mapped for output {} ({id})",
+                    mon.connector().unwrap_or_default()
+                );
+                self.head(mon, id)
+            });
             h.spaces
                 .set_active(Some(u32::from(state.ws.saturating_sub(1))));
             h.title
@@ -345,7 +354,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             s.network()
         }
     });
-    monitors.connect_items_changed(move |_, _, _, _| s.sync(false));
+    // GDK may announce a monitor before receiving its wl_output name. Subscribe
+    // to that property on each new object, not just list membership changes.
+    let watch = move |model: &gio::ListModel, start: u32, count: u32| {
+        for i in start..start + count {
+            if let Some(mon) = model.item(i).and_downcast::<gdk::Monitor>() {
+                let weak = Rc::downgrade(&s);
+                mon.connect_notify_local(Some("connector"), move |_, _| {
+                    let weak = weak.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(s) = weak.upgrade() {
+                            s.sync(false)
+                        }
+                    });
+                });
+            }
+        }
+    };
+    watch(&monitors, 0, monitors.n_items());
+    let weak = Rc::downgrade(&shell);
+    monitors.connect_items_changed(move |m, pos, _, added| {
+        watch(m, pos, added);
+        let weak = weak.clone();
+        glib::idle_add_local_once(move || {
+            if let Some(s) = weak.upgrade() {
+                s.sync(false)
+            }
+        });
+    });
     let s = shell.clone();
     glib::timeout_add_seconds_local(60, move || {
         s.clock();

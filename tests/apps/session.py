@@ -169,7 +169,14 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     )
     if args.shell_review:
         import shell_review
-        shell_review.run(wait, named, node, key, type_text, supervisor, descendants, out)
+        try:
+            shell_review.run(wait, named, node, key, type_text, supervisor, descendants, out)
+        except Exception:
+            for name in ("compositor.log", "shell.log"):
+                path = runtime / name
+                if path.is_file():
+                    print(name, path.read_text(errors="replace")[-1000:], flush=True)
+            raise
         supervisor.terminate()
         assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
         raise SystemExit(0)

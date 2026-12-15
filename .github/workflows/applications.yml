@@ -64,6 +64,7 @@ jobs:
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
       - name: GTK panel, launcher and window chooser via AT-SPI
+        id: shell_review
         if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: |
           if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --shell-review >/tmp/shell-review 2>&1; then
@@ -71,6 +72,15 @@ jobs:
             tail -c 3800 /tmp/shell-review | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+      - name: Publish GTK panels review
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-panels.png"
+      - name: Publish GTK launcher review
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-launcher.png"
+      - name: Publish GTK switcher review
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.shell_review.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/gtk-switcher.png"
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
