@@ -178,15 +178,35 @@ fn window(app: &gtk::Application) {
         });
     }
     let table = table::Table::new(list, rows, search, order, mine);
+    let (wake, changed) = async_channel::bounded(1);
+    let epoch = Rc::new(Cell::new(0_u64));
+    let toggle_epoch = epoch.clone();
+    let toggle_wake = wake.clone();
+    pause.connect_toggled(move |_| {
+        toggle_epoch.set(toggle_epoch.get().wrapping_add(1));
+        let _ = toggle_wake.try_send(());
+    });
+    interval.connect_value_changed(move |_| {
+        let _ = wake.try_send(());
+    });
     let sampler = glib::spawn_future_local(async move {
         let mut prior = Prior::default();
         loop {
-            if !pause.is_active() {
+            let _ = changed.try_recv();
+            if pause.is_active() {
+                prior = Prior::default();
+                if changed.recv().await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            let sampled_epoch = epoch.get();
+            {
                 let prev = std::mem::take(&mut prior);
                 let Ok(s) = gio::spawn_blocking(move || sample::collect(prev)).await else {
                     break;
                 };
-                if pause.is_active() {
+                if pause.is_active() || epoch.get() != sampled_epoch {
                     prior = Prior::default();
                     continue;
                 }
@@ -202,10 +222,17 @@ fn window(app: &gtk::Application) {
                 }
                 graph.queue_draw();
                 table.replace(s.processes);
-            } else {
+            }
+            futures_lite::future::race(
+                glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)),
+                async {
+                    let _ = changed.recv().await;
+                },
+            )
+            .await;
+            if epoch.get() != sampled_epoch {
                 prior = Prior::default();
             }
-            glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)).await;
         }
     });
     w.connect_destroy(move |_| sampler.abort());

@@ -428,7 +428,9 @@ dependencies = [
 name = "aurora-system-monitor"
 version = "0.5.0-dev.1"
 dependencies = [
+ "async-channel",
  "aurora-ui",
+ "futures-lite",
  "gtk4",
  "rustix 1.1.6",
 ]

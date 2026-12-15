@@ -5,6 +5,8 @@ license.workspace=true
 edition.workspace=true
 rust-version.workspace=true
 [dependencies]
+async-channel="2"
+futures-lite="2"
 aurora-ui={path="../aurora-ui"}
 gtk={package="gtk4",version="0.9"}
 rustix={version="1",features=["process","param","fs"]}
