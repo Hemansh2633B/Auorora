@@ -1,0 +1,261 @@
+{
+  "seconds": 1800,
+  "pty_15000_lines_producer_ms": 148.15,
+  "copy_bytes": 13631488,
+  "copy_interaction_ms": 99.64,
+  "apps": {
+    "files": {
+      "frame_ms": {
+        "n": 6,
+        "median": 98.51,
+        "p95": 157.58
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 232.08,
+        "p95": 265.09
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 24532.0,
+        "p95": 24604
+      },
+      "fds": {
+        "n": 6,
+        "median": 15.0,
+        "p95": 15
+      }
+    },
+    "system-monitor": {
+      "frame_ms": {
+        "n": 6,
+        "median": 142.18,
+        "p95": 145.32
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 147.11,
+        "p95": 371.5
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 22756.5,
+        "p95": 23922
+      },
+      "fds": {
+        "n": 6,
+        "median": 11.0,
+        "p95": 11
+      }
+    },
+    "terminal": {
+      "frame_ms": {
+        "n": 6,
+        "median": 148.04,
+        "p95": 204.75
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 169.29,
+        "p95": 526.24
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 23779.5,
+        "p95": 23934
+      },
+      "fds": {
+        "n": 6,
+        "median": 13.0,
+        "p95": 13
+      }
+    }
+  },
+  "phases": {
+    "activity": {
+      "readable_session_pss_kib": {
+        "n": 49,
+        "median": 260224,
+        "p95": 262036
+      },
+      "max_unreadable": 0,
+      "files": {
+        "cpu_pct": {
+          "n": 48,
+          "median": 1.73,
+          "p95": 10.34
+        },
+        "pss_kib": {
+          "n": 49,
+          "median": 20330,
+          "p95": 20614
+        },
+        "fds": {
+          "n": 49,
+          "median": 15,
+          "p95": 15
+        }
+      },
+      "system-monitor": {
+        "cpu_pct": {
+          "n": 48,
+          "median": 4.95,
+          "p95": 7.55
+        },
+        "pss_kib": {
+          "n": 49,
+          "median": 19001,
+          "p95": 19281
+        },
+        "fds": {
+          "n": 49,
+          "median": 11,
+          "p95": 11
+        }
+      },
+      "terminal": {
+        "cpu_pct": {
+          "n": 48,
+          "median": 0.65,
+          "p95": 1.12
+        },
+        "pss_kib": {
+          "n": 49,
+          "median": 19916,
+          "p95": 20144
+        },
+        "fds": {
+          "n": 49,
+          "median": 14,
+          "p95": 15
+        }
+      }
+    },
+    "idle": {
+      "readable_session_pss_kib": {
+        "n": 60,
+        "median": 258358.0,
+        "p95": 258895
+      },
+      "max_unreadable": 0,
+      "files": {
+        "cpu_pct": {
+          "n": 59,
+          "median": 0.0,
+          "p95": 0.0
+        },
+        "pss_kib": {
+          "n": 60,
+          "median": 19853.0,
+          "p95": 19883
+        },
+        "fds": {
+          "n": 60,
+          "median": 15.0,
+          "p95": 15
+        }
+      },
+      "system-monitor": {
+        "cpu_pct": {
+          "n": 59,
+          "median": 1.0,
+          "p95": 1.2
+        },
+        "pss_kib": {
+          "n": 60,
+          "median": 18681.0,
+          "p95": 18802
+        },
+        "fds": {
+          "n": 60,
+          "median": 11.0,
+          "p95": 11
+        }
+      },
+      "terminal": {
+        "cpu_pct": {
+          "n": 59,
+          "median": 0.0,
+          "p95": 0.0
+        },
+        "pss_kib": {
+          "n": 60,
+          "median": 19145.0,
+          "p95": 19417
+        },
+        "fds": {
+          "n": 60,
+          "median": 13.0,
+          "p95": 13
+        }
+      }
+    },
+    "reopened": {
+      "readable_session_pss_kib": {
+        "n": 1,
+        "median": 257643,
+        "p95": 257643
+      },
+      "max_unreadable": 0
+    },
+    "soak": {
+      "readable_session_pss_kib": {
+        "n": 238,
+        "median": 262080.0,
+        "p95": 262116
+      },
+      "max_unreadable": 0,
+      "files": {
+        "cpu_pct": {
+          "n": 237,
+          "median": 0.0,
+          "p95": 0.0
+        },
+        "pss_kib": {
+          "n": 238,
+          "median": 20582.0,
+          "p95": 20582
+        },
+        "fds": {
+          "n": 238,
+          "median": 15.0,
+          "p95": 15
+        }
+      },
+      "system-monitor": {
+        "cpu_pct": {
+          "n": 237,
+          "median": 1.0,
+          "p95": 1.4
+        },
+        "pss_kib": {
+          "n": 238,
+          "median": 19329.0,
+          "p95": 19365
+        },
+        "fds": {
+          "n": 238,
+          "median": 11.0,
+          "p95": 11
+        }
+      },
+      "terminal": {
+        "cpu_pct": {
+          "n": 237,
+          "median": 0.0,
+          "p95": 0.0
+        },
+        "pss_kib": {
+          "n": 238,
+          "median": 20144.0,
+          "p95": 20144
+        },
+        "fds": {
+          "n": 238,
+          "median": 15.0,
+          "p95": 15
+        }
+      }
+    }
+  }
+}
