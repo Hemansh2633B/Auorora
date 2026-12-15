@@ -145,3 +145,5 @@ Prefer maintained Rust bindings where suitable. If a binding is immature or does
 - [NetworkManager](https://networkmanager.dev/)
 - [BlueZ](http://www.bluez.org/)
 - [freedesktop.org specifications](https://specifications.freedesktop.org/)
+
+The [eb63866 Fedora package build](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807824/job/152718181602) resolved **vte291-gtk4-devel-0.84.1-1.fc44.x86_64**, VTE 0.84.1 and GTK 4.22.5. The package transaction built and installed it; that particular run later failed in a test observer during portal dialog destruction, not VTE resolution. VTE availability on other distributions or releases is not implied.
