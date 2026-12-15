@@ -1,4 +1,5 @@
 //! A compositor-launched capability client, NOT a session-bus display configurator.
+mod kept;
 use gtk::{
     glib::{self, ControlFlow, IOCondition},
     prelude::*,
@@ -14,6 +15,7 @@ use std::{
     time::Duration,
 };
 const ROTATIONS: [&str; 4] = ["Normal", "Right", "Inverted", "Left"];
+#[derive(Clone)]
 struct Output {
     name: String,
     on: bool,
@@ -66,6 +68,9 @@ struct Editor {
     native: Cell<bool>,
     primary: gtk::ComboBoxText,
     stage: gtk::Button,
+    load: gtk::Button,
+    legacy: gtk::Button,
+    pending_record: RefCell<Option<String>>,
     peer: UnixDatagram,
     done: glib::MainLoop,
     name: gtk::ComboBoxText,
@@ -92,6 +97,8 @@ impl Editor {
     fn pending(&self, sequence: Option<u64>) {
         self.sequence.set(sequence);
         self.stage.set_sensitive(sequence.is_none());
+        self.load.set_sensitive(sequence.is_none());
+        self.legacy.set_sensitive(sequence.is_none());
         self.preview
             .set_sensitive(sequence.is_none() && self.name.active().is_some());
         self.keep.set_sensitive(sequence.is_some());
@@ -149,17 +156,61 @@ impl Editor {
             ROTATIONS[o.rotation as usize]
         )
     }
-    fn apply(&self) {
+    fn load_layout(&self) -> Result<(), String> {
+        let record = kept::read().map_err(|e| e.to_string())?;
+        let (primary, body) = record.split_once('\n').ok_or("missing layout")?;
+        let (_, saved) = parse_inventory(&format!("winit\n{body}")).ok_or("invalid layout")?;
+        let mut rows = self.outputs.borrow().clone();
+        if rows.len() != saved.len() || !saved.iter().any(|r| r.name == primary && r.on) {
+            return Err("connector set or primary has changed".into());
+        }
+        for r in &mut rows {
+            let old = saved
+                .iter()
+                .find(|o| o.name == r.name)
+                .ok_or("connector set changed")?;
+            let index = r
+                .modes
+                .iter()
+                .position(|m| m == &old.modes[0])
+                .ok_or("mode is no longer available")?;
+            r.modes.swap(0, index);
+            r.on = old.on;
+            r.scale = old.scale;
+            r.rotation = old.rotation;
+            r.x = old.x;
+            r.y = old.y;
+        }
+        self.primary.set_active(
+            rows.iter()
+                .position(|r| r.name == primary)
+                .map(|i| i as u32),
+        );
+        self.outputs.replace(rows);
+        self.select();
+        self.note
+            .set_text(&format!("Loaded for review, not applied:\n{body}"));
+        Ok(())
+    }
+    fn apply(&self, single: bool) {
         if self.stage().is_none() {
             return;
         }
         let outputs = self.outputs.borrow();
-        if self.native.get() && outputs.len() == 1 {
-            self.send(&format!("try {}", Self::row(&outputs[0])));
+        self.pending_record.take();
+        if self.native.get() && (outputs.len() == 1 || single) {
+            let Some(row) = self.name.active().and_then(|i| outputs.get(i as usize)) else {
+                return;
+            };
+            self.send(&format!("try {}", Self::row(row)));
             return;
         }
         if let Some(primary) = self.primary.active_text() {
             let lines = outputs.iter().map(Self::row).collect::<Vec<_>>().join("\n");
+            if !self.native.get() {
+                self.pending_record
+                    .replace(Some(format!("{primary}\n{lines}")));
+            }
             self.send(&format!(
                 "batch {} {primary}\n{lines}",
                 self.generation.get()
@@ -178,6 +229,8 @@ impl Editor {
         if let Some((generation, primary, (native, rows))) = inventory {
             self.generation.set(generation);
             self.native.set(native);
+            self.load.set_visible(!native);
+            self.legacy.set_visible(native && rows.len() > 1);
             self.primary.remove_all();
             for r in &rows {
                 self.primary.append_text(&r.name)
@@ -196,7 +249,7 @@ impl Editor {
             self.name.set_active(Some(0));
             self.pending(None);
             self.note.set_text(if self.name.active().is_some() {
-                "Session-only preview. Unconfirmed changes revert after 15 seconds."
+                "Stage edits before switching connectors. Preview reverts after 15 seconds unless kept."
             } else {
                 "No outputs available"
             });
@@ -222,6 +275,18 @@ impl Editor {
             "kept" | "reverted" | "restoration requested" | "stale"
         ) {
             self.cancel_timer();
+            if text == "kept" {
+                if let Some(body) = self.pending_record.take() {
+                    if let Err(e) = kept::save(&body) {
+                        self.pending(None);
+                        self.note
+                            .set_text(&format!("Kept for this session; could not save: {e}"));
+                        return;
+                    }
+                }
+            } else {
+                self.pending_record.take();
+            }
             self.pending(None);
             self.send("list2")
         } else {
@@ -261,6 +326,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui = Rc::new(Editor {
         primary: gtk::ComboBoxText::new(),
         stage: gtk::Button::with_label("Stage connector"),
+        load: gtk::Button::with_label("Load kept layout"),
+        legacy: gtk::Button::with_label("Preview just this connector"),
+        pending_record: RefCell::default(),
         generation: Cell::default(),
         native: Cell::default(),
         peer,
@@ -299,6 +367,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         grid.attach(&l, 0, i as i32, 1, 1);
         grid.attach(w, 1, i as i32, 1, 1)
     }
+    let extra = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    extra.append(&ui.load);
+    extra.append(&ui.legacy);
+    grid.attach(&extra, 0, 10, 2, 1);
     grid.attach(&ui.on, 1, 7, 1, 1);
     ui.note.set_wrap(true);
     ui.note.set_max_width_chars(42);
@@ -321,9 +393,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let weak = Rc::downgrade(&ui);
+    ui.load.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            if let Err(e) = ui.load_layout() {
+                ui.note.set_text(&format!("Cannot load layout: {e}"))
+            }
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    ui.legacy.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            ui.apply(true)
+        }
+    });
+    let weak = Rc::downgrade(&ui);
     ui.preview.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
-            ui.apply()
+            ui.apply(false)
         }
     });
     for (b, verb) in [(&ui.keep, "keep"), (&ui.revert, "revert")] {
