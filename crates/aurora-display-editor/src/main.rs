@@ -226,7 +226,10 @@ impl Editor {
                     }
                 },
             )));
-        } else if matches!(text, "kept" | "reverted" | "stale") {
+        } else if matches!(
+            text,
+            "kept" | "reverted" | "restoration requested" | "stale"
+        ) {
             self.cancel_timer();
             self.pending(None);
             self.send("list2")

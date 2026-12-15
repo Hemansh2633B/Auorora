@@ -37,7 +37,7 @@ type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Events {
     cards: BTreeMap<u64, PathBuf>,
     selected: Option<u64>,
-    rescan: bool,
+    scan_at: Option<Instant>,
     reopen: bool,
     flips: HashMap<crtc::Handle, Option<DrmEventMetadata>>,
     card_error: Option<String>,
@@ -78,7 +78,7 @@ pub fn run(config: Config) -> NativeResult<()> {
         ..Default::default()
     }));
     let e = events.clone();
-    handle.insert_source(udev, move |event, _, _| {
+    handle.insert_source(udev, move |event, _, state| {
         let mut e = e.borrow_mut();
         match event {
             UdevEvent::Added { device_id, path } => {
@@ -89,7 +89,13 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
             UdevEvent::Changed { device_id } => {
                 if e.selected == Some(device_id) {
-                    e.rescan = true
+                    // Invalidate an editor immediately, but coalesce connector-change
+                    // storms into one bounded discovery pass, without delaying flips.
+                    state.displays.invalidate();
+                    state.revert_display();
+                    e.scan_at.get_or_insert_with(|| {
+                        Instant::now() + std::time::Duration::from_millis(80)
+                    });
                 }
             }
             UdevEvent::Removed { device_id } => {
@@ -170,7 +176,8 @@ pub fn run(config: Config) -> NativeResult<()> {
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
         let mut e = events.borrow_mut();
-        if e.rescan || e.reopen {
+        let rescan = e.scan_at.is_some_and(|t| Instant::now() >= t);
+        if rescan || e.reopen {
             state.revert_display();
         }
         state.check_display_timeout();
@@ -190,6 +197,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         if e.reopen {
+            e.scan_at = None;
             if let Some(mut g) = card.take() {
                 if !session.is_active() {
                     g.drm.pause();
@@ -259,7 +267,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     }
                 }
                 if card.is_none() {
-                    if !ready {
+                    if !ready || (state.displays.restoring.is_some() && !e.cards.is_empty()) {
                         return Err(reason.into());
                     }
                     state.revert_display();
@@ -285,9 +293,18 @@ pub fn run(config: Config) -> NativeResult<()> {
                     }
                 }
                 if !g.heads.is_empty() && g.heads.values().all(|h| h.last_flip.is_some()) {
+                    if !state.displays.recreate
+                        && !e.reopen
+                        && state.displays.restoring.take().is_some()
+                    {
+                        tracing::info!(
+                            outputs = g.heads.len(),
+                            "surviving restored scanouts presented"
+                        );
+                    }
                     state.display_presented();
                 }
-                if e.rescan {
+                if rescan {
                     g.scan(&mut state)?;
                 }
                 if state.dirty {
@@ -329,7 +346,12 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
-        e.rescan = false;
+        if rescan {
+            e.scan_at = None;
+        }
+        let scan_wait = e
+            .scan_at
+            .map(|t| t.saturating_duration_since(Instant::now()));
         let retry = e.reopen || state.displays.recreate;
         drop(e);
         if measure {
@@ -355,6 +377,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     .popup_timeout()
                     .into_iter()
                     .chain(state.displays.wait())
+                    .chain(scan_wait)
                     .chain(card.iter().flat_map(|g| g.heads.values()).filter_map(|h| {
                         h.queued_at
                             .map(|t| std::time::Duration::from_secs(3).saturating_sub(t.elapsed()))

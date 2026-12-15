@@ -93,10 +93,11 @@ impl Gpu {
             }
             let name = c.to_string();
             let p = s
-                .config
-                .native
-                .outputs
+                .displays
+                .restoring
                 .iter()
+                .flatten()
+                .chain(s.config.native.outputs.iter())
                 .find(|p| p.name == name)
                 .cloned()
                 .unwrap_or_else(|| aurora_core::native::Connector {
@@ -153,7 +154,27 @@ impl Gpu {
         }
         connected.sort_by_key(|(p, _, _, _)| (p.x.is_none(), p.name.clone()));
         for (p, c, mode, modes) in connected {
-            if self.heads.values().any(|h| h.name == p.name) {
+            if let Some(head) = self.heads.values().find(|h| h.name == p.name) {
+                // The selected timing can survive a hotplug notification while the
+                // connector's other advertised timings and preferred mode change.
+                let output = &s.monitors[&head.id].output;
+                let advertised: Vec<Mode> = modes.iter().copied().map(Mode::from).collect();
+                for m in &advertised {
+                    output.add_mode(*m);
+                }
+                output.set_preferred(
+                    modes
+                        .iter()
+                        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+                        .copied()
+                        .unwrap_or(mode)
+                        .into(),
+                );
+                for old in output.modes() {
+                    if !advertised.contains(&old) {
+                        output.delete_mode(old);
+                    }
+                }
                 continue;
             }
             let result = (|| -> NativeResult<()> {
@@ -219,7 +240,7 @@ impl Gpu {
                     },
                 );
                 let applied = Mode::from(mode);
-                tracing::info!(connector=%p.name, width_px=applied.size.w, height_px=applied.size.h,refresh_mhz=applied.refresh,?crtc,"physical output enabled");
+                tracing::info!(connector=%p.name, width_px=applied.size.w, height_px=applied.size.h,refresh_mhz=applied.refresh,scale=p.scale,transform=?p.transform,?crtc,"physical output enabled");
                 Ok(())
             })();
             if let Err(e) = result {
@@ -234,6 +255,7 @@ impl Gpu {
                 }
             }
         }
+        s.check_restoration()?;
         s.reconcile_pointer();
         s.shm_state.update_formats(self.renderer.shm_formats());
         s.dirty = true;

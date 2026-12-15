@@ -24,6 +24,7 @@ struct Preview {
     targets: Vec<Target>,
     old_primary: String,
     before: Vec<Connector>,
+    prior_scanout: Vec<Connector>,
     scale: u8,
     secondary: Option<u8>,
     deadline: Instant,
@@ -41,6 +42,7 @@ impl Drop for Editor {
 pub(crate) struct Displays {
     pub modes: BTreeMap<String, Vec<Mode>>,
     pub recreate: bool,
+    pub restoring: Option<Vec<Connector>>,
     preview: Option<Preview>,
     editor: Option<Editor>,
     handle: Option<LoopHandle<'static, AppState>>,
@@ -184,8 +186,7 @@ impl AppState {
             let list = self.inventory();
             self.displays.listed = Some(list.clone());
             return Some(format!(
-                "{} {} {}\n{}",
-                "inventory",
+                "inventory {} {}\n{}",
                 self.displays.generation,
                 if self.config.outputs.primary_output.is_empty() {
                     "-"
@@ -208,7 +209,14 @@ impl AppState {
                 }
                 if verb == "revert" {
                     self.revert_display();
-                    return Some("reverted".into());
+                    return Some(
+                        if self.native {
+                            "restoration requested"
+                        } else {
+                            "reverted"
+                        }
+                        .into(),
+                    );
                 }
                 if p.presented && self.host_focused {
                     self.displays.preview = None;
@@ -220,7 +228,10 @@ impl AppState {
         if self.displays.listed.as_ref() != Some(&self.inventory()) {
             return Some("stale".into());
         }
-        if !self.host_focused || self.displays.preview.is_some() {
+        if !self.host_focused
+            || self.displays.preview.is_some()
+            || self.displays.restoring.is_some()
+        {
             return None;
         }
         if cmd.starts_with("batch ") {
@@ -280,6 +291,7 @@ impl AppState {
                     refresh: r,
                 },
             }],
+            prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
             secondary: self.config.outputs.secondary_scale,
@@ -355,6 +367,40 @@ impl AppState {
         self.displays.listed = None;
         self.displays.sequence = self.displays.sequence.wrapping_add(1);
         Some(format!("preview {}", self.displays.sequence))
+    }
+    fn scanout_snapshot(&self) -> Vec<Connector> {
+        if !self.native {
+            return Vec::new();
+        }
+        self.topology
+            .iter()
+            .filter_map(|(id, m)| {
+                let mode = self.monitors[&id].output.current_mode()?;
+                Some(Connector {
+                    name: m.name.clone(),
+                    enabled: true,
+                    mode: format!("{}x{}", mode.size.w, mode.size.h),
+                    refresh_mhz: Some(mode.refresh),
+                    x: Some(m.bounds.x),
+                    y: Some(m.bounds.y),
+                    scale: m.scale,
+                    transform: m.orientation,
+                })
+            })
+            .collect()
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn check_restoration(&self) -> Result<(), String> {
+        // Only validate after discovery has finished, not while heads are being built.
+        if let Some(prior) = &self.displays.restoring {
+            let current = self.scanout_snapshot();
+            for old in prior {
+                if self.displays.modes.contains_key(&old.name) && !current.contains(old) {
+                    return Err(format!("could not restore prior scanout on {}: expected {} @ {:?} scale {} position {:?},{:?}, see connector diagnostics",old.name,old.mode,old.refresh_mhz,old.scale,old.x,old.y));
+                }
+            }
+        }
+        Ok(())
     }
     fn batch(&mut self, cmd: &str) -> Option<String> {
         use aurora_core::display_plan::{plan, Timings};
@@ -467,6 +513,7 @@ impl AppState {
         }
         let p = Preview {
             old_primary: self.config.outputs.primary_output.clone(),
+            prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
             secondary: self.config.outputs.secondary_scale,
@@ -526,6 +573,7 @@ impl AppState {
         self.config.outputs.scale = p.scale;
         self.config.outputs.secondary_scale = p.secondary;
         if self.native {
+            self.displays.restoring = Some(p.prior_scanout);
             self.displays.recreate = true;
         } else {
             self.resize_output(self.canvas);
@@ -539,6 +587,48 @@ mod tests {
     use super::*;
     use smithay::reexports::wayland_server::Display;
 
+    #[test]
+    fn two_head_preview_is_all_or_nothing() {
+        let display = Display::<AppState>::new().unwrap();
+        let mut config = Config::default();
+        config.outputs.virtual_pair = true;
+        let mut s = AppState::new(
+            display.handle(),
+            config,
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        let list = s.display_command("list2").unwrap();
+        let gen = list.split_whitespace().nth(1).unwrap();
+        let batch=format!("batch {gen} aurora-1\naurora-0 1 400x600@60000 2 0 0 Normal\naurora-1 1 400x600@60000 3 400 0 Normal");
+        let before = s.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert_eq!(before.len(), 2);
+        assert_ne!(
+            s.display_command(&batch.replace("3 400", "0 400"))
+                .as_deref(),
+            Some("preview 1")
+        );
+        assert_eq!(s.config.outputs.scale, 1);
+        assert!(s.displays.preview.is_none());
+        assert_eq!(s.display_command(&batch).as_deref(), Some("preview 1"));
+        assert_eq!(s.config.outputs.secondary_scale, Some(3));
+        assert!(s.display_command("keep 1").is_none());
+        s.display_presented();
+        assert!(s.displays.preview.as_ref().unwrap().presented);
+        assert!(s.display_command("keep 0").is_none());
+        assert_eq!(s.display_command("revert 1").as_deref(), Some("reverted"));
+        assert_eq!(s.config.outputs.scale, 1);
+        assert_eq!(s.config.outputs.secondary_scale, None);
+        assert!(s.config.outputs.primary_output.is_empty());
+        assert_eq!(
+            before,
+            s.topology.iter().map(|(id, _)| id).collect::<Vec<_>>()
+        );
+        s.display_command("list2");
+        assert_eq!(s.display_command(&batch).as_deref(), Some("stale"));
+    }
     #[test]
     fn preview_faults_without_a_device_or_clock_sleep() {
         let d = Display::<AppState>::new().unwrap();
