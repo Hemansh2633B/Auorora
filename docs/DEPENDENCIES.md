@@ -1,5 +1,9 @@
 # Aurora Dependencies and Technology Choices
 
+## Optional 0.4 applications
+
+Files and System Monitor share the gtk4 0.9/GLib 0.20 stack; their Linux file operations and pidfds use existing rustix 1.x. Terminal alone adds vte4/vte4-sys 0.8, `pkgconfig(vte-2.91-gtk4)` on Fedora and `libvte-2.91-gtk4-dev` on Ubuntu. The shell uses the distribution `gio launch` utility for validated desktop entries, not a command shell.
+
 0.3.3 builds GTK4 clients with gtk-rs 0.9, GIO/GLib 0.20 and service IPC with zbus 4.4; the optional portal also needs the GTK4 Wayland backend and the notification center builds against `gtk4-layer-shell-0` (1.x). These are workspace build dependencies, not new compositor link dependencies. See [runtime interpreter policy](PYTHON_RUNTIME_POLICY.md).
 
 

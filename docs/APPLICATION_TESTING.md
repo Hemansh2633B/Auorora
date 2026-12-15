@@ -1,0 +1,22 @@
+# Application acceptance and reproduction
+
+Start with an unprivileged checkout and the system headers in `.github/workflows/{applications,native,fedora}.yml`. Use the locked workspace:
+
+```
+cargo fmt --all -- --check
+cargo check --workspace --locked
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo build --locked --workspace --no-default-features
+xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output /tmp/aurora-app-evidence --seconds 0
+```
+
+The graphical script **requires a disposable Xvfb**, not your real display. It creates its own home, folder, compositor, XDG runtime and buses. It uses GTK accessibility to observe an enumerated synthetic file, drives the create-folder dialog and verifies the resulting directory on disk. For Terminal it types into an actual shell, waits for a PID marker, tests interruption/EOF, and checks cleanup. The monitor gate waits for real collected data and toggles Pause. Frames are captured from the host framebuffer. A process that merely mapped is not counted as a usable application.
+
+The separate `--seconds 1800` job repeats the contract, then samples per-app CPU ticks, PSS and fd counts. First 300 s idle; next 300 s workspace/task/input and file churn; remainder soak. `measurements.json` retains raw values and clock tick frequency. Control-ready and first observed pixel times are distinct. Synthetic sum excludes the host Xvfb/observer; inaccessible process totals must be reported as partial. This is not a battery run, disk-cache-cold benchmark, universal heap ceiling or hardware rendering qualification.
+
+**0.3.3 failure investigation.** [Original Fedora run](https://github.com/Hemansh2633B/Auorora/actions/runs/49121978991): a transient Notifications `NameHasNoOwner` during the poll preceded successful `require`; it did not establish a daemon crash. The fatal call was the distribution **xdg-desktop-portal frontend** identifying an out-of-domain `gdbus` caller through `/proc/PID/root`, not Aurora's Settings implementation or FUSE. In the new fixture the pre-started observer enters one Landlock domain **before** forking the supervisor and GUI fixtures. No absolute Python or Python shebang execution is admitted. External test-driver forks are not session children. There is no procfs grant or portal identity override.
+
+**Document export is a different test.** Fedora without `/dev/fuse` must still serve Settings; the test explicitly checks no document mount was established. On an Ubuntu VM with real `/dev/fuse`, `tests/services/document-grant.py` calls Documents.Add with an fd, grants read to a test app ID, verifies bytes through the mounted export and revokes/deletes it. [Passed at ce28722](https://github.com/Hemansh2633B/Auorora/actions/runs/49589830883/job/152703842454). Not a Flatpak security certification.
+
+See [PR #11](https://github.com/Hemansh2633B/Auorora/pull/11) for SHA-specific pass/failure evidence and the remaining gaps. Never conflate a unit-test, source preview, installed RPM or real hardware result.

@@ -1,5 +1,9 @@
 # Aurora Architecture
 
+## Application boundary (0.4)
+
+See [application architecture](APPLICATION_ARCHITECTURE.md) for the GTK application lifecycle, VTE decision, bounded workers, pidfd signaling and versioned task summaries. No new GUI dependency enters the compositor.
+
 For the 0.3.2 process and activation boundaries, see [Rust service architecture](RUST_SERVICE_ARCHITECTURE.md).
 
 

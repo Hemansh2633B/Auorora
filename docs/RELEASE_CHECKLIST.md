@@ -1,5 +1,9 @@
 # 0.3.3 candidate checklist — not release sign-off
 
+## Additional 0.4 gates
+
+Require independent app RPMs, installed runtime checks, real document mount/grant/revocation, a rendered interaction per app, no orphaned PTY shell, stale-PID rejection, reverse/forward task focus, visual review, and complete [application soak artifacts](APPLICATION_TESTING.md). A green head build by itself does not qualify 0.4.
+
 1. On the candidate SHA, run all four workflows. Record run URLs, distribution/package versions and runner renderer. Require `cargo fmt --all -- --check`, locked workspace check, Clippy all targets `-D warnings`, tests, rustdoc `-D warnings`, both feature sets as in CI. Don't reuse a predecessor's green result as head evidence.
 2. On a disposable Linux session run `AURORA_TEST_QT=1 AURORA_TEST_X11=1 scripts/test-nested-compositor.sh` with pinned satellite on PATH. Inspect framebuffer and package artifacts. Require transient focus/restore, both INCR directions, interrupted requestor, surviving Wayland window, preview timeout/editor death and usable input afterwards. Record failures rather than broadening an allowlist.
 3. Run the private service fixtures from the services workflow and `scripts/test-settings.sh`; check denial, peer loss, concurrency and stale replies. Manually exercise real sandbox Open/Save and document permissions with an exported parent (deny/cancel, close parent mid-request, verify only selected documents granted). Do not enable capture to pass this gate.

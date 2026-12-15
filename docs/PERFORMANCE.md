@@ -1,5 +1,9 @@
 # Aurora Performance Budgets and Benchmarking
 
+## 0.4 measurements
+
+See [application testing](APPLICATION_TESTING.md) for per-application raw metrics and the 30-minute fixture. Process RSS shown by the monitor is not the PSS used in the CI resource report. Prior daemon-only and 0.3 desktop numbers are not comparable suite benchmarks.
+
 ## Native measurements: not yet available
 
 No DRM/GBM hardware timings, GPU power or native PSS are claimed. The reproduced [merged alpha baseline](https://github.com/Hemansh2633B/Auorora/actions/runs/48780146453) at `d8264fa` is **nested only**: AMD EPYC 7763 (4 vCPUs), Ubuntu 24.04 kernel 7.0.0-1020-azure, llvmpipe LLVM 20.1.2, 1280×800 Xvfb, 2 virtual outputs, 3 clients, 6 surfaces. Compositor / shell / combined PSS 138,091 / 10,114 / 148,205 KiB; 125 s idle at 0.05% / 0.01% CPU with 2 submissions; mixed submit median / p95 13.587 / 34.497 ms (114 frames), first panel pixels 0.376 s. This is a regression baseline, **not** a performance estimate for a real display. Use [the hardware recorder](HARDWARE_VALIDATION.md) for separate native logs and sampling conditions.

@@ -1,5 +1,9 @@
 # 0.3.1 development compatibility matrix
 
+## Application suite
+
+VTE is GTK4, not the GTK3 VTE widget. Linux pidfds are required for monitor signals; no unsafe fallback on unsupported kernels. Kernel FUSE support is required for **document grants**, not portal appearance. [Evidence tiers and commands](APPLICATION_TESTING.md).
+
 For 0.3.3 production executable mapping, exact source/installed test scope and unresolved gates see the [Rust migration matrix](MIGRATION_TEST_RESULTS.md). Older rows below retain their original revision scope.
 
 For Rust vs predecessor results (not just toolkit compatibility), see [migration test results](MIGRATION_TEST_RESULTS.md).
