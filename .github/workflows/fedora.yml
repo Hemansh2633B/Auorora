@@ -16,6 +16,7 @@ jobs:
       - name: Install Fedora build tools and native headers
         run: |
           dnf install -y 'pkgconfig(vte-2.91-gtk4)' 'pkgconfig(gtk4-layer-shell-0)' gtk4-devel git cargo rust gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(egl)' 'pkgconfig(gl)' 'pkgconfig(x11-xcb)' 'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libinput)' 'pkgconfig(libudev)' 'pkgconfig(libseat)'
+          echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0

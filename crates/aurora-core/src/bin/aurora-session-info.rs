@@ -9,6 +9,8 @@ use std::{
 fn live(dir: &Path, name: &str) -> io::Result<String> {
     if !dir.is_absolute()
         || fs::metadata(dir)?.permissions().mode() & 0o077 != 0
+        || name.len() <= 8
+        || name.len() > 32
         || !name.starts_with("wayland-")
         || !name[8..].bytes().all(|b| b.is_ascii_digit())
     {
@@ -26,8 +28,11 @@ fn live(dir: &Path, name: &str) -> io::Result<String> {
     s.set_read_timeout(Some(Duration::from_secs(2)))?;
     s.connect(dir.join(format!("aurora-control-{name}")))?;
     s.send(b"2 info")?;
-    let mut b = [0; 256];
+    let mut b = [0; 2049];
     let n = s.recv(&mut b)?;
+    if n == b.len() {
+        return Err(io::Error::other("Oversized diagnostic response"));
+    }
     Ok(String::from_utf8_lossy(&b[..n]).into_owned())
 }
 fn main() {

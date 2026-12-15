@@ -351,8 +351,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         lambda: node(lambda n: n.name.strip().startswith(f"{fixture.pid}   sleep")),
         "owned test process row",
     )
-    r = row.parent
-    assert r.parent.querySelection().selectChild(r.getIndexInParent())
+    process_row = row.parent
+    assert process_row.parent.querySelection().selectChild(
+        process_row.getIndexInParent()
+    )
     click("Details")
     wait(
         lambda: node(lambda n: f"PID {fixture.pid} · UID" in n.name), "identity details"
@@ -427,12 +429,15 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
 
     # Select a running task by app/title and require subsequent keyboard input
     # to reach its existing PTY, not an accidental new terminal window.
-    key("Super_L+d")
-    time.sleep(0.35)
-    type_text("@aurora terminal")
-    time.sleep(0.15)
-    key("Return")
-    time.sleep(0.3)
+    def choose_task(title):
+        key("Super_L+d")
+        time.sleep(0.35)
+        type_text("@" + title)
+        time.sleep(0.15)
+        key("Return")
+        time.sleep(0.3)
+
+    choose_task("aurora terminal")
     type_text("printf active > focus-result")
     key("Return")
     wait(
@@ -440,11 +445,30 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     )
     snapshot("reopened")
     start_time = time.monotonic()
+    iteration = 0
     while (elapsed := time.monotonic() - start_time) < args.seconds:
         if 300 <= elapsed < 600:
-            key("alt+Tab")
-            (folder / "activity.txt").write_text(str(int(elapsed)))
-            key("F5")
+            iteration += 1
+            if iteration % 3 == 1:
+                choose_task("aurora terminal")
+                type_text(f"seq 1 1500; printf {iteration} > activity-ack")
+                key("Return")
+                wait(
+                    lambda: (home / "activity-ack").exists()
+                    and (home / "activity-ack").read_text() == str(iteration),
+                    "activity PTY completion",
+                )
+            elif iteration % 3 == 2:
+                choose_task("aurora files")
+                (folder / "activity.txt").write_text(str(iteration))
+                key("F5")
+                wait(lambda: named("activity.txt"), "activity file refresh")
+            else:
+                choose_task("system monitor")
+                helper = sp.Popen(["/bin/sleep", ".25"])
+                helper.wait(3)
+                key("Super_L+2")
+                key("Super_L+1")
         time.sleep(5)
         snapshot("idle" if elapsed < 300 else "activity" if elapsed < 600 else "soak")
     for p in apps.values():

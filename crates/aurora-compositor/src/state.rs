@@ -193,12 +193,29 @@ impl AppState {
         })
     }
     pub(crate) fn session_info(&self) -> String {
-        format!(
+        use std::fmt::Write;
+        let mut info = format!(
             "backend={} enabled_outputs={} workspace={}",
             if self.native { "drm" } else { "winit" },
             self.topology.iter().count(),
             self.active_workspace()
-        )
+        );
+        let _ = write!(info, " protocol=2 compositor={}", env!("CARGO_PKG_VERSION"));
+        for (id, m) in self.topology.iter().take(8) {
+            let name: String = m
+                .name
+                .chars()
+                .filter(|c| c.is_ascii_graphic())
+                .take(64)
+                .collect();
+            let b = m.bounds;
+            let _ = write!(
+                info,
+                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?}",
+                id.0, name, b.width, b.height, b.x, b.y, m.scale, m.orientation
+            );
+        }
+        info
     }
     pub fn active_workspace(&self) -> u8 {
         self.windows.active().0
