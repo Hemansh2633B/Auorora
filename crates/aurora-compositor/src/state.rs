@@ -151,6 +151,39 @@ impl AppState {
     pub fn valid_workspace(&self, id: aurora_core::workspace::WorkspaceId) -> bool {
         self.windows.workspace(id).is_ok()
     }
+    pub(crate) fn task_summary(&self, output: OutputId) -> (usize, String, String) {
+        use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
+        let mut mapped = self
+            .windows
+            .visible()
+            .filter(|(id, _)| self.windows.output(*id) == Ok(Some(output)));
+        let Some((id, _)) = mapped.next() else {
+            return (0, String::new(), String::new());
+        };
+        let count = 1 + mapped.count();
+        let scrub = |s: Option<&str>| {
+            s.unwrap_or("")
+                .chars()
+                .filter(|c| {
+                    !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                })
+                .take(40)
+                .collect()
+        };
+        with_states(self.roles[&id].top.wl_surface(), |s| {
+            let data = s
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            (
+                count,
+                scrub(data.title.as_deref()),
+                scrub(data.app_id.as_deref()),
+            )
+        })
+    }
     pub fn active_workspace(&self) -> u8 {
         self.windows.active().0
     }

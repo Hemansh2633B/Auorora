@@ -78,6 +78,7 @@ struct Shell {
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
     workspace: u8,
+    tasks: HashMap<u64, String>,
     outputs: HashMap<String, u64>,
     launcher: u64,
     error: Option<String>,
@@ -151,10 +152,11 @@ fn session(
     ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     ctl.send(b"1 hello")?;
+    ctl.send(b"2 hello")?;
     ev.handle().insert_source(
         Generic::new(ctl.try_clone()?, Interest::READ, Mode::Level),
         |_, s, state| {
-            let mut buf = [0u8; 1024];
+            let mut buf = [0u8; 4096];
             match s.recv(&mut buf) {
                 Ok(n) => {
                     if let Ok(text) = std::str::from_utf8(&buf[..n]) {
@@ -184,6 +186,7 @@ fn session(
         font: paint::font(&settings.font_family),
         settings,
         workspace: 1,
+        tasks: HashMap::new(),
         outputs: HashMap::new(),
         launcher: 0,
         error: None,
@@ -214,8 +217,30 @@ fn session(
 }
 impl Shell {
     fn receive(&mut self, msg: &str) {
-        let mut f = msg.split_whitespace();
-        if f.next() != Some("1") || f.next() != Some("state") {
+        let mut lines = msg.lines();
+        let mut f = lines.next().unwrap_or("").split_whitespace();
+        let mut tasks = HashMap::new();
+        for line in lines.take(8) {
+            let mut p = line.splitn(4, '\t');
+            if let (Some(out), Some(n), Some(title), Some(app)) = (
+                p.next().and_then(|s| s.parse().ok()),
+                p.next().and_then(|s| s.parse::<usize>().ok()),
+                p.next(),
+                p.next(),
+            ) {
+                if n > 0 {
+                    tasks.insert(
+                        out,
+                        format!("{n} · {}", if title.is_empty() { app } else { title }),
+                    );
+                }
+            }
+        }
+        if self.tasks != tasks {
+            self.tasks = tasks;
+            self.invalidate(Kind::Panel);
+        }
+        if !matches!(f.next(), Some("1" | "2")) || f.next() != Some("state") {
             return;
         }
         let Some(ws) = f.next().and_then(|v| v.parse::<u8>().ok()) else {
@@ -414,6 +439,25 @@ impl Shell {
                                 muted
                             },
                         );
+                    }
+                    if w >= 800 {
+                        if let Some(title) = self
+                            .output_state
+                            .info(&pane.out)
+                            .and_then(|v| v.name)
+                            .and_then(|s| self.outputs.get(&s))
+                            .and_then(|id| self.tasks.get(id))
+                        {
+                            let left = BRAND + 9 * STEP + 6;
+                            let space = (w - 355 - left).max(0) / 13;
+                            c.text(
+                                left,
+                                y,
+                                15.,
+                                &title.chars().take(space as usize).collect::<String>(),
+                                fg,
+                            );
+                        }
                     }
                     if !self.status.is_empty() && w >= 540 {
                         let (left, text) = if w >= 800 {
@@ -735,7 +779,9 @@ impl PointerHandler for Shell {
                 && width >= 540
                 && x >= width - if width >= 800 { 355 } else { 182 }
                 && x < width - 90;
-            let target = if quick {
+            let target = if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
+                -2
+            } else if quick {
                 -1
             } else if x < paint::BRAND {
                 0
@@ -755,7 +801,11 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(-1) {
+                    if hover == Some(-2) {
+                        if let Some(i) = self.id(&out) {
+                            self.send(format!("2 cycle {i}"));
+                        }
+                    } else if hover == Some(-1) {
                         if self.children.len() < 64 {
                             if let Ok(child) =
                                 std::process::Command::new(status::settings_program()).spawn()

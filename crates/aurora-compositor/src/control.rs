@@ -17,6 +17,7 @@ use std::{
 struct Subscription {
     peer: Option<PathBuf>,
     last: String,
+    v2: bool,
 }
 pub struct Control {
     socket: UnixDatagram,
@@ -51,6 +52,7 @@ impl Control {
             sub: Rc::new(RefCell::new(Subscription {
                 peer: None,
                 last: String::new(),
+                v2: false,
             })),
         };
         let sub = ctl.sub.clone();
@@ -84,13 +86,23 @@ impl Control {
                         continue;
                     };
                     let mut sub = sub.borrow_mut();
-                    if cmd == "1 hello" {
+                    if matches!(cmd, "1 hello" | "2 hello") {
+                        sub.v2 = cmd == "2 hello";
                         sub.peer = Some(peer.to_owned());
                         sub.last.clear();
                         state.launcher = None;
                         continue;
                     }
                     if sub.peer.as_deref() != Some(peer) {
+                        continue;
+                    }
+                    if let Some(id) = cmd.strip_prefix("2 cycle ").and_then(|s| s.parse().ok()) {
+                        if sub.v2 && state.topology.iter().any(|(i, _)| i == OutputId(id)) {
+                            state.shortcut(
+                                Action::Task(true, Some(OutputId(id))),
+                                SERIAL_COUNTER.next_serial(),
+                            )
+                        }
                         continue;
                     }
                     if let Some(n) = cmd
@@ -125,7 +137,8 @@ impl Control {
             return;
         };
         let mut msg = format!(
-            "1 state {} {}",
+            "{} state {} {}",
+            if sub.v2 { 2 } else { 1 },
             state.active_workspace(),
             state.launcher.map_or(0, |i| i.0)
         );
@@ -137,6 +150,13 @@ impl Control {
                 " {}:{}:{}:{}:{}:{}:{}",
                 i.0, m.name, b.x, b.y, b.width, b.height, m.scale
             );
+        }
+        if sub.v2 {
+            use std::fmt::Write;
+            for (out, _) in state.topology.iter().take(8) {
+                let (count, title, app) = state.task_summary(out);
+                let _ = write!(msg, "\n{}\t{}\t{}\t{}", out.0, count, title, app);
+            }
         }
         if msg == sub.last {
             return;
