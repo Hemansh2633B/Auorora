@@ -96,6 +96,16 @@ impl Table {
             list.unselect_all()
         }
         for (i, p) in processes.iter().enumerate() {
+            // In the common static case avoid formatting a new string and copying
+            // it across the GTK boundary just to find out it is unchanged.
+            let unchanged = rows.borrow().get(i).is_some_and(|old| {
+                (
+                    old.pid, old.start, old.uid, &old.name, &old.state, old.rss, old.cpu,
+                ) == (p.pid, p.start, p.uid, &p.name, &p.state, p.rss, p.cpu)
+            });
+            if unchanged {
+                continue;
+            }
             let cpu = p.cpu.map_or("—".into(), |c| format!("{c:.1}%"));
             let text = format!(
                 "{:>7}   {:<20}  UID {}    {}    {cpu}    {:.1} MiB",
@@ -128,7 +138,7 @@ fn matching(source: &[Proc], q: &str, uid: Option<u32>, order: Option<u32>) -> V
         .iter()
         .filter(|p| {
             uid.map_or(true, |u| p.uid == u)
-                && (p.name.to_lowercase().contains(q) || p.pid.to_string() == q)
+                && (q.is_empty() || p.name.to_lowercase().contains(q) || p.pid.to_string() == q)
         })
         .collect();
     match order {
