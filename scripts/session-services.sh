@@ -1,7 +1,17 @@
 # Sourced by Aurora supervisors only after their own Wayland display is ready.
 # This is not an autostart directory or a command runner.
-# Encode a pathname as D-Bus address bytes. LC_ALL=C is local: never split a
-# UTF-8 sequence as a single codepoint or treat a comma as another address.
+# Choose once in the supervisor, not per shell, frame or display.
+aurora_pick_wallpaper(){
+  local dir=$1 path
+  local -a pictures=()
+  for path in "$dir"/*.{jpg,jpeg,png}; do
+    [[ -f $path && -r $path ]] && pictures+=("$path")
+  done
+  if (( ${#pictures[@]} )); then
+    printf '%s' "${pictures[RANDOM % ${#pictures[@]}]}"
+  fi
+}
+# Encode a pathname as D-Bus address bytes. LC_ALL=C is local.
 aurora_bus_path(){
   local LC_ALL=C value=$1 i byte encoded out=
   for ((i=0;i<${#value};i++)); do

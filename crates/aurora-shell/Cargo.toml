@@ -12,6 +12,7 @@ smithay-client-toolkit = "=0.19.2"
 wayland-client = "0.31"
 ab_glyph = "0.2.32"
 font8x8 = "0.3.1"
+gdk-pixbuf = "0.20"
 ctrlc = "3.4"
 
 [lints]

@@ -2,6 +2,7 @@
 mod apps;
 mod paint;
 mod status;
+mod wallpaper;
 use aurora_core::config::{Config, ShellConfig};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
@@ -84,6 +85,7 @@ struct Shell {
     palette: [u32; 4],
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
+    wallpaper: Option<gdk_pixbuf::Pixbuf>,
     workspace: u8,
     tasks: HashMap<u64, String>,
     running_tasks: Vec<(u64, String, String)>,
@@ -194,6 +196,7 @@ fn session(
         ctl,
         palette: settings.chrome_palette(),
         font: paint::font(&settings.font_family),
+        wallpaper: wallpaper::load(),
         settings,
         workspace: 1,
         tasks: HashMap::new(),
@@ -443,7 +446,13 @@ impl Shell {
             let accent = self.settings.accent;
             match pane.kind {
                 Kind::Background => {
-                    c.fill(self.settings.background);
+                    if !self
+                        .wallpaper
+                        .as_ref()
+                        .is_some_and(|p| wallpaper::draw(p, &mut c, self.settings.background))
+                    {
+                        c.fill(self.settings.background);
+                    }
                 }
                 Kind::Panel => {
                     c.fill(panel);

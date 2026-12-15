@@ -9,6 +9,14 @@ if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland
   bin=${CARGO_TARGET_DIR:-target}/debug
 else bin=$here; fi
+if [[ -f $here/session-services.sh ]]; then
+  source "$here/session-services.sh"
+  wallpapers=$here/../wallpapers
+else
+  source /usr/libexec/aurora-session-services.sh
+  wallpapers=/usr/share/aurora/wallpapers
+fi
+wallpaper=$(aurora_pick_wallpaper "$wallpapers")
 umask 077
 parent=${XDG_RUNTIME_DIR:?A graphical user session is required}
 work=$(mktemp -d -- "$parent/aurora-preview.XXXXXXXX")
@@ -45,7 +53,6 @@ export XDG_RUNTIME_DIR=$work
 unset WAYLAND_SOCKET
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Even compositor-launched children must never resolve names on the host bus.
-  if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
   addr=$(aurora_bus_path "$work/bus")
   export DBUS_SESSION_BUS_ADDRESS=unix:path=$addr
 fi
@@ -80,7 +87,7 @@ if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   aurora_start_notifications "$work"
 fi
 start_shell(){
-  "$bin/aurora-shell" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
+  AURORA_WALLPAPER="$wallpaper" "$bin/aurora-shell" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }
 start_shell
 printf 'Aurora nested preview. Runtime and live logs: %s\nWAYLAND_DISPLAY=%q XDG_RUNTIME_DIR=%q weston-terminal\n' "$work" "$socket" "$work"

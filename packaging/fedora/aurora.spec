@@ -91,6 +91,8 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -d %{buildroot}%{_datadir}/aurora/wallpapers
+install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
 install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
 install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
 install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop

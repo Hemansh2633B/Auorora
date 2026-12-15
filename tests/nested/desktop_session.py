@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from statistics import median
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 from interaction import cpu, mouse, pss
 
 
@@ -53,8 +53,11 @@ def run(stack, work, binary, runtime, start, until, quiet):
             env,
         )[0]
 
+    bg = (76, 46, 85)  # distinct from the configured solid fallback
+    wallpaper = work / "session wallpaper.png"
+    Image.new("RGB", (8, 4), bg).save(wallpaper)
+    env["AURORA_WALLPAPER"] = str(wallpaper)
     shell = shell_start()
-    bg = (24, 43, 55)
     panel = (21, 35, 45)
     accent = (133, 224, 189)
     red = (166, 53, 58)

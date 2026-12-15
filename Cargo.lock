@@ -400,6 +400,7 @@ dependencies = [
  "aurora-core",
  "ctrlc",
  "font8x8",
+ "gdk-pixbuf",
  "smithay-client-toolkit",
  "wayland-client",
 ]

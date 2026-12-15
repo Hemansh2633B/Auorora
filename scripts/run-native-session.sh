@@ -17,6 +17,14 @@ if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p aurora-shell -p aurora-xwayland)
   bin=${CARGO_TARGET_DIR:-$here/../target}/debug
 else bin=$here; fi
+if [[ -f $here/session-services.sh ]]; then
+  source "$here/session-services.sh"
+  wallpapers=$here/../wallpapers
+else
+  source /usr/libexec/aurora-session-services.sh
+  wallpapers=/usr/share/aurora/wallpapers
+fi
+wallpaper=$(aurora_pick_wallpaper "$wallpapers")
 umask 077
 logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= portal= frontend=
 cleanup(){
@@ -48,7 +56,6 @@ for ((i=0;i<300;i++)); do
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
-if [[ -f $here/session-services.sh ]]; then source "$here/session-services.sh"; else source /usr/libexec/aurora-session-services.sh; fi
 aurora_start_portal "$logs"
 # Optional UI service; do not replace an existing bus owner or start on the host preview bus.
 # Reuse a distribution-provided *unprivileged* polkit authentication agent.
@@ -58,7 +65,7 @@ if [[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]]; then
 fi
 aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
-  "$bin/aurora-shell" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  AURORA_WALLPAPER="$wallpaper" "$bin/aurora-shell" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
   shell=; sleep .4
