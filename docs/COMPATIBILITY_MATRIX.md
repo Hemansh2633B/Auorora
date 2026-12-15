@@ -32,3 +32,10 @@ Environment **N**: [e08d788 nested suite](https://github.com/Hemansh2633B/Auoror
 To reproduce, use the dependency steps from `.github/workflows/{ci,services,native}.yml`; [fault oracles](FAULT_INJECTION.md) and [release gates](RELEASE_CHECKLIST.md) distinguish simulated and physical checks. Keep results tied to a revision, not just a toolkit name.
 
 N reported GTK 3.24.41 (`-4ubuntu1.3`), GTK 4.14.5 (`+ds-0ubuntu0.10`), Qt 5.15.13 (`+dfsg-1ubuntu1`), xkbcommon 1.6.0, python-xlib 0.33 and Xwayland `2:23.2.6-1ubuntu0.8`. See [measured performance](PERFORMANCE.md) for renderer/runner and separate phase results.
+
+| 0.4 verification tier | Observed result | Not implied |
+|---|---|---|
+| Source GTK4 suite on nested Winit | [PASS, eb63866](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711): graphical file operation, resized PTYs, owned process action, task focus and sustained run | Physical GPU/seat, every third-party app or screen reader |
+| Fedora 44 installed | [PASS, f789f38](https://github.com/Hemansh2633B/Auorora/actions/runs/49597562571): independent app RPMs, restricted activation/client hierarchy, public portal/notification/chooser/X11, restart and teardown | Stable graphical login, real suspend or hardware hotplug |
+| Document access | [PASS, FUSE VM](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527169/job/152735075642): exported app view readable only during grant | A no-FUSE activation is not a grant; no full sandbox certification |
+| Filesystem removal | Pinned-directory replacement and failed-tree cleanup unit tests, GIO mount observer implementation | Real physical removable media and every GVfs provider unqualified |

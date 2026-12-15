@@ -15,3 +15,11 @@ Require independent app RPMs, installed runtime checks, real document mount/gran
 Still gating broader claims: satellite bounded streaming/deadlines, DnD peer loss and FD plateau, real polkit prompts and device turnover, sandbox grants, physical display rollback. Atomic multi-head edits are not implemented. Protected capture is a separate security review, not an undocumented fallback. Link evidence in the PR before promoting the candidate.
 
 8. Require **both** the full installed payload audit and installed-only preview step on the merge candidate. Confirm absolute-interpreter negative controls ran, source paths were absent, settings loaded, device and clipboard clients ran, X11 was authenticated, shell/Settings1 restarted, and the private runtime was removed.
+
+### 0.4 development evidence, not physical sign-off
+
+- [x] [Installed Fedora transaction and interpreter-restricted interactive suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49597562571/job/152731581615); separate [real document grant and revocation](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527169/job/152735075642).
+- [x] [Rendered application behavior, repeated launches and 30 minutes of resource samples](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711); screenshots inspected and [resource tails documented](PERFORMANCE.md).
+- [x] [Native build/tests/docs](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527007) and [paired compositor/services regression run](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807642).
+- [ ] Profile post-activity visible Monitor CPU on a representative installed system before claiming low power use.
+- [ ] Physical DRM/GPU, VT/logind, suspend/resume, input/output and removable-media tests; full assistive-technology review. No change to the staged login entry or a stable-release claim.

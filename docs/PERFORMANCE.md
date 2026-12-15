@@ -265,3 +265,15 @@ Sum **244946 KiB (239.2 MiB)**, not total machine/session memory. Wakeups unavai
 Files copied 13,631,488 bytes, verified byte-for-byte, in **69.71 ms** from Paste to observing the new destination entry (about 186.5 MiB/s for this cached local case). Terminal's 15,000-line producer completed in **133.47 ms** including input dispatch. After reopening all three apps the measured session tree used **232,821 KiB PSS** (one snapshot; no unreadable entries reported). This short run is not idle CPU or leak evidence. Neither new application startup nor copy throughput has a matching 0.3 application baseline.
 
 The [paired service comparison](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807642/job/152718180143) on the same candidate separately built and exercised the 0.3.2 reference on the same runner ([raw JSON](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807642/artifacts/16907861707)). Sampled eight-process PSS: **221,112 → 199,885 KiB**; CPU: **0.043 → 0.050%** of one core. First frame: 196.160 → 196.218 ms; control readiness: 100.868 → 100.906 ms. Notify median/p95: 0.375/3.716 → 0.428/3.276 ms; Settings1.Read median/p95: 0.468/0.753 → 0.569/1.347 ms. This sample used less memory but had worse Read latency; it is not evidence of a general speedup. It compares the matched service fixture, **not** the new applications or installed RPMs.
+
+### 30-minute application soak (`eb63866`)
+
+[Passing job](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/job/152718181261) · [raw samples and captures](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/artifacts/16909705304) · [phase distributions](evidence/0.4/soak-eb63866.json). Five minutes idle, five minutes cycling the picker/PTY bursts/file refresh/process churn/workspaces, then twenty minutes with sampling and the apps still open. Sampling target 5 s; work takes additional time during activity. Reopened tree PSS 231,676 KiB. No unreadable process was reported within the measured tree.
+
+| Phase | Samples | Readable session PSS KiB median / p95 | Files CPU % median / p95 | Terminal CPU % median / p95 | Monitor CPU % median / p95 |
+|---|---:|---:|---:|---:|---:|
+| Idle | 60 | 232,715 / 233,219 | 0 / 0 | 0 / 0 | 0.80 / 1.20 |
+| Activity | 48 | 235,487 / 236,057 | 1.72 / 10.11 | 0.65 / 0.98 | 4.24 / 9.93 |
+| Post-activity | 240 | 237,141 / 237,625 | 0 / 0 | 0 / 0 | **7.37 / 10.77** |
+
+Post-activity per-app PSS median/p95 KiB: Files 20,479/20,479, Terminal 20,249/20,249, Monitor 19,337/19,817. File descriptor median/p95: Files 15/15 throughout; Terminal 13/13 idle, 14/15 active, 15/15 post-activity; Monitor 11/11 throughout. The fixture completed orderly teardown. This does **not** prove zero growth: the tree retained about 4.3 MiB more median PSS post-activity than initially idle. Monitor CPU was substantially higher after activity. Focus/visibility and workload history are not matched across these two phases; profile the visible monitor before making a power or efficiency claim. `0.00%` means no tick delta at the reporting resolution, not zero instructions executed.
