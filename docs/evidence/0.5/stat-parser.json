@@ -1,0 +1,16 @@
+{
+  "kind": "synthetic single proc/stat parse; no I/O, GTK or GPU",
+  "rustc": "rustc 1.88.0 (6b00bc388 2025-06-23)",
+  "iterations_per_pair": 100000,
+  "pairs": 25,
+  "baseline": {
+    "commit": "abde154e54942ac993c9fafd8228932660480b54",
+    "median_ns": 564.96,
+    "p95_ns": 607.9
+  },
+  "candidate": {
+    "commit": "4fd0866e1e1964657ed94cc218a3c6054b8a6d9c",
+    "median_ns": 281.83,
+    "p95_ns": 295.02
+  }
+}
