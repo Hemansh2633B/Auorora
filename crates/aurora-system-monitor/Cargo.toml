@@ -9,6 +9,6 @@ async-channel="2"
 futures-lite="2"
 aurora-ui={path="../aurora-ui"}
 gtk={package="gtk4",version="0.9"}
-rustix={version="1",features=["process","param","fs"]}
+rustix={version="1",features=["process","param","fs","time"]}
 [lints]
 workspace=true

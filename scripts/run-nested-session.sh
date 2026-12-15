@@ -40,7 +40,7 @@ cleanup(){
   # clipboard, terminal contents, authority files or sockets are copied.
   if [[ -n ${AURORA_PREVIEW_LOG_DIR:-} ]]; then
     mkdir -p -- "$AURORA_PREVIEW_LOG_DIR"
-    for f in compositor shell notifications portal portal-frontend; do
+    for f in compositor shell notifications portal portal-frontend services; do
       if [[ -f $work/$f.log ]]; then cp -- "$work/$f.log" "$AURORA_PREVIEW_LOG_DIR/$f.log"; fi
     done
   fi
@@ -91,6 +91,7 @@ fi
 start_shell(){
   GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }
+aurora_stage "$work" shell starting
 start_shell
 printf 'Aurora nested preview. Runtime and live logs: %s\nWAYLAND_DISPLAY=%q XDG_RUNTIME_DIR=%q weston-terminal\n' "$work" "$socket" "$work"
 # An independent shell failure must not take application clients with it.
@@ -99,11 +100,13 @@ for ((attempt=0; ;attempt++)); do
   rc=0
   wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
+  aurora_stage "$work" shell failed "pid=$shell exit=$rc"
   shell=
   if (( attempt >= 3 )); then
     echo "Shell stopped repeatedly; leaving the compositor running (see shell.log)" >&2
     rc=0; wait "$comp" || rc=$?; comp=; exit "$rc"
   fi
+  aurora_stage "$work" shell restarting "attempt=$((attempt+2))"
   sleep .3
   start_shell
 done

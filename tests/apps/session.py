@@ -237,10 +237,22 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     starts = []
     marker = home / "pty-result"
 
-    def start(binary, ready, *argv):
+    def start(binary, ready, *argv, profile=False):
         frame = ImageGrab.grab().convert("RGB")
         start = time.monotonic()
-        proc = sp.Popen([bin_dir / ("aurora-" + binary), *argv], env=env, cwd=home)
+        # Profile the final, controlled short session only. No trace I/O in
+        # either treatment of the long baseline/candidate comparison.
+        err = (
+            cleanup.enter_context((root / "monitor-stderr").open("w"))
+            if profile
+            else None
+        )
+        proc = sp.Popen(
+            [bin_dir / ("aurora-" + binary), *argv],
+            env=dict(env, AURORA_MONITOR_PROFILE="1") if profile else env,
+            cwd=home,
+            stderr=err,
+        )
         cleanup.callback(stop, proc)
         apps[binary] = proc
 
@@ -461,7 +473,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             close(binary)
             time.sleep(0.15)
     for binary, ready, argv in launches:
-        start(binary, ready, *argv)
+        start(
+            binary,
+            ready,
+            *argv,
+            profile=args.seconds == 0 and binary == "system-monitor",
+        )
 
     def snapshot(phase):
         data = {k: sample(p.pid) for k, p in apps.items()}
@@ -588,6 +605,25 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         )
     for p in apps.values():
         stop(p)
+    trace = root / "monitor-stderr"
+    if args.seconds == 0:
+        import re
+
+        stages = [
+            dict(end_mono_ns=int(t), stage=k, thread_cpu_ns=int(n))
+            for t, k, n in re.findall(
+                r"^aurora-stage (\d+) (enumeration|sort|chart|table) (\d+)$",
+                trace.read_text(),
+                re.M,
+            )
+        ]
+        assert {r["stage"] for r in stages} == {
+            "enumeration",
+            "sort",
+            "chart",
+            "table",
+        }, "incomplete Monitor stage trace"
+        (out / "monitor-stages.json").write_text(json.dumps(stages))
     supervisor.terminate()
     assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
     (out / "measurements.json").write_text(

@@ -33,17 +33,28 @@ while time.monotonic() < end:
     time.sleep(0.05)
 else:
     raise AssertionError(state)
+from PIL import ImageGrab
+
+root = ImageGrab.grab(xdisplay=os.environ["DISPLAY"])
+(out / "geometry.json").write_text(
+    json.dumps(dict(root=root.size, host=box, areas=areas))
+)
 frame, colors = observe(areas, box)
 frame.save(out / "host-frame.png")
-trace = sp.run(
-    [xd, "key", "--clearmodifiers", "Super_L+F10"],
-    check=True,
-    capture_output=True,
-    text=True,
-    env=dict(os.environ, DEBUG="1"),
-    timeout=4,
-)
-(out / "synthetic-chord.txt").write_text(trace.stderr + trace.stdout)
+if out.name == "xtest":
+    from panel_chord import panel_chord
+
+    panel_chord()
+else:
+    trace = sp.run(
+        [xd, "key", "--clearmodifiers", "Super_L+F10"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=dict(os.environ, DEBUG="1"),
+        timeout=4,
+    )
+    (out / "synthetic-chord.txt").write_text(trace.stderr + trace.stdout)
 end = time.monotonic() + 3
 while time.monotonic() < end:
     state = sp.check_output(info, text=True, timeout=12)

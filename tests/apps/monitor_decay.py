@@ -29,6 +29,7 @@ def run(pid, output, choose, click, key, wait, named):
         # the unmodified default refresh rate; report resolution and sample n.
         time.sleep(0.5)
         a = point()
+        begin = a[0]
         data = [[], []]
         for _ in range(4):
             time.sleep(2)
@@ -36,7 +37,12 @@ def run(pid, output, choose, click, key, wait, named):
             for i, series in enumerate(data, 1):
                 series.append(100 * (b[i] - a[i]) / (hz * (b[0] - a[0])))
             a = b
-        return {"process_pct": bounds(data[0]), "main_thread_pct": bounds(data[1])}
+        return {
+            "start_mono_s": begin,
+            "end_mono_s": a[0],
+            "process_pct": bounds(data[0]),
+            "main_thread_pct": bounds(data[1]),
+        }
 
     report = {"as_left_by_workload": phase()}
     choose("system monitor")

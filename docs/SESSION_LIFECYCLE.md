@@ -19,3 +19,5 @@ The **native** supervisor preserves the original login `XDG_RUNTIME_DIR` for use
 ## 0.5 development
 
 See [0.5 recovery boundaries](SESSION_RECOVERY.md) for input gating, connector event coalescing and actual scanout restoration.
+
+Supervised portal and notification startup writes private `services.log` transitions. `starting` precedes acquisition, `ready` names a tested method (backend Settings.Read or notification GetServerInformation); it does not certify unrelated interfaces. An existing login owner is retained, never replaced. Notification restart is limited to four attempts, recording PID/exit status; a clean owned-daemon exit stops retries. Settings1 and document grants are activation-driven, not background children to keep respawning. Clipboard windows and other user-closed apps are not restarted. A `NameHasNoOwner` response alone says neither “crashed” nor “ready”. The installed fixture separately tests public portal reads, a real chooser request and daemon loss/reconnection. The test exec domain excludes optional host dconf writers; reading defaults is not evidence of a successful persistent GSettings write.

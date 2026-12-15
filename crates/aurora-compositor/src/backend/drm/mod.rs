@@ -46,6 +46,21 @@ struct Events {
     card_error: Option<String>,
     fault: Option<String>,
 }
+/// Kernel completions on this FD identify a CRTC, not our Head instance.
+/// Never reuse a CRTC in scan() while a buffer on its old queue is pending.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScanStep {
+    NotDue,
+    Drain,
+    Discover,
+}
+fn scan_step(deadline: Option<Instant>, now: Instant, pending: bool) -> ScanStep {
+    match deadline {
+        Some(d) if d <= now && pending => ScanStep::Drain,
+        Some(d) if d <= now => ScanStep::Discover,
+        _ => ScanStep::NotDue,
+    }
+}
 /// Shared policy for a live card reporting an error during rendering,
 /// submission or completion. Never retry a failed preview as the new desktop.
 #[derive(Default)]
@@ -391,8 +406,18 @@ pub fn run(config: Config) -> NativeResult<()> {
                     }
                     state.display_presented();
                 }
-                if rescan {
-                    g.scan(&mut state)?;
+                let now = Instant::now();
+                let step = scan_step(
+                    e.scan_at,
+                    now,
+                    g.heads.values().any(|h| h.gate.wait(now).is_some()),
+                );
+                if step == ScanStep::Discover && !e.reopen {
+                    e.scan_at = None;
+                    if let Err(err) = g.scan(&mut state) {
+                        recovery.fault(&mut state, &format_args!("connector rescan: {err}"))?;
+                        e.reopen = true;
+                    }
                 }
                 if state.dirty {
                     state.flush_layout();
@@ -409,6 +434,8 @@ pub fn run(config: Config) -> NativeResult<()> {
                     }
                     let result = if h.gate.wait(Instant::now()) == Some(std::time::Duration::ZERO) {
                         Err("page flip timed out".into())
+                    } else if step == ScanStep::Drain {
+                        continue; // dirty bits survive; watchdog still applies
                     } else {
                         h.render(&mut g.renderer, &state, &cursor)
                     };
@@ -424,11 +451,10 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
-        if rescan {
-            e.scan_at = None;
-        }
+        // Once due, wait for a flip or its watchdog, not a zero-timeout spin.
         let scan_wait = e
             .scan_at
+            .filter(|_| !rescan)
             .map(|t| t.saturating_duration_since(Instant::now()));
         let retry = e.reopen || state.displays.recreate;
         drop(e);
@@ -476,6 +502,19 @@ pub fn run(config: Config) -> NativeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::Recovery;
+    #[test]
+    fn hotplug_drains_before_reassigning_crtc() {
+        use super::{scan_step, FrameGate, Instant, ScanStep::*};
+        let now = Instant::now();
+        let mut old = FrameGate::default();
+        old.queued(now);
+        assert_eq!(scan_step(None, now, true), NotDue);
+        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Drain);
+        old.invalidate();
+        assert!(!old.start());
+        old.complete(); // dispatched against OLD queue
+        assert_eq!(scan_step(Some(now), now, old.wait(now).is_some()), Discover);
+    }
     #[test]
     fn presentation_errors_revert_before_retry_and_fail_closed_on_restore() {
         let mut recovery = Recovery::default();

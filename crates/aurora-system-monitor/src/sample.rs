@@ -167,6 +167,7 @@ pub fn collect(old: Prior) -> Sample {
         });
     let mut processes = vec![];
     if let Ok(entries) = fs::read_dir("/proc") {
+        let _measure = super::profile::Scope::new("enumeration");
         for pid in entries
             .flatten()
             .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())

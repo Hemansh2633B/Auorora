@@ -163,20 +163,21 @@ jobs:
         shell: bash
         run: |
           dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo
-          install -m644 tests/services/replay-panel.py tests/apps/host_frame.py /tmp/
+          install -m644 tests/services/{replay-panel,panel_chord}.py tests/apps/host_frame.py /tmp/
           install -m755 tests/services/xvfb-host.sh /tmp/
           install -d -o aurora-test -m700 /tmp/installed-review
-          for variant in default matched calibrated; do
+          for variant in default matched calibrated xtest; do
             dir=/tmp/installed-review/$variant
             install -d -o aurora-test -m700 "$dir"
             opts=(); driver=(/usr/bin/python3 /tmp/installed-preview.py)
             if [[ $variant != default ]]; then opts=(-s '-screen 0 1280x800x24 -noreset -nolisten tcp'); fi
-            if [[ $variant == calibrated ]]; then driver=(/tmp/xvfb-host.sh); fi
+            if [[ $variant == calibrated || $variant == xtest ]]; then driver=(/tmp/xvfb-host.sh); fi
             runuser -u aurora-test -- xvfb-run -a "${opts[@]}" env AURORA_REVIEW_DIR="$dir" AURORA_TEST_DOMAIN=/tmp/exec-domain AURORA_REPLAY_PROBE=1 AURORA_GTK_SHELL=1 "${driver[@]}" >"/tmp/$variant.log" 2>&1 || tail -c 1200 "/tmp/$variant.log"
-            detail=$(cat "$dir"/{probe.json,synthetic-chord.txt,host-before.txt,host-after.txt} 2>/dev/null | head -c 3400) || :
+            detail=$(cat "$dir"/{geometry.json,probe.json,synthetic-chord.txt,host-before.txt,host-after.txt} 2>/dev/null | head -c 3400) || :
             echo "::notice title=RPM replay $variant::${detail//$'\n'/'%0A'}"
           done
       - name: Installed GTK shell accessibility and restart
+        if: ${{ !inputs.replay_run }}
         shell: bash
         run: |
           dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo

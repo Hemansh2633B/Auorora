@@ -13,3 +13,5 @@ After a successful **Keep** reply, the GTK editor atomically replaces `$XDG_STAT
 The editor disables repeat submissions while awaiting the preview sequence. **Keep** stays disabled until the compositor emits `presented SEQUENCE` on the editor's private channel; **Revert** is available immediately. A delayed event for another sequence cannot enable Keep. The compositor still checks its own deadline, focus, sequence and target state on every confirmation. If a virtual restoration itself fails, it diagnoses the failure, refuses a `reverted` reply and stops the session.
 
 `tests/nested/display_settings.py` drives the real two-output editor and observes `wl_output.scale`, editor death and timeout. It also checks that repeated Revert never creates a layout record, then checks the exact scales and primary saved by Keep. Its microsecond samples measure the compositor's request-to-nested-frame path, not physical scanout.
+
+[Future card-scoped KMS owner](KMS_CARD_OWNER_DESIGN.md): proposed resource lifetimes, device-wide test/commit and failure semantics. No hardware functionality is enabled by this design.

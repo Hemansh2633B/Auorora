@@ -82,6 +82,7 @@ impl Table {
         });
     }
     fn draw(&self, processes: Vec<Proc>) {
+        let _measure = profile::Scope::new("table");
         let list = &self.list;
         let rows = &self.rows;
         let key = list.selected_row().and_then(|r| {
@@ -134,6 +135,7 @@ impl Table {
     }
 }
 fn matching(source: &[Proc], q: &str, uid: Option<u32>, order: Option<u32>) -> Vec<Proc> {
+    let _measure = profile::Scope::new("sort");
     let mut selected: Vec<_> = source
         .iter()
         .filter(|p| {

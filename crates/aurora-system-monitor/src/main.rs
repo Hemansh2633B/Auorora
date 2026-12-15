@@ -1,3 +1,4 @@
+mod profile;
 mod sample;
 mod table;
 use gtk::{gio, glib, prelude::*};
@@ -33,6 +34,7 @@ fn window(app: &gtk::Application) {
     let history = Rc::new(RefCell::new(VecDeque::<[Option<f64>; 4]>::new()));
     let h = history.clone();
     graph.set_draw_func(move |_, cr, w, height| {
+        let _measure = profile::Scope::new("chart");
         let h = h.borrow();
         for (i, (r, g, b)) in [
             (0.20, 0.55, 0.95),

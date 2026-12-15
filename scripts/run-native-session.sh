@@ -70,6 +70,7 @@ for ((i=0;i<4;i++)); do
   GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
+  aurora_stage "$logs" shell failed "pid=$shell exit=$rc"
   shell=; sleep .4
 done
 echo 'Shell restart limit reached; retaining native clients' >&2

@@ -33,7 +33,6 @@ def run(bin_dir, out, env, supervisor, wait, named, sample, descendants, key, st
         for binary, label in [
             ("aurora-settings", "Aurora Settings"),
             ("aurora-clipboard", "Clipboard history"),
-            ("aurora-system-monitor", "Aurora System Monitor"),
         ]:
             child = sp.Popen([bin_dir / binary], env=env)
             clients.append(child)
@@ -49,6 +48,7 @@ def run(bin_dir, out, env, supervisor, wait, named, sample, descendants, key, st
             for name in (
                 "org.aurora.Terminal",
                 "org.aurora.Files",
+                "org.aurora.SystemMonitor",
                 "org.freedesktop.Notifications",
                 "org.freedesktop.portal.Desktop",
                 "org.freedesktop.impl.portal.desktop.aurora",
