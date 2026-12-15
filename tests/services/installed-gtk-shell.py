@@ -5,17 +5,34 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import time
+from gi.repository import GLib
 import pyatspi
 from shell_review import run
 
 
 def wait(f, what, timeout=15):
     end = time.monotonic() + timeout
+    context = GLib.MainContext.default()
     while time.monotonic() < end:
+        # Apply queued AT-SPI focus/state changes before consulting the cache.
+        for _ in range(32):
+            if not context.iteration(False):
+                break
         if value := f():
             return value
         time.sleep(0.05)
-    raise TimeoutError(what)
+    # Synthetic private login: expose whether Xvfb focus, toolkit focus, or
+    # the layer mode transition was missing, without dumping the AT tree.
+    focused = node(lambda n: n.getState().contains(pyatspi.STATE_FOCUSED))
+    host = sp.run(
+        ["/usr/bin/xdotool", "getwindowfocus", "getwindowname"],
+        capture_output=True,
+        text=True,
+        timeout=3,
+    )
+    raise TimeoutError(
+        f"{what}: host={host.stdout.strip()!r}; focused role={focused.getRoleName() if focused else None!r}"
+    )
 
 
 def node(pred):

@@ -83,7 +83,7 @@ struct Head {
     bg: gtk::Window,
     spaces: gtk::ComboBoxText,
     apps: gtk::Button,
-    listening: std::cell::Cell<bool>,
+    listening: Rc<std::cell::Cell<bool>>,
     title: gtk::Label,
     clock: gtk::Label,
     network: gtk::Label,
@@ -228,6 +228,16 @@ impl Shell {
                 glib::Propagation::Proceed
             }
         });
+        let listening = Rc::new(std::cell::Cell::new(false));
+        let requested = listening.clone();
+        let button = apps.downgrade();
+        panel.connect_is_active_notify(move |w| {
+            if w.is_active() && requested.get() {
+                if let Some(button) = button.upgrade() {
+                    button.grab_focus();
+                }
+            }
+        });
         panel.add_controller(keys);
         panel.present();
         Head {
@@ -236,7 +246,7 @@ impl Shell {
             bg,
             spaces,
             apps,
-            listening: Default::default(),
+            listening,
             title,
             clock,
             network,
@@ -286,12 +296,18 @@ impl Shell {
             });
             let focus = state.panel_keyboard == Some(id);
             if h.listening.replace(focus) != focus {
+                eprintln!(
+                    "GTK panel keyboard mode {} for output {id}",
+                    if focus { "on" } else { "off" }
+                );
                 h.panel.set_keyboard_mode(if focus {
                     KeyboardMode::Exclusive
                 } else {
                     KeyboardMode::None
                 });
+                h.panel.queue_draw(); // commit updated layer interactivity even on a static desktop
                 if focus {
+                    h.panel.set_focus_visible(true);
                     h.apps.grab_focus();
                 }
             }
