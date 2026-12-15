@@ -178,18 +178,18 @@ fn window(app: &gtk::Application) {
         });
     }
     let table = table::Table::new(list, rows, search, order, mine);
-    let running = Rc::new(Cell::new(true));
-    let alive = running.clone();
-    w.connect_destroy(move |_| alive.set(false));
-    let weak = w.downgrade();
-    glib::spawn_future_local(async move {
+    let sampler = glib::spawn_future_local(async move {
         let mut prior = Prior::default();
-        while running.get() && weak.upgrade().is_some() {
+        loop {
             if !pause.is_active() {
                 let prev = std::mem::take(&mut prior);
                 let Ok(s) = gio::spawn_blocking(move || sample::collect(prev)).await else {
                     break;
                 };
+                if pause.is_active() {
+                    prior = Prior::default();
+                    continue;
+                }
                 prior = s.prior;
                 summary.set_text(&s.summary);
                 cores.set_text(&s.cores);
@@ -202,10 +202,13 @@ fn window(app: &gtk::Application) {
                 }
                 graph.queue_draw();
                 table.replace(s.processes);
+            } else {
+                prior = Prior::default();
             }
             glib::timeout_future(Duration::from_secs(interval.value_as_int() as u64)).await;
         }
     });
+    w.connect_destroy(move |_| sampler.abort());
     w.present();
 }
 fn main() -> glib::ExitCode {

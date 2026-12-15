@@ -53,6 +53,12 @@ def summarize(d):
                     "pss_kib": bounds(s["apps"][app]["pss_kib"] for s in ss),
                     "fds": bounds(s["apps"][app]["fds"] for s in ss),
                 }
+        monitor = "system-monitor"
+        if len(ss) > 1 and all("ui_ticks" in s["apps"][monitor] for s in ss):
+            times = [(a["apps"][monitor], b["apps"][monitor],
+                      (b["time"] - a["time"]) * d["ticks_per_second"]) for a,b in zip(ss,ss[1:])]
+            row[monitor]["main_thread_cpu_pct"] = bounds(100*(b["ui_ticks"]-a["ui_ticks"])/t for a,b,t in times)
+            row[monitor]["threads"] = bounds(s["apps"][monitor]["threads"] for s in ss)
     return result
 
 

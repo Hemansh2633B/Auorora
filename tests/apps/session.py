@@ -424,6 +424,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
 
     def snapshot(phase):
         data = {k: sample(p.pid) for k, p in apps.items()}
+        monitor_pid = apps["system-monitor"].pid
+        stat = Path(f"/proc/{monitor_pid}/task/{monitor_pid}/stat").read_text().rsplit(")", 1)[1].split()
+        data["system-monitor"]["ui_ticks"] = int(stat[11]) + int(stat[12])
+        data["system-monitor"]["threads"] = int(stat[17])
         total = 0
         components = {}
         missing = []
