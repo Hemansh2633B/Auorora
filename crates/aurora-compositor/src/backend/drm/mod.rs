@@ -247,6 +247,9 @@ pub fn run(config: Config) -> NativeResult<()> {
                                     format!("{}: connector discovery failed: {err}", p.display());
                                 tracing::warn!(%reason);
                                 drop(src);
+                                if state.displays.changing_scanout() {
+                                    break;
+                                }
                                 continue;
                             }
                             if !ready && gpu.heads.is_empty() {
@@ -285,19 +288,28 @@ pub fn run(config: Config) -> NativeResult<()> {
                         Err(err) => {
                             reason = format!("{}: {err}", p.display());
                             tracing::warn!(%reason,"GPU acquisition failed");
+                            if state.displays.changing_scanout() {
+                                break;
+                            }
                         }
                     }
                 }
                 if card.is_none() {
-                    if !ready || had_candidate {
+                    let restore = state.revert_display();
+                    if restore {
+                        tracing::warn!(%reason,"preview acquisition failed; requesting previous working scanouts");
+                        e.reopen = true;
+                    }
+                    if !restore && (!ready || had_candidate) {
                         return Err(reason.into());
                     }
-                    state.revert_display();
-                    let gone = state.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
-                    for id in gone {
-                        state.withdraw(id);
+                    if !restore {
+                        let gone = state.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+                        for id in gone {
+                            state.withdraw(id);
+                        }
+                        tracing::warn!(%reason,"waiting for device add");
                     }
-                    tracing::warn!(%reason,"waiting for device add");
                 }
             }
         }

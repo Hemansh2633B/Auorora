@@ -244,6 +244,13 @@ impl Gpu {
             })();
             if let Err(e) = result {
                 tracing::warn!(connector=%p.name,%e,"cannot enable output");
+                if s.displays.changing_scanout() {
+                    return Err(format!(
+                        "{}: failed to prepare preview/restore scanout: {e}",
+                        p.name
+                    )
+                    .into());
+                }
                 let stale = s
                     .topology
                     .iter()

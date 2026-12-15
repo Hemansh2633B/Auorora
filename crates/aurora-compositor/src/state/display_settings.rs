@@ -63,6 +63,10 @@ impl Displays {
         self.generation = self.generation.wrapping_add(1);
         self.listed = None;
     }
+    #[cfg(feature = "native")]
+    pub fn changing_scanout(&self) -> bool {
+        self.preview.is_some() || self.restoring.is_some()
+    }
     pub fn wait(&self) -> Option<Duration> {
         self.preview
             .as_ref()
@@ -658,6 +662,66 @@ mod tests {
         );
         s.display_command("list2");
         assert_eq!(s.display_command(&batch).as_deref(), Some("stale"));
+    }
+    #[test]
+    fn disable_restore_and_hotplug_allocate_new_instances() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.outputs.virtual_pair = true;
+        let mut s = AppState::new(
+            d.handle(),
+            cfg,
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        let first = s.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+        for n in 1..=8 {
+            let inventory = s.display_command("list2").unwrap();
+            let gen = inventory.split_whitespace().nth(1).unwrap();
+            let batch=format!("batch {gen} aurora-0\naurora-0 1 400x600@60000 1 0 0 Normal\naurora-1 0 400x600@60000 1 400 0 Normal");
+            assert_eq!(s.display_command(&batch), Some(format!("preview {n}")));
+            assert_eq!(s.monitors.len(), 1);
+            s.host_focus(false);
+            assert!(s.displays.preview.is_none());
+            assert_eq!(s.monitors.len(), 2);
+            let ids = s.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
+            assert_eq!(first[0], ids[0]);
+            assert!(ids[1].0 >= first[1].0 + n);
+            s.host_focus(true);
+        }
+    }
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_batch_fails_before_recreation_and_restoration_is_verified() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.outputs.virtual_pair = true;
+        let mut s = AppState::new(
+            d.handle(),
+            cfg,
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        s.native = true;
+        let inventory = s.display_command("list2").unwrap();
+        let gen = inventory.split_whitespace().nth(1).unwrap();
+        let batch=format!("batch {gen} aurora-0\naurora-0 1 400x600@60000 1 0 0 Normal\naurora-1 1 400x600@60000 1 400 0 Normal");
+        assert!(s
+            .display_command(&batch)
+            .unwrap()
+            .starts_with("unsupported:"));
+        assert!(!s.displays.recreate && s.displays.preview.is_none());
+        s.displays.restoring = Some(s.scanout_snapshot());
+        assert!(s.check_restoration().is_ok());
+        let id = s.topology.iter().last().unwrap().0;
+        s.withdraw(id);
+        assert!(s.check_restoration().unwrap_err().contains("aurora-1"));
+        s.displays.modes.remove("aurora-1");
+        assert!(s.check_restoration().is_ok());
     }
     #[test]
     fn preview_faults_without_a_device_or_clock_sleep() {
