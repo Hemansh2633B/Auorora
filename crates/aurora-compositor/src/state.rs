@@ -151,6 +151,72 @@ impl AppState {
     pub fn valid_workspace(&self, id: aurora_core::workspace::WorkspaceId) -> bool {
         self.windows.workspace(id).is_ok()
     }
+    pub(crate) fn task_summary(&self, output: OutputId) -> (usize, String, String) {
+        let mut mapped = self.windows.tasks_on(output);
+        let Some(id) = mapped.next() else {
+            return (0, String::new(), String::new());
+        };
+        let (title, app) = self.task_text(id);
+        (1 + mapped.count(), title, app)
+    }
+    pub(crate) fn task_rows(
+        &self,
+        out: OutputId,
+    ) -> impl Iterator<Item = (u64, String, String)> + '_ {
+        self.windows.tasks_on(out).take(24).map(|id| {
+            let (title, app) = self.task_text(id);
+            (id.get(), title, app)
+        })
+    }
+    pub(crate) fn resolve_task(&self, out: OutputId, raw: u64) -> Option<WindowId> {
+        self.windows.tasks_on(out).find(|w| w.get() == raw)
+    }
+    fn task_text(&self, id: WindowId) -> (String, String) {
+        use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
+        let scrub = |s: Option<&str>| {
+            s.unwrap_or("")
+                .chars()
+                .filter(|c| {
+                    !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                })
+                .take(40)
+                .collect()
+        };
+        with_states(self.roles[&id].top.wl_surface(), |s| {
+            let data = s
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .unwrap()
+                .lock()
+                .unwrap();
+            (scrub(data.title.as_deref()), scrub(data.app_id.as_deref()))
+        })
+    }
+    pub(crate) fn session_info(&self) -> String {
+        use std::fmt::Write;
+        let mut info = format!(
+            "backend={} enabled_outputs={} workspace={}",
+            if self.native { "drm" } else { "winit" },
+            self.topology.iter().count(),
+            self.active_workspace()
+        );
+        let _ = write!(info, " protocol=2 compositor={}", env!("CARGO_PKG_VERSION"));
+        for (id, m) in self.topology.iter().take(8) {
+            let name: String = m
+                .name
+                .chars()
+                .filter(|c| c.is_ascii_graphic())
+                .take(64)
+                .collect();
+            let b = m.bounds;
+            let _ = write!(
+                info,
+                "\noutput={} {} {}x{} at {},{} scale={} orientation={:?}",
+                id.0, name, b.width, b.height, b.x, b.y, m.scale, m.orientation
+            );
+        }
+        info
+    }
     pub fn active_workspace(&self) -> u8 {
         self.windows.active().0
     }

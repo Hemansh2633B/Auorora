@@ -2,6 +2,7 @@
 mod apps;
 mod paint;
 mod status;
+mod wallpaper;
 use aurora_core::config::{Config, ShellConfig};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
@@ -46,6 +47,13 @@ use wayland_client::{
     Connection, QueueHandle,
 };
 
+const SHORTCUTS: [(&str, &str); 4] = [
+    ("Files", "org.aurora.Files.desktop"),
+    ("Term", "org.aurora.Terminal.desktop"),
+    ("Stats", "org.aurora.SystemMonitor.desktop"),
+    ("Alerts", "aurora-notifications.desktop"),
+];
+const SHORTCUT_WIDTH: i32 = 50;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -77,7 +85,11 @@ struct Shell {
     palette: [u32; 4],
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
+    wallpaper: Option<gdk_pixbuf::Pixbuf>,
     workspace: u8,
+    tasks: HashMap<u64, String>,
+    running_tasks: Vec<(u64, String, String)>,
+    task_picker: bool,
     outputs: HashMap<String, u64>,
     launcher: u64,
     error: Option<String>,
@@ -151,11 +163,13 @@ fn session(
     ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     ctl.send(b"1 hello")?;
+    ctl.send(b"2 hello")?;
     ev.handle().insert_source(
         Generic::new(ctl.try_clone()?, Interest::READ, Mode::Level),
         |_, s, state| {
-            let mut buf = [0u8; 1024];
+            let mut buf = [0u8; 16385];
             match s.recv(&mut buf) {
+                Ok(n) if n == buf.len() => (),
                 Ok(n) => {
                     if let Ok(text) = std::str::from_utf8(&buf[..n]) {
                         state.receive(text)
@@ -182,14 +196,18 @@ fn session(
         ctl,
         palette: settings.chrome_palette(),
         font: paint::font(&settings.font_family),
+        wallpaper: wallpaper::load(),
         settings,
         workspace: 1,
+        tasks: HashMap::new(),
+        running_tasks: Vec::new(),
+        task_picker: false,
         outputs: HashMap::new(),
         launcher: 0,
         error: None,
         query: String::new(),
         selected: 0,
-        apps: vec![],
+        apps: apps::discover(),
         minute: 0,
         status: String::new(),
         children: vec![],
@@ -214,8 +232,45 @@ fn session(
 }
 impl Shell {
     fn receive(&mut self, msg: &str) {
-        let mut f = msg.split_whitespace();
-        if f.next() != Some("1") || f.next() != Some("state") {
+        let mut lines = msg.lines();
+        let mut f = lines.next().unwrap_or("").split_whitespace();
+        let mut tasks = HashMap::new();
+        let mut running_tasks = Vec::new();
+        for line in lines.take(32) {
+            if let Some(row) = line.strip_prefix("task\t") {
+                let mut p = row.splitn(3, '\t');
+                if let (Some(id), Some(title), Some(app)) =
+                    (p.next().and_then(|s| s.parse().ok()), p.next(), p.next())
+                {
+                    running_tasks.push((id, title.into(), app.into()));
+                }
+                continue;
+            }
+
+            let mut p = line.splitn(4, '\t');
+            if let (Some(out), Some(n), Some(title), Some(app)) = (
+                p.next().and_then(|s| s.parse().ok()),
+                p.next().and_then(|s| s.parse::<usize>().ok()),
+                p.next(),
+                p.next(),
+            ) {
+                if n > 0 {
+                    tasks.insert(
+                        out,
+                        format!("{n} · {}", if title.is_empty() { app } else { title }),
+                    );
+                }
+            }
+        }
+        if self.running_tasks != running_tasks {
+            self.running_tasks = running_tasks;
+            self.invalidate(Kind::Launcher)
+        }
+        if self.tasks != tasks {
+            self.tasks = tasks;
+            self.invalidate(Kind::Panel);
+        }
+        if !matches!(f.next(), Some("1" | "2")) || f.next() != Some("state") {
             return;
         }
         let Some(ws) = f.next().and_then(|v| v.parse::<u8>().ok()) else {
@@ -319,6 +374,9 @@ impl Shell {
             if !self.panes.iter().any(|p| p.kind == Kind::Launcher) {
                 self.error = None;
                 self.query.clear();
+                if std::mem::take(&mut self.task_picker) {
+                    self.query.push('@')
+                }
                 self.selected = 0;
                 self.apps = apps::discover();
                 self.create(qh, out, Kind::Launcher);
@@ -327,6 +385,18 @@ impl Shell {
     }
     fn filtered(&self) -> Vec<usize> {
         let q = self.query.to_lowercase();
+        if let Some(q) = q.strip_prefix('@') {
+            let q = q.trim();
+            return self
+                .running_tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, t, a))| {
+                    t.to_lowercase().contains(q) || a.to_lowercase().contains(q)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
         self.apps
             .iter()
             .enumerate()
@@ -376,7 +446,13 @@ impl Shell {
             let accent = self.settings.accent;
             match pane.kind {
                 Kind::Background => {
-                    c.fill(self.settings.background);
+                    if !self
+                        .wallpaper
+                        .as_ref()
+                        .is_some_and(|p| wallpaper::draw(p, &mut c, self.settings.background))
+                    {
+                        c.fill(self.settings.background);
+                    }
                 }
                 Kind::Panel => {
                     c.fill(panel);
@@ -415,6 +491,36 @@ impl Shell {
                             },
                         );
                     }
+                    if w >= 1100 {
+                        for (i, (label, entry)) in SHORTCUTS.iter().enumerate() {
+                            let x = BRAND + 9 * STEP + i as i32 * SHORTCUT_WIDTH;
+                            if self.apps.iter().any(|a| a.matches_entry(entry)) {
+                                c.text(x + 3, y, 14., label, fg);
+                            }
+                        }
+                    }
+                    if w >= 800 {
+                        if let Some(title) = self
+                            .output_state
+                            .info(&pane.out)
+                            .and_then(|v| v.name)
+                            .and_then(|s| self.outputs.get(&s))
+                            .and_then(|id| self.tasks.get(id))
+                        {
+                            let left = BRAND
+                                + 9 * STEP
+                                + 6
+                                + if w >= 1100 { 4 * SHORTCUT_WIDTH } else { 0 };
+                            let space = (w - 355 - left).max(0) / 13;
+                            c.text(
+                                left,
+                                y,
+                                15.,
+                                &title.chars().take(space as usize).collect::<String>(),
+                                fg,
+                            );
+                        }
+                    }
                     if !self.status.is_empty() && w >= 540 {
                         let (left, text) = if w >= 800 {
                             (w - 355, self.status.as_str())
@@ -440,13 +546,19 @@ impl Shell {
                         18,
                         15,
                         20.,
-                        self.error.as_deref().unwrap_or("Applications"),
+                        self.error
+                            .as_deref()
+                            .unwrap_or(if self.query.starts_with('@') {
+                                "Running windows"
+                            } else {
+                                "Applications · @ for windows"
+                            }),
                         fg,
                     );
                     c.tile(16, 47, w - 32, 34, hover);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
                     if results.is_empty() {
-                        c.text(24, 105, 16., "No matching applications", muted);
+                        c.text(24, 105, 16., "No matches", muted);
                     }
                     let start = self.selected.saturating_sub(4);
                     for (row, &idx) in results.iter().skip(start).take(5).enumerate() {
@@ -455,8 +567,29 @@ impl Shell {
                             c.tile(16, y, w - 32, 38, hover);
                             c.rect(16, y, 3, 38, accent);
                         }
-                        c.text(26, y + 1, 17., &self.apps[idx].name, fg);
-                        c.text(26, y + 20, 13., &self.apps[idx].description, muted);
+                        if self.query.starts_with('@') {
+                            let (id, title, app) = &self.running_tasks[idx];
+                            c.text(
+                                26,
+                                y + 1,
+                                17.,
+                                if title.is_empty() { app } else { title },
+                                fg,
+                            );
+                            c.text(
+                                26,
+                                y + 20,
+                                13.,
+                                &format!(
+                                    "{app} · workspace {} · output {} · #{id}",
+                                    self.workspace, self.launcher
+                                ),
+                                muted,
+                            );
+                        } else {
+                            c.text(26, y + 1, 17., &self.apps[idx].name, fg);
+                            c.text(26, y + 20, 13., &self.apps[idx].description, muted);
+                        }
                     }
                 }
             }
@@ -667,7 +800,14 @@ impl KeyboardHandler for Shell {
                 self.selected = 0;
             }
             Keysym::Return | Keysym::KP_Enter => {
-                if self.children.len() < 64 {
+                if self.query.starts_with('@') {
+                    if let Some(&i) = self.filtered().get(self.selected) {
+                        self.send(format!(
+                            "2 focus {} {}",
+                            self.launcher, self.running_tasks[i].0
+                        ));
+                    }
+                } else if self.children.len() < 64 {
                     if let Some(&i) = self.filtered().get(self.selected) {
                         match self.apps[i].launch() {
                             Ok(c) => {
@@ -735,7 +875,12 @@ impl PointerHandler for Shell {
                 && width >= 540
                 && x >= width - if width >= 800 { 355 } else { 182 }
                 && x < width - 90;
-            let target = if quick {
+            let start = paint::BRAND + 9 * paint::STEP;
+            let target = if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
+                -3 - (x - start) / SHORTCUT_WIDTH
+            } else if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
+                -2
+            } else if quick {
                 -1
             } else if x < paint::BRAND {
                 0
@@ -755,7 +900,22 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(-1) {
+                    if let Some(code @ -6..=-3) = hover {
+                        let entry = SHORTCUTS[(-3 - code) as usize].1;
+                        if self.children.len() < 64 {
+                            if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
+                                match app.launch() {
+                                    Ok(c) => self.children.push(c),
+                                    Err(e) => eprintln!("Aurora panel: cannot launch {entry}: {e}"),
+                                }
+                            }
+                        }
+                    } else if hover == Some(-2) {
+                        if let Some(i) = self.id(&out) {
+                            self.task_picker = true;
+                            self.send(format!("1 launcher {i}"));
+                        }
+                    } else if hover == Some(-1) {
                         if self.children.len() < 64 {
                             if let Ok(child) =
                                 std::process::Command::new(status::settings_program()).spawn()

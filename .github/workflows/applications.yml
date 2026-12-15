@@ -1,0 +1,68 @@
+name: Native application suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        seconds: [0, 1800]
+    name: Wayland suite (${{ matrix.seconds }}s)
+    concurrency:
+      group: apps-qualification-${{ github.ref }}-${{ matrix.seconds }}
+      # Do not discard a nearly completed soak when only its evidence changes.
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install compositor build dependencies
+        run: .github/scripts/app-dependencies.sh
+      - name: Install GTK4 layer-shell development library
+        run: .github/scripts/gtk4-layer-shell.sh
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+      - id: build
+        name: Build the suite and compositor
+        run: cargo build --workspace --no-default-features --locked
+      - name: Exercise applications and capture rendered windows
+        run: |
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --output "$RUNNER_TEMP/suite" --seconds ${{ matrix.seconds }} > /tmp/apps.log 2>&1; then
+            tail -100 /tmp/apps.log
+            detail=$(tail -c 3600 /tmp/apps.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
+          fi
+      - name: Summarize measured distributions
+        run: /usr/bin/python3 tests/apps/report.py "$RUNNER_TEMP/suite"
+      - name: Publish files visual review thumbnail
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"
+      - name: Publish terminal visual review thumbnail
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/terminal.png"
+      - name: Publish system-monitor visual review thumbnail
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        with:
+          name: native-applications-${{ matrix.seconds }}
+          path: ${{ runner.temp }}/suite/
+          if-no-files-found: error

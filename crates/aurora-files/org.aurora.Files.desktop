@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Aurora Files
+Comment=Browse folders and manage files
+Icon=system-file-manager
+Exec=aurora-files %U
+Terminal=false
+Categories=FileManager;System;
+Keywords=files;system-file-manager;
+MimeType=inode/directory;

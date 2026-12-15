@@ -1,5 +1,9 @@
 # 0.3.3 candidate checklist — not release sign-off
 
+## Additional 0.4 gates
+
+Require independent app RPMs, installed runtime checks, real document mount/grant/revocation, a rendered interaction per app, no orphaned PTY shell, stale-PID rejection, reverse/forward task focus, visual review, and complete [application soak artifacts](APPLICATION_TESTING.md). A green head build by itself does not qualify 0.4.
+
 1. On the candidate SHA, run all four workflows. Record run URLs, distribution/package versions and runner renderer. Require `cargo fmt --all -- --check`, locked workspace check, Clippy all targets `-D warnings`, tests, rustdoc `-D warnings`, both feature sets as in CI. Don't reuse a predecessor's green result as head evidence.
 2. On a disposable Linux session run `AURORA_TEST_QT=1 AURORA_TEST_X11=1 scripts/test-nested-compositor.sh` with pinned satellite on PATH. Inspect framebuffer and package artifacts. Require transient focus/restore, both INCR directions, interrupted requestor, surviving Wayland window, preview timeout/editor death and usable input afterwards. Record failures rather than broadening an allowlist.
 3. Run the private service fixtures from the services workflow and `scripts/test-settings.sh`; check denial, peer loss, concurrency and stale replies. Manually exercise real sandbox Open/Save and document permissions with an exported parent (deny/cancel, close parent mid-request, verify only selected documents granted). Do not enable capture to pass this gate.
@@ -11,3 +15,11 @@
 Still gating broader claims: satellite bounded streaming/deadlines, DnD peer loss and FD plateau, real polkit prompts and device turnover, sandbox grants, physical display rollback. Atomic multi-head edits are not implemented. Protected capture is a separate security review, not an undocumented fallback. Link evidence in the PR before promoting the candidate.
 
 8. Require **both** the full installed payload audit and installed-only preview step on the merge candidate. Confirm absolute-interpreter negative controls ran, source paths were absent, settings loaded, device and clipboard clients ran, X11 was authenticated, shell/Settings1 restarted, and the private runtime was removed.
+
+### 0.4 development evidence, not physical sign-off
+
+- [x] [Installed Fedora transaction and interpreter-restricted interactive suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49597562571/job/152731581615); separate [real document grant and revocation](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527169/job/152735075642).
+- [x] [Rendered application behavior, repeated launches and 30 minutes of resource samples](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711); screenshots inspected and [resource tails documented](PERFORMANCE.md).
+- [x] [Native build/tests/docs](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527007) and [paired compositor/services regression run](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807642).
+- [ ] Profile post-activity visible Monitor CPU on a representative installed system before claiming low power use.
+- [ ] Physical DRM/GPU, VT/logind, suspend/resume, input/output and removable-media tests; full assistive-technology review. No change to the staged login entry or a stable-release claim.

@@ -17,6 +17,7 @@ use std::{
 struct Subscription {
     peer: Option<PathBuf>,
     last: String,
+    v2: bool,
 }
 pub struct Control {
     socket: UnixDatagram,
@@ -51,6 +52,7 @@ impl Control {
             sub: Rc::new(RefCell::new(Subscription {
                 peer: None,
                 last: String::new(),
+                v2: false,
             })),
         };
         let sub = ctl.sub.clone();
@@ -83,14 +85,41 @@ impl Control {
                     let Ok(cmd) = std::str::from_utf8(&buf[..n]) else {
                         continue;
                     };
+                    if cmd == "2 info" {
+                        let info = state.session_info();
+                        let _ = sock.send_to(info.as_bytes(), peer);
+                        continue;
+                    }
                     let mut sub = sub.borrow_mut();
-                    if cmd == "1 hello" {
+                    if matches!(cmd, "1 hello" | "2 hello") {
+                        sub.v2 = cmd == "2 hello";
                         sub.peer = Some(peer.to_owned());
                         sub.last.clear();
                         state.launcher = None;
                         continue;
                     }
                     if sub.peer.as_deref() != Some(peer) {
+                        continue;
+                    }
+                    if let Some((out, raw)) = cmd
+                        .strip_prefix("2 focus ")
+                        .and_then(|s| s.split_once(' '))
+                        .and_then(|(o, w)| Some((OutputId(o.parse().ok()?), w.parse().ok()?)))
+                    {
+                        if sub.v2 && state.launcher == Some(out) {
+                            if let Some(id) = state.resolve_task(out, raw) {
+                                state.shortcut(Action::Activate(id), SERIAL_COUNTER.next_serial());
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(id) = cmd.strip_prefix("2 cycle ").and_then(|s| s.parse().ok()) {
+                        if sub.v2 && state.topology.iter().any(|(i, _)| i == OutputId(id)) {
+                            state.shortcut(
+                                Action::Task(true, Some(OutputId(id))),
+                                SERIAL_COUNTER.next_serial(),
+                            )
+                        }
                         continue;
                     }
                     if let Some(n) = cmd
@@ -125,7 +154,8 @@ impl Control {
             return;
         };
         let mut msg = format!(
-            "1 state {} {}",
+            "{} state {} {}",
+            if sub.v2 { 2 } else { 1 },
             state.active_workspace(),
             state.launcher.map_or(0, |i| i.0)
         );
@@ -137,6 +167,19 @@ impl Control {
                 " {}:{}:{}:{}:{}:{}:{}",
                 i.0, m.name, b.x, b.y, b.width, b.height, m.scale
             );
+        }
+        if sub.v2 {
+            use std::fmt::Write;
+            for (out, _) in state.topology.iter().take(8) {
+                let (count, title, app) = state.task_summary(out);
+                let _ = write!(msg, "\n{}\t{}\t{}\t{}", out.0, count, title, app);
+            }
+        }
+        if let Some(out) = state.launcher.filter(|_| sub.v2) {
+            use std::fmt::Write;
+            for (id, title, app) in state.task_rows(out) {
+                let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
+            }
         }
         if msg == sub.last {
             return;

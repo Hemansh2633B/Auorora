@@ -1,5 +1,9 @@
 # Aurora Security Model
 
+## Application surfaces
+
+Files caps directory/transfer state, never executes a filename as a shell command, and refuses to overwrite or follow source symlinks during copies. Trash and permanent deletion require user confirmation. FileManager1 can request local locations, not modifications. Terminal intentionally runs the user’s shell with normal user privileges; the emulator is not a sandbox and collects no input. Monitor reads no `cmdline` or environment and signals only revalidated same-UID pidfds. No new polkit rules, privileged service or compositor devices are exposed.
+
 ## 0.3 service boundaries
 
 The profile service accepts bounded proposals for a fixed user-owned path, not command strings. wl_data_device owners stream to fds; history is user-initiated, size-bounded and volatile unless explicitly persisted. X11 uses a separate authenticated server. The display settings child receives a private fd only from the compositor keyboard binding; mode previews roll back on timeout. Portal FileChooser accepts sensitive calls from the current unique frontend owner and requires a visible choice. No capture API, Wi-Fi password store, PIN log or privileged Aurora helper exists. The system bus and its authorization agents decide privileged requests. Treat arbitrary programs running unconfined under the same UID as trusted peers, not as securely sandboxed applications.
@@ -128,3 +132,5 @@ Logs should focus on component lifecycle, errors, protocol failures, timing, and
 - [ ] Dependencies and licenses are reviewed.
 - [ ] No secrets are committed.
 - [ ] Known critical/high-severity issues are resolved or explicitly documented with mitigation.
+
+Transfer staging and destination publication use a pinned destination directory and reject removal/replacement of the selected directory. No operation follows a symlink to copy or recursively erase its target. Process commands reject UID 0 and elevated effective UIDs as well as foreign, stale and special identities. File paths, window titles and process names are plain text, never Pango markup or shell fragments. The task picker receives only the active output/workspace's bounded live metadata, not application buffers.

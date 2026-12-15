@@ -47,15 +47,40 @@ def wait(message, check):
 wayland = os.environ.get('AURORA_TEST_NESTED_PORTAL') == '1'
 xdotool = '/usr/bin/xdotool'
 
+def accessibles():
+    # Fedora's pyatspi.findAllDescendants recursively iterates a NULL child
+    # when GTK destroys a dialog between GetChildCount and GetChildAtIndex.
+    # Examine the live tree, not a stale child array; bound work per poll.
+    pending = [pyatspi.Registry.getDesktop(0)]
+    visited = 0
+    while pending:
+        node = pending.pop()
+        if node is None:
+            continue
+        visited += 1
+        if visited > 8192:
+            raise AssertionError('synthetic accessibility tree exceeds test limit')
+        try:
+            yield node
+            for index in reversed(range(node.childCount)):
+                child = node.getChildAtIndex(index)
+                if child is not None:
+                    pending.append(child)
+        except (LookupError, RuntimeError):
+            continue  # this accessible was destroyed while being inspected
+
+
 def window(title="Open file"):
     if wayland:
-        found=[]
-        for app in pyatspi.Registry.getDesktop(0):
+        found = []
+        for node in accessibles():
             try:
-                found.extend(pyatspi.findAllDescendants(app,lambda n:n.name=='Aurora — '+title and
-                    n.getRole() in (pyatspi.ROLE_DIALOG,pyatspi.ROLE_FILE_CHOOSER,pyatspi.ROLE_FRAME) and
-                    n.getState().contains(pyatspi.STATE_SHOWING)))
-            except (LookupError,RuntimeError):pass
+                if (node.name == 'Aurora — ' + title and node.getRole() in
+                    (pyatspi.ROLE_DIALOG, pyatspi.ROLE_FILE_CHOOSER, pyatspi.ROLE_FRAME)
+                    and node.getState().contains(pyatspi.STATE_SHOWING)):
+                    found.append(node)
+            except (LookupError, RuntimeError):
+                continue
         return found
     proc = subprocess.run([xdotool, 'search', '--onlyvisible', '--name', '^Aurora — ' + title + '$'],
                           capture_output=True)
@@ -138,10 +163,9 @@ handle = request()
 # Drive keyboard location entry, then the chooser's affirmative action. Do not
 # assume GTK3 and GTK4 export identical screen coordinates for row labels.
 def visible_node(check):
-    for app in pyatspi.Registry.getDesktop(0):
+    for n in accessibles():
         try:
-            item = pyatspi.findDescendant(app, lambda n:n.getState().contains(pyatspi.STATE_SHOWING) and check(n))
-            if item: return item
+            if n.getState().contains(pyatspi.STATE_SHOWING) and check(n):return n
         except (RuntimeError, LookupError, NotImplementedError): pass
 wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
 subprocess.run([xdotool,'key','ctrl+l'],check=True)

@@ -1,0 +1,84 @@
+{
+  "seconds": 0,
+  "pty_15000_lines_producer_ms": 133.47,
+  "copy_bytes": 13631488,
+  "copy_interaction_ms": 69.71,
+  "apps": {
+    "files": {
+      "frame_ms": {
+        "n": 6,
+        "median": 95.7,
+        "p95": 239.62
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 141.51,
+        "p95": 282.43
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 24571.5,
+        "p95": 24607
+      },
+      "fds": {
+        "n": 6,
+        "median": 15.0,
+        "p95": 15
+      }
+    },
+    "system-monitor": {
+      "frame_ms": {
+        "n": 6,
+        "median": 93.25,
+        "p95": 98.36
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 95.67,
+        "p95": 291.57
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 22935.5,
+        "p95": 23012
+      },
+      "fds": {
+        "n": 6,
+        "median": 11.0,
+        "p95": 11
+      }
+    },
+    "terminal": {
+      "frame_ms": {
+        "n": 6,
+        "median": 97.92,
+        "p95": 183.74
+      },
+      "usable_ms": {
+        "n": 6,
+        "median": 112.35,
+        "p95": 252.18
+      },
+      "pss_kib": {
+        "n": 6,
+        "median": 23727.0,
+        "p95": 23759
+      },
+      "fds": {
+        "n": 6,
+        "median": 13.0,
+        "p95": 13
+      }
+    }
+  },
+  "phases": {
+    "reopened": {
+      "readable_session_pss_kib": {
+        "n": 1,
+        "median": 232821,
+        "p95": 232821
+      },
+      "max_unreadable": 0
+    }
+  }
+}

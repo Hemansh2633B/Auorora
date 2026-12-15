@@ -1,5 +1,13 @@
 # Start a nested desktop
 
+## 0.4 lifecycle
+
+The notifications supervisor waits for the exact child PID to own its bus name, logs attempts/exits, retains an existing owner, and caps attempts at four. TERM stops the worker and child. Set `AURORA_PREVIEW_LOG_DIR` to opt into retaining component logs outside the disposable runtime. User applications are not restarted on close. `aurora-session-info` probes the live compositor and bus without starting optional services.
+
+## Session wallpaper
+
+Starting a nested preview or native session picks one JPEG or PNG at random from the bundled `wallpapers/` collection (`/usr/share/aurora/wallpapers` in the Fedora base RPM). All outputs show that image, scaled to fill and cropped at the center without stretching. Resizing, changing workspace, or restarting the shell keeps the same choice. Starting a new session draws again; consecutive sessions can pick the same image. If no usable image is available, the shell paints the configured `shell.background` color.
+
 ## Experimental native startup
 
 `aurora-compositor --backend drm --diagnose` is read-only. For an actual modeset, leave the existing graphical desktop alone and start from an active local Linux VT using `scripts/run-native-session.sh --config examples/native.toml`. This is a different supervisor from Winit: it preserves the login runtime, acquires a seat, waits for its child's first completed scanout before starting the shell and does not set a host display. See [Fedora installation](FEDORA_INSTALLATION.md), [session lifecycle](SESSION_LIFECYCLE.md) and [hardware preconditions](HARDWARE_VALIDATION.md).

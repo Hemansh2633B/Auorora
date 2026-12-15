@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Aurora Terminal
+Comment=Open an interactive shell
+Icon=utilities-terminal
+Exec=aurora-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=terminal;utilities-terminal;

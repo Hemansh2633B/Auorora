@@ -1,0 +1,12 @@
+[package]
+name="aurora-terminal"
+version.workspace=true
+license.workspace=true
+edition.workspace=true
+rust-version.workspace=true
+[dependencies]
+aurora-ui={path="../aurora-ui"}
+gtk={package="gtk4",version="0.9"}
+vte4="0.8"
+[lints]
+workspace=true

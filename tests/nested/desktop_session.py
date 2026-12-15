@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 from statistics import median
-from PIL import ImageGrab
+from PIL import Image, ImageGrab
 from interaction import cpu, mouse, pss
 
 
@@ -16,6 +16,9 @@ def run(stack, work, binary, runtime, start, until, quiet):
     env = os.environ.copy()
     appdir = work / "data" / "applications"
     appdir.mkdir(parents=True, exist_ok=True)
+    # Hide host desktop entries, not the shared MIME database. GdkPixbuf
+    # uses it to identify the fixture PNG before selecting a decoder.
+    (appdir.parent / "mime").symlink_to("/usr/share/mime", target_is_directory=True)
     env.update(XDG_DATA_HOME=str(appdir.parent), XDG_DATA_DIRS=str(work / "no-apps"))
     marker = work / "launched"
     marker.unlink(missing_ok=True)
@@ -53,8 +56,13 @@ def run(stack, work, binary, runtime, start, until, quiet):
             env,
         )[0]
 
+    bg = (76, 46, 85)  # distinct from the configured solid fallback
+    wallpaper = work / "session wallpaper.png"
+    # A native-sized flat field gives exact RGB oracles independent of the
+    # image scaler’s interpolation and rounding at extreme magnifications.
+    Image.new("RGB", (1280, 800), bg).save(wallpaper)
+    env["AURORA_WALLPAPER"] = str(wallpaper)
     shell = shell_start()
-    bg = (24, 43, 55)
     panel = (21, 35, 45)
     accent = (133, 224, 189)
     red = (166, 53, 58)
@@ -69,10 +77,19 @@ def run(stack, work, binary, runtime, start, until, quiet):
     def key(k):
         mouse("key", "super+" + k)
 
-    def panels():
-        return px(3, 4) == panel and px(643, 4) == panel and px(643, 790) == bg
+    def has_panels(frame):
+        return frame.getpixel((3, 4)) == panel and frame.getpixel((643, 4)) == panel
 
-    wait("two shell panels and wallpaper", panels)
+    def panels():
+        frame = ImageGrab.grab().convert("RGB")
+        return has_panels(frame) and frame.getpixel((643, 790)) == bg
+
+    try:
+        wait("two shell panels and wallpaper", panels)
+    except TimeoutError as error:
+        frame = ImageGrab.grab().convert("RGB")
+        samples = [frame.getpixel(p) for p in ((3, 4), (643, 4), (643, 790))]
+        raise AssertionError(f"panel/panel/wallpaper RGB: {samples}, expected {[panel, panel, bg]}") from error
 
     startup = time.monotonic() - tstart
 
@@ -321,7 +338,20 @@ def run(stack, work, binary, runtime, start, until, quiet):
         ["scripts/run-nested-session.sh", "--config", config],
         os.environ.copy(),
     )
-    until("session script desktop", panels, session)
+    # Unlike the directly launched shell above, the public entry point picks
+    # real artwork. Observe the artwork on both outputs, not the fixture RGB.
+    def session_art():
+        frame = ImageGrab.grab().convert("RGB")
+        if not has_panels(frame):
+            return None
+        # Same relative patch on two equal-sized outputs, outside panel/cursor.
+        left = frame.crop((64, 300, 320, 500))
+        right = frame.crop((704, 300, 960, 500))
+        if left.getbbox() and left.getcolors(1) is None and left.tobytes() == right.tobytes():
+            return left.tobytes()
+        return None
+
+    chosen_art = until("session wallpaper on both outputs", session_art, session)
 
     def session_shell():
         children = (
@@ -337,7 +367,7 @@ def run(stack, work, binary, runtime, start, until, quiet):
     os.kill(child, signal.SIGTERM)
     until(
         "supervisor restarts shell",
-        lambda: session_shell() not in (None, child) and panels(),
+        lambda: session_shell() not in (None, child) and session_art() == chosen_art,
         session,
     )
     session.terminate()

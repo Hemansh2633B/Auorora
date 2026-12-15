@@ -513,57 +513,74 @@ pub fn watch_interactive(
     });
     let s = state.clone();
     let lost = state.clone();
-    let id = gio::bus_watch_name(
-        gio::BusType::System,
-        service.name(),
-        gio::BusNameWatcherFlags::NONE,
-        move |bus, _, owner| {
-            s.invalidate();
-            s.endpoint.replace(Some(Endpoint {
-                bus: bus.clone(),
-                owner: owner.into(),
-                cancel: gio::Cancellable::new(),
-            }));
-            let weak = Rc::downgrade(&s);
-            if matches!(service, Service::Bluetooth) {
-                if let (Some(ep), Some(prompt)) = (s.endpoint.borrow().clone(), s.prompt.clone()) {
-                    let refreshed = weak.clone();
-                    s.agent.replace(pairing::Agent::start(ep, prompt, move || {
-                        if let Some(s) = refreshed.upgrade() {
-                            s.schedule()
-                        }
-                    }));
-                }
-            }
-            let sub = bus.signal_subscribe(
-                Some(owner),
-                None,
-                None,
-                None,
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |_, _, _, iface, signal, _| {
-                    if matches!(
-                        (iface, signal),
-                        (PROPS, "PropertiesChanged")
-                            | (OM, "InterfacesAdded" | "InterfacesRemoved")
-                    ) {
-                        if let Some(s) = weak.upgrade() {
-                            s.schedule()
-                        }
+    // gio 0.20's vanished trampoline expects a non-null connection. GLib
+    // can pass NULL if opening the system bus failed. Acquire it first and
+    // explicitly publish the unavailable state rather than panicking in C.
+    let watcher = Rc::new(RefCell::new(None));
+    let acquired = watcher.clone();
+    let task = glib::spawn_future_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::System).await else {
+            lost.publish(Err(format!("{} unavailable", service.name())));
+            return;
+        };
+        let id = gio::bus_watch_name_on_connection(
+            &connection,
+            service.name(),
+            gio::BusNameWatcherFlags::NONE,
+            move |bus, _, owner| {
+                s.invalidate();
+                s.endpoint.replace(Some(Endpoint {
+                    bus: bus.clone(),
+                    owner: owner.into(),
+                    cancel: gio::Cancellable::new(),
+                }));
+                let weak = Rc::downgrade(&s);
+                if matches!(service, Service::Bluetooth) {
+                    if let (Some(ep), Some(prompt)) =
+                        (s.endpoint.borrow().clone(), s.prompt.clone())
+                    {
+                        let refreshed = weak.clone();
+                        s.agent.replace(pairing::Agent::start(ep, prompt, move || {
+                            if let Some(s) = refreshed.upgrade() {
+                                s.schedule()
+                            }
+                        }));
                     }
-                },
-            );
-            s.subscription.replace(Some((bus, sub)));
-            s.fetch();
-        },
-        move |_, _| {
-            lost.invalidate();
-            lost.publish(Err(format!("{} unavailable", service.name())))
-        },
-    );
+                }
+                let sub = bus.signal_subscribe(
+                    Some(owner),
+                    None,
+                    None,
+                    None,
+                    None,
+                    gio::DBusSignalFlags::NONE,
+                    move |_, _, _, iface, signal, _| {
+                        if matches!(
+                            (iface, signal),
+                            (PROPS, "PropertiesChanged")
+                                | (OM, "InterfacesAdded" | "InterfacesRemoved")
+                        ) {
+                            if let Some(s) = weak.upgrade() {
+                                s.schedule()
+                            }
+                        }
+                    },
+                );
+                s.subscription.replace(Some((bus, sub)));
+                s.fetch();
+            },
+            move |_, _| {
+                lost.invalidate();
+                lost.publish(Err(format!("{} unavailable", service.name())))
+            },
+        );
+        acquired.replace(Some(id));
+    });
     Watch(Some(Box::new(move || {
-        gio::bus_unwatch_name(id);
+        task.abort();
+        if let Some(id) = watcher.take() {
+            gio::bus_unwatch_name(id);
+        }
         state.invalidate()
     })))
 }

@@ -92,34 +92,46 @@ pub fn watch_snapshot(update: impl Fn(Option<Snapshot>) + 'static) -> ProfileWat
     let s = state.clone();
     let cb = update.clone();
     let lost = state.clone();
-    let id = gio::bus_watch_name(
-        gio::BusType::Session,
-        IFACE,
-        gio::BusNameWatcherFlags::AUTO_START,
-        move |bus, _, owner| {
-            s.borrow_mut().invalidate();
-            let subscription = s.clone();
-            let changed = cb.clone();
-            let sub = bus.signal_subscribe(
-                Some(owner),
-                Some(IFACE),
-                Some("Changed"),
-                Some(PATH),
-                None,
-                gio::DBusSignalFlags::NONE,
-                move |conn, sender, _, _, _, _| read(conn, sender, &subscription, &changed),
-            );
-            s.borrow_mut().signal = Some((bus.clone(), sub));
-            read(&bus, owner, &s, &cb)
-        },
-        move |_, _| {
-            lost.borrow_mut().invalidate();
-            update(None)
-        },
-    );
+    let watcher = Rc::new(RefCell::new(None));
+    let acquired = watcher.clone();
+    let task = gtk::glib::spawn_future_local(async move {
+        let Ok(connection) = gio::bus_get_future(gio::BusType::Session).await else {
+            update(None);
+            return;
+        };
+        let id = gio::bus_watch_name_on_connection(
+            &connection,
+            IFACE,
+            gio::BusNameWatcherFlags::AUTO_START,
+            move |bus, _, owner| {
+                s.borrow_mut().invalidate();
+                let subscription = s.clone();
+                let changed = cb.clone();
+                let sub = bus.signal_subscribe(
+                    Some(owner),
+                    Some(IFACE),
+                    Some("Changed"),
+                    Some(PATH),
+                    None,
+                    gio::DBusSignalFlags::NONE,
+                    move |conn, sender, _, _, _, _| read(conn, sender, &subscription, &changed),
+                );
+                s.borrow_mut().signal = Some((bus.clone(), sub));
+                read(&bus, owner, &s, &cb)
+            },
+            move |_, _| {
+                lost.borrow_mut().invalidate();
+                update(None)
+            },
+        );
+        acquired.replace(Some(id));
+    });
     ProfileWatch {
         stop: Some(Box::new(move || {
-            gio::bus_unwatch_name(id);
+            task.abort();
+            if let Some(id) = watcher.take() {
+                gio::bus_unwatch_name(id)
+            }
             state.borrow_mut().invalidate()
         })),
     }
@@ -246,4 +258,80 @@ impl Drop for Chrome {
         }
         gtk::style_context_remove_provider_for_display(&self.display, &self.css);
     }
+}
+
+/// One appearance subscription per process, shared by every application window.
+pub fn application(id: &str, flags: gio::ApplicationFlags) -> gtk::Application {
+    let app = gtk::Application::builder()
+        .application_id(id)
+        .flags(flags)
+        .build();
+    app.connect_startup(|app| {
+        let chrome = Chrome::install();
+        let watch = watch_profile(move |profile| {
+            if let (Some(c), Some(p)) = (&chrome, profile) {
+                c.configure(&p.shell)
+            }
+        });
+        let watch = RefCell::new(Some(watch));
+        app.connect_shutdown(move |_| {
+            watch.take();
+        });
+    });
+    app
+}
+pub fn app_window(
+    app: &gtk::Application,
+    title: &str,
+) -> (gtk::ApplicationWindow, gtk::Box, gtk::HeaderBar) {
+    let w = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title(title)
+        .default_width(900)
+        .default_height(600)
+        .build();
+    let header = gtk::HeaderBar::new();
+    w.set_titlebar(Some(&header));
+    w.add_css_class("aurora-chrome");
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    w.set_child(Some(&body));
+    (w, body, header)
+}
+pub fn action(
+    window: &gtk::ApplicationWindow,
+    name: &str,
+    keys: &[&str],
+    run: impl Fn() + 'static,
+) {
+    let a = gio::SimpleAction::new(name, None);
+    a.connect_activate(move |_, _| run());
+    window.add_action(&a);
+    if let Some(app) = window.application() {
+        app.set_accels_for_action(&format!("win.{name}"), keys);
+    }
+}
+
+/// Confirm a potentially destructive action. Labels are plain text; cancellation
+/// is the default even when a user presses Return as the dialog appears.
+pub async fn confirm(
+    parent: &gtk::ApplicationWindow,
+    title: &str,
+    detail: &str,
+    verb: &str,
+) -> bool {
+    let dialog = gtk::MessageDialog::builder()
+        .transient_for(parent)
+        .destroy_with_parent(true)
+        .modal(true)
+        .text(title)
+        .secondary_text(detail)
+        .build();
+    dialog.add_buttons(&[
+        ("Cancel", gtk::ResponseType::Cancel),
+        (verb, gtk::ResponseType::Ok),
+    ]);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let accepted = dialog.run_future().await == gtk::ResponseType::Ok;
+    dialog.destroy();
+    accepted
 }

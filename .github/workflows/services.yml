@@ -41,3 +41,13 @@ jobs:
             tail -c 3800 /tmp/audio | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+  document-grant:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y fuse3 xdg-desktop-portal python3-gi dbus-daemon
+          test -c /dev/fuse || sudo modprobe fuse
+          export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
+          dbus-run-session -- /usr/bin/python3 tests/services/document-grant.py

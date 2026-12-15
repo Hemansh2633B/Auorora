@@ -11,7 +11,7 @@ On Fedora 44, install the tools below using your normal package administration m
 
 ```sh
 dnf install git rust cargo gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config \
-  'pkgconfig(gtk4)' 'pkgconfig(gtk4-layer-shell-0)' 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
+  'pkgconfig(vte-2.91-gtk4)' 'pkgconfig(gtk4)' 'pkgconfig(gtk4-layer-shell-0)' 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
   'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libudev)' 'pkgconfig(libinput)' 'pkgconfig(libseat)'
 # As the normal build user, from a clean committed checkout:
 AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh
@@ -20,6 +20,18 @@ AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --witho
 ```
 
 The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon (including libxkbcommon-x11 for winit under X11), Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
+
+## Optional native applications (0.4 development)
+
+Build from a clean committed revision using the command above. The same build produces three independently installable application RPMs. For example, to install **only Terminal** from your own build on Fedora 44:
+
+```sh
+dnf install "$HOME"/rpmbuild-aurora/RPMS/*/aurora-desktop-terminal-0*.rpm
+# In a graphical user session, not as root:
+aurora-terminal
+```
+
+Substitute `files` or `system-monitor` for the other applications. These three RPMs do not require the Aurora compositor or a new login session. Use `rpm -qpR` on the matching files to inspect actual linked dependencies. GTK4 VTE is a Terminal dependency, not a Files, Monitor or base desktop requirement. Removing an app RPM removes its binary and desktop registration, not the user's files or settings. Installing Files does not make it the default handler. For installed compositor/bus diagnostics run `aurora-session-info` **inside** the Aurora session.
 
 ## Optional desktop packages (0.3 development)
 

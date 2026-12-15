@@ -1,5 +1,9 @@
 # Implementation status
 
+## 0.4 candidate
+
+Files, VTE Terminal, Linux System Monitor, private task summaries and live session diagnostics are implemented. [Application acceptance](APPLICATION_TESTING.md) tracks what was exercised. The [first suite native build and tests](https://github.com/Hemansh2633B/Auorora/actions/runs/49589492894) do not prove installed graphical parity or physical DRM.
+
 0.3.3 installs native Settings and removes transitional first-party Python from the package manifests. Installation, behavior, measurement, and physical qualification are separate gates: [migration evidence and remaining gates](MIGRATION_TEST_RESULTS.md).
 
 
@@ -200,3 +204,12 @@ Available sandbox context only: Linux x86_64, kernel `6.1.158`, two visible Inte
 ## Next recommended milestone
 
 Next, validate the Winit backend in a graphical host session with at least two real Wayland clients; exercise map/unmap, focus, Ctrl+Q, buffer lifetime, and socket teardown/restart. Then record actual memory/startup/CPU measurements under the documented methodology. Only then treat M1 as accepted and proceed toward more complete window policy.
+
+### 0.4 evidence by tier
+
+* **Unit / native build:** [eb63866 native checks](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807879). Includes no-overwrite tree copies, directory removal/replacement, stale PID rejection, local GIO enumeration and paginated reveal.
+* **Interactive source integration:** [eb63866 nested run](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/job/152718180247). Real copy, real VTE shell, monitor process action and keyboard focus; [measurements](PERFORMANCE.md) are scoped to this fixture.
+* **Document integration:** [da0edac VM](https://github.com/Hemansh2633B/Auorora/actions/runs/49592749551/job/152714564715) verified both the app-specific FUSE read and loss of that view after revocation.
+* **Installed / physical:** The Fedora gate is independent of all the above. No live VT switch, physical input hotplug, logind handoff, suspend, GPU reset, real removable-drive removal or physical monitor rollback is claimed by nested CI.
+
+The [30-minute application soak](https://github.com/Hemansh2633B/Auorora/actions/runs/49593807711/job/152718181261) and [complete Fedora 44 package/installed gate](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527219/job/152735075374) passed on the same production sources. [Unsigned 0.4 development RPMs](https://github.com/Hemansh2633B/Auorora/actions/runs/49598527219/artifacts/16909143555) include the three independent application packages. The higher visible Monitor CPU after simulated activity is an open performance finding, not a physical power measurement.

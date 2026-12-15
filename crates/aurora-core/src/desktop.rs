@@ -256,6 +256,19 @@ impl WindowManager {
             .map(|w| (w.id, w.geometry))
     }
 
+    /// Frontmost first, including windows occluded by monocle, but never
+    /// detached, unmapped, or on another workspace or output.
+    pub fn tasks_on(&self, output: OutputId) -> impl Iterator<Item = WindowId> + '_ {
+        self.windows
+            .iter()
+            .rev()
+            .filter(move |w| {
+                w.output == Some(output)
+                    && w.workspace == self.active
+                    && w.state == WindowState::Mapped
+            })
+            .map(|w| w.id)
+    }
     /// Update logical surface geometry without changing stacking order or focus.
     pub fn set_geometry(&mut self, id: WindowId, rect: Rect) -> Result<(), WindowError> {
         let index = self.index(id)?;
@@ -431,6 +444,29 @@ impl WindowManager {
         let i = self.index(id)?;
         self.windows[i].exception = !self.windows[i].exception;
         Ok(())
+    }
+    /// Cycle in stable workspace order, not the stacking order changed by
+    /// raise(). Detached outputs and destroyed or unmapped roles never qualify.
+    pub fn cycle_task(&mut self, out: OutputId, forward: bool) {
+        let ids: Vec<_> = self.spaces[&self.active]
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.get(*id).is_ok_and(|(s, _)| s == WindowState::Mapped)
+                    && self.output(*id) == Ok(Some(out))
+            })
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let next = self
+            .focused()
+            .and_then(|f| ids.iter().position(|i| *i == f))
+            .map_or(0, |i| {
+                (i + if forward { 1 } else { ids.len() - 1 }) % ids.len()
+            });
+        let _ = self.focus(ids[next]);
     }
     pub fn navigate(&mut self, forward: bool, reorder: bool) {
         let Some(id) = self.focused() else { return };
@@ -612,6 +648,26 @@ impl WindowManager {
 mod tests {
     use super::{Rect, WindowError, WindowManager, WindowState};
 
+    #[test]
+    fn task_cycle_is_output_scoped_and_skips_unmapped() {
+        use crate::output::OutputId;
+        let mut w = WindowManager::new(8);
+        let mut ids = vec![];
+        for o in [1, 2, 1, 1] {
+            let id = w.create_on(Rect::default(), Some(OutputId(o))).unwrap();
+            w.configure(id).unwrap();
+            w.map(id).unwrap();
+            ids.push(id)
+        }
+        w.unmap(ids[2]).unwrap();
+        w.cycle_task(OutputId(1), true);
+        assert_eq!(w.focused(), Some(ids[0]));
+        w.cycle_task(OutputId(1), false);
+        assert_eq!(w.focused(), Some(ids[3]));
+        w.close(ids[3]).unwrap();
+        w.cycle_task(OutputId(2), true);
+        assert_eq!(w.focused(), Some(ids[1]));
+    }
     #[test]
     fn floating_placement_cascades_and_clamps_to_output() {
         assert_eq!(

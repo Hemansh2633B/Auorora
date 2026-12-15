@@ -1,5 +1,9 @@
 # Aurora
 
+## 0.4 application suite · development
+
+[Aurora Files](docs/FILES.md), [Terminal](docs/TERMINAL.md), and [System Monitor](docs/SYSTEM_MONITOR.md) run as separate native GTK4 applications. Each has an optional Fedora package. Use Alt+Tab to cycle the active output’s workspace tasks and `aurora-session-info` for a passive login report. See the [application gates and current limits](docs/APPLICATION_TESTING.md). This is not a hardware-qualified release.
+
 ## 0.3.3 native desktop integration · development
 
 The optional Fedora Settings package now launches a Rust GTK4 client. The compositor, shell, Settings1, display editor, clipboard history, notification center, file chooser, status reader and Xwayland supervisor remain separate native executables. No production UI helper needs the old Python `ui-common` package. This is an implementation change, **not release sign-off**: see the [qualification matrix](docs/MIGRATION_TEST_RESULTS.md), [package inventory](docs/RUST_MIGRATION_AUDIT.md) and [interpreter policy](docs/PYTHON_RUNTIME_POLICY.md).
