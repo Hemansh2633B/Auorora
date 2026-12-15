@@ -54,7 +54,11 @@ impl State {
                 [id, count, title, app] => {
                     s.titles.insert(
                         id.parse().ok()?,
-                        format!("{count} · {}", if title.is_empty() { app } else { title }),
+                        if *count == "0" {
+                            String::new()
+                        } else {
+                            format!("{count} · {}", if title.is_empty() { app } else { title })
+                        },
                     );
                 }
                 _ => (),
@@ -140,6 +144,8 @@ impl Shell {
         panel.auto_exclusive_zone_enable();
         panel.set_default_height(self.config.shell.panel_height.into());
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        bar.set_margin_start(4);
+        bar.set_margin_end(4);
         panel.set_child(Some(&bar));
         let apps = gtk::Button::with_label("Applications");
         bar.append(&apps);
@@ -202,6 +208,8 @@ impl Shell {
         menu.set_popover(Some(&pop));
         bar.append(&menu);
         let network = gtk::Label::new(None);
+        network.set_tooltip_text(Some("Network availability reported by GIO"));
+        network.set_margin_end(4);
         bar.append(&network);
         let clock = gtk::Label::new(None);
         bar.append(&clock);
@@ -233,7 +241,7 @@ impl Shell {
     }
     fn network(&self) {
         let text = if self.network.is_network_available() {
-            "Network available"
+            "Online"
         } else {
             "Offline"
         };

@@ -25,7 +25,14 @@ def run(wait, named, node, key, type_text, supervisor, descendants, out):
     wait(lambda: node(lambda n: n.getState().contains(pyatspi.STATE_FOCUSED) and
                       n.name != 'Applications'), 'panel focus advances')
     key('Escape')
-    ImageGrab.grab().save(out / 'gtk-panels.png')
+    def visible_panels():
+        # AT-SPI publication can precede the first GTK frame. Each half must
+        # independently contain glyphs/controls, not just the compositor clear.
+        frame = ImageGrab.grab().convert('RGB')
+        w, _ = frame.size
+        return frame if all(frame.crop((x+4, 2, x+w//3, 31)).getcolors(4) is None
+                            for x in (0, w//2)) else None
+    wait(visible_panels, 'rendered panel pixels on both outputs').save(out / 'gtk-panels.png')
     key('Super_L+d')
     wait(lambda: node(lambda n: n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY) and n.getState().contains(pyatspi.STATE_FOCUSED)), 'launcher search has keyboard focus')
     type_text('Aurora Terminal')

@@ -22,6 +22,17 @@ pub(super) fn chooser(
     let w = layer(mon, title, Layer::Overlay, KeyboardMode::Exclusive);
     w.set_default_size(420, 320);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    body.set_margin_start(12);
+    body.set_margin_end(12);
+    body.set_margin_top(10);
+    body.set_margin_bottom(10);
+    let heading = gtk::Label::new(Some(&format!(
+        "{title} · {}",
+        mon.connector().unwrap_or_default()
+    )));
+    heading.set_xalign(0.);
+    heading.add_css_class("heading");
+    body.append(&heading);
     let search = gtk::SearchEntry::new();
     search.update_property(&[gtk::accessible::Property::Label(
         "Search applications and windows",
@@ -107,8 +118,21 @@ pub(super) fn chooser(
                 row.append(&im);
                 let label = gtk::Label::new(Some(name));
                 label.set_xalign(0.);
-                row.append(&label);
+
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                let content = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                content.append(&label);
+                row.append(&content);
+                row.set_margin_start(6);
+                row.set_margin_end(6);
+                row.set_margin_top(4);
+                row.set_margin_bottom(4);
                 if !detail.trim().is_empty() {
+                    let hint = gtk::Label::new(Some(detail.trim()));
+                    hint.add_css_class("dim-label");
+                    hint.set_xalign(0.);
+                    hint.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    content.append(&hint);
                     row.set_tooltip_text(Some(detail));
                 }
                 let item = gtk::ListBoxRow::new();
