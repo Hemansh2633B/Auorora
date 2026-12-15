@@ -22,6 +22,8 @@ struct Target {
 }
 struct Preview {
     targets: Vec<Target>,
+    was_custom: bool,
+    virtual_before: Option<Vec<aurora_core::output::HeadLayout>>,
     old_primary: String,
     before: Vec<Connector>,
     prior_scanout: Vec<Connector>,
@@ -50,6 +52,7 @@ pub(crate) struct Displays {
     listed: Option<String>,
     sequence: u64,
     generation: u64,
+    pub custom_canvas: bool,
 }
 impl Displays {
     pub fn setup(&mut self, handle: LoopHandle<'static, AppState>, name: &str) {
@@ -237,6 +240,10 @@ impl AppState {
         if cmd.starts_with("batch ") {
             return self.batch(cmd);
         }
+        // V1 scale previews cannot describe an already-custom virtual layout.
+        if self.displays.custom_canvas {
+            return Some("unsupported: use complete layout proposal".into());
+        }
         let parts = cmd.split_ascii_whitespace().collect::<Vec<_>>();
         let ["try", name, on, mode, scale, x, y, rotation] = parts.as_slice() else {
             return None;
@@ -279,6 +286,8 @@ impl AppState {
             return None;
         }
         let preview = Preview {
+            was_custom: self.displays.custom_canvas,
+            virtual_before: None,
             old_primary: self.config.outputs.primary_output.clone(),
             targets: vec![Target {
                 name: (*name).into(),
@@ -466,35 +475,14 @@ impl AppState {
         if generation != self.displays.generation {
             return Some("stale".into());
         }
-        if self.native {
-            for (name, modes) in &self.displays.modes {
-                inventory.insert(
-                    name.clone(),
-                    modes
-                        .iter()
-                        .map(|m| (m.size.w, m.size.h, m.refresh))
-                        .collect(),
-                );
-            }
-        } else {
-            for (id, m) in self.topology.iter() {
-                let current = self.monitors[&id].output.current_mode()?;
-                let t = targets.iter().find(|t| t.name == m.name)?;
-                if !t.enabled
-                    || t.position != (m.bounds.x, m.bounds.y)
-                    || t.rotation != m.orientation
-                    || t.mode != current
-                {
-                    return Some("unsupported: Winit previews scale and placement preference on a fixed canvas".into());
-                }
-                // Winit synthesizes pixel modes from the fixed host regions and the requested scale.
-                let (w, h) = (
-                    current.size.w / i32::from(m.scale) * i32::from(t.scale),
-                    current.size.h / i32::from(m.scale) * i32::from(t.scale),
-                );
-                heads.iter_mut().find(|p| p.name == m.name)?.mode = format!("{w}x{h}");
-                inventory.insert(m.name.clone(), vec![(w, h, current.refresh)]);
-            }
+        for (name, modes) in &self.displays.modes {
+            inventory.insert(
+                name.clone(),
+                modes
+                    .iter()
+                    .map(|m| (m.size.w, m.size.h, m.refresh))
+                    .collect(),
+            );
         }
         let proposal = match plan(
             generation,
@@ -511,7 +499,39 @@ impl AppState {
                 "unsupported: per-CRTC swapchains cannot commit a device-wide atomic batch".into(),
             );
         }
+        let mut layout = vec![];
+        for t in targets.iter().filter(|t| t.enabled) {
+            let bounds = proposal.bounds[&t.name];
+            if bounds.x + i32::try_from(bounds.width).ok()? > self.canvas.0
+                || bounds.y + i32::try_from(bounds.height).ok()? > self.canvas.1
+                || t.mode.size.w % i32::from(t.scale) != 0
+                || t.mode.size.h % i32::from(t.scale) != 0
+            {
+                return Some(
+                    "unsupported: virtual modes must fit the host canvas at an exact integer scale"
+                        .into(),
+                );
+            }
+            layout.push(aurora_core::output::HeadLayout {
+                name: t.name.clone(),
+                bounds,
+                scale: t.scale,
+                transform: t.rotation,
+            });
+        }
         let p = Preview {
+            was_custom: self.displays.custom_canvas,
+            virtual_before: Some(
+                self.topology
+                    .iter()
+                    .map(|(_, m)| aurora_core::output::HeadLayout {
+                        name: m.name.clone(),
+                        bounds: m.bounds,
+                        scale: m.scale,
+                        transform: m.orientation,
+                    })
+                    .collect(),
+            ),
             old_primary: self.config.outputs.primary_output.clone(),
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
@@ -522,6 +542,9 @@ impl AppState {
             deadline: Instant::now() + Duration::from_secs(15),
             presented: false,
         };
+        self.replace_virtual(&layout).ok()?;
+        self.displays.custom_canvas = true;
+        self.displays.invalidate();
         for h in heads {
             if h.name == self.config.outputs.primary_name {
                 self.config.outputs.scale = h.scale
@@ -530,7 +553,6 @@ impl AppState {
             }
         }
         self.config.outputs.primary_output = proposal.primary;
-        self.resize_output(self.canvas);
         self.displays.preview = Some(p);
         self.displays.listed = None;
         self.displays.sequence = self.displays.sequence.checked_add(1)?;
@@ -546,7 +568,7 @@ impl AppState {
                             && m.scale == t.scale
                             && m.orientation == t.rotation
                             && (m.bounds.x, m.bounds.y) == t.position
-                            && (!self.native
+                            && ((!self.native && p.virtual_before.is_none())
                                 || self.monitors.get(&id).and_then(|v| v.output.current_mode())
                                     == Some(t.mode))
                     },
@@ -569,12 +591,20 @@ impl AppState {
             return false;
         };
         self.config.outputs.primary_output = p.old_primary;
+        self.displays.custom_canvas = p.was_custom;
         self.config.native.outputs = p.before;
         self.config.outputs.scale = p.scale;
         self.config.outputs.secondary_scale = p.secondary;
         if self.native {
             self.displays.restoring = Some(p.prior_scanout);
             self.displays.recreate = true;
+        } else if let Some(before) = p.virtual_before {
+            if let Err(e) = self.replace_virtual(&before) {
+                tracing::error!(%e,"virtual restoration failed");
+                self.running
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            self.displays.invalidate();
         } else {
             self.resize_output(self.canvas);
         }
@@ -602,18 +632,18 @@ mod tests {
         .unwrap();
         let list = s.display_command("list2").unwrap();
         let gen = list.split_whitespace().nth(1).unwrap();
-        let batch=format!("batch {gen} aurora-1\naurora-0 1 400x600@60000 2 0 0 Normal\naurora-1 1 400x600@60000 3 400 0 Normal");
+        let batch=format!("batch {gen} aurora-1\naurora-0 1 400x600@60000 2 0 0 Normal\naurora-1 1 400x600@60000 4 400 0 Normal");
         let before = s.topology.iter().map(|(id, _)| id).collect::<Vec<_>>();
         assert_eq!(before.len(), 2);
         assert_ne!(
-            s.display_command(&batch.replace("3 400", "0 400"))
+            s.display_command(&batch.replace("4 400", "0 400"))
                 .as_deref(),
             Some("preview 1")
         );
         assert_eq!(s.config.outputs.scale, 1);
         assert!(s.displays.preview.is_none());
         assert_eq!(s.display_command(&batch).as_deref(), Some("preview 1"));
-        assert_eq!(s.config.outputs.secondary_scale, Some(3));
+        assert_eq!(s.config.outputs.secondary_scale, Some(4));
         assert!(s.display_command("keep 1").is_none());
         s.display_presented();
         assert!(s.displays.preview.as_ref().unwrap().presented);

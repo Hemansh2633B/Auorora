@@ -23,6 +23,9 @@ pub(super) fn chooser(
     w.set_default_size(420, 320);
     let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let search = gtk::SearchEntry::new();
+    search.update_property(&[gtk::accessible::Property::Label(
+        "Search applications and windows",
+    )]);
     search.set_placeholder_text(Some("Search applications or @windows"));
     body.append(&search);
     search.set_visible(!switch);
@@ -108,7 +111,13 @@ pub(super) fn chooser(
                 if !detail.trim().is_empty() {
                     row.set_tooltip_text(Some(detail));
                 }
-                list.append(&row);
+                let item = gtk::ListBoxRow::new();
+                item.set_child(Some(&row));
+                item.update_property(&[
+                    gtk::accessible::Property::Label(name),
+                    gtk::accessible::Property::Description(detail),
+                ]);
+                list.append(&item);
                 actions.push(action.clone());
                 if actions.len() == 128 {
                     break;

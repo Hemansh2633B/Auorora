@@ -194,15 +194,6 @@ impl Editor {
             }
             *self.outputs.borrow_mut() = rows;
             self.name.set_active(Some(0));
-            for w in [
-                self.x.upcast_ref::<gtk::Widget>(),
-                self.y.upcast_ref(),
-                self.on.upcast_ref(),
-                self.mode.upcast_ref(),
-                self.rotation.upcast_ref(),
-            ] {
-                w.set_sensitive(native)
-            }
             self.pending(None);
             self.note.set_text(if self.name.active().is_some() {
                 "Session-only preview. Unconfirmed changes revert after 15 seconds."

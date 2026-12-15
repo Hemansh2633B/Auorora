@@ -102,6 +102,13 @@ impl Monitor {
         }
     }
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeadLayout {
+    pub name: String,
+    pub bounds: Rect,
+    pub scale: u8,
+    pub transform: Orientation,
+}
 #[derive(Debug, Default)]
 pub struct Topology {
     next: u64,
@@ -137,6 +144,33 @@ pub fn valid_name(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
 }
 impl Topology {
+    /// Plan replacement in a fresh coordinate space: swapping two monitors must
+    /// not collide with either monitor's *old* rectangle. Never roll back `next`.
+    pub fn projected(&self, layout: &[HeadLayout]) -> Result<Self, OutputError> {
+        let mut staged = Self {
+            next: self.next,
+            ..Self::default()
+        };
+        for head in layout {
+            let old = self.iter().find(|(_, m)| m.name == head.name);
+            let id = staged.register(head.name.clone(), head.bounds, head.scale)?;
+            staged.orient(id, head.transform)?;
+            if let Some((prior, m)) = old {
+                let mut h = staged.items.remove(&id).unwrap();
+                h.pointer = (
+                    m.pointer.0.clamp(0., f64::from(h.bounds.width - 1)),
+                    m.pointer.1.clamp(0., f64::from(h.bounds.height - 1)),
+                );
+                staged.items.insert(prior, h);
+                staged.next -= 1;
+            }
+        }
+        staged.active = self
+            .active
+            .filter(|i| staged.items.contains_key(i))
+            .or_else(|| staged.items.keys().next().copied());
+        Ok(staged)
+    }
     pub fn iter(&self) -> impl Iterator<Item = (OutputId, &Monitor)> {
         self.items
             .iter()
