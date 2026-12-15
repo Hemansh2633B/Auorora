@@ -113,7 +113,7 @@ pub(super) fn run(config: Config) -> Result<(), Box<dyn Error>> {
                 previous = Some(counts);
             }
         }
-        control.update(&state);
+        control.update(&mut state);
         state.display_handle.flush_clients()?;
     }
 

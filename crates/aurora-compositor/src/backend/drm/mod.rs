@@ -345,7 +345,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 last_counts = Some(counts);
             }
         }
-        control.update(&state);
+        control.update(&mut state);
         state.display_handle.flush_clients()?;
         event_loop.dispatch(
             if retry {

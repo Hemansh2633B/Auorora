@@ -151,7 +151,7 @@ impl Control {
         )?;
         Ok(ctl)
     }
-    pub fn update(&self, state: &AppState) {
+    pub fn update(&self, state: &mut AppState) {
         let mut sub = self.sub.borrow_mut();
         let Some(peer) = sub.peer.as_ref() else {
             return;
@@ -195,6 +195,9 @@ impl Control {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
             Err(e) => {
                 tracing::debug!(%e,"shell unsubscribed");
+                state.visual_switcher = false;
+                state.switch_direction = None;
+                state.launcher = None;
                 sub.peer = None;
             }
         }

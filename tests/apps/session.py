@@ -10,6 +10,7 @@ from PIL import ImageChops, ImageGrab
 parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
+parser.add_argument("--shell-review", action="store_true")
 args = parser.parse_args()
 assert args.seconds in (0, 1800)
 out = args.output.resolve()
@@ -106,8 +107,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         GTK_A11Y="atspi",
         DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + t + "/nosystem",
     )
+    command = ["scripts/run-integrated-preview.sh"]
+    if args.shell_review:
+        env["AURORA_GTK_SHELL"] = "1"
+        command.extend(["--config", "examples/desktop.toml"])
     supervisor = sp.Popen(
-        ["scripts/run-integrated-preview.sh"], env=env, start_new_session=True
+        command, env=env, start_new_session=True
     )
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
@@ -162,6 +167,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         check=True,
         timeout=5,
     )
+    if args.shell_review:
+        import shell_review
+        shell_review.run(wait, named, node, key, type_text, supervisor, descendants, out)
+        supervisor.terminate()
+        assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
+        raise SystemExit(0)
     wait(
         lambda: any(
             Path("/proc", str(p), "comm").read_text().strip() == "aurora-shell"

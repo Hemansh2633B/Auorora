@@ -9,7 +9,6 @@ use std::{
     os::{fd::AsRawFd, unix::net::UnixDatagram},
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
 };
 type Task = (u64, String, String);
 #[derive(Default)]
@@ -79,6 +78,7 @@ struct Head {
     spaces: gtk::ComboBoxText,
     title: gtk::Label,
     clock: gtk::Label,
+    network: gtk::Label,
 }
 impl Drop for Head {
     fn drop(&mut self) {
@@ -95,6 +95,7 @@ struct Shell {
     popup: RefCell<Option<(u64, gtk::Window)>>,
     recent: RefCell<VecDeque<String>>,
     wallpaper: Option<gdk::Texture>,
+    network: gio::NetworkMonitor,
 }
 impl Shell {
     fn send(&self, text: &str) {
@@ -189,6 +190,8 @@ impl Shell {
         pop.set_child(Some(&links));
         menu.set_popover(Some(&pop));
         bar.append(&menu);
+        let network = gtk::Label::new(None);
+        bar.append(&network);
         let clock = gtk::Label::new(None);
         bar.append(&clock);
         panel.present();
@@ -199,6 +202,17 @@ impl Shell {
             spaces,
             title,
             clock,
+            network,
+        }
+    }
+    fn network(&self) {
+        let text = if self.network.is_network_available() {
+            "Network available"
+        } else {
+            "Offline"
+        };
+        for head in self.heads.borrow().values() {
+            head.network.set_text(text);
         }
     }
     fn clock(&self) {
@@ -252,6 +266,7 @@ impl Shell {
             }
         }
         drop(heads);
+        self.network();
         self.clock();
     }
 }
@@ -321,8 +336,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         popup: Default::default(),
         recent: Default::default(),
         wallpaper,
+        network: gio::NetworkMonitor::default(),
     });
     let s = shell.clone();
+    let net = Rc::downgrade(&shell);
+    shell.network.connect_network_changed(move |_, _| {
+        if let Some(s) = net.upgrade() {
+            s.network()
+        }
+    });
     monitors.connect_items_changed(move |_, _, _, _| s.sync(false));
     let s = shell.clone();
     glib::timeout_add_seconds_local(60, move || {
