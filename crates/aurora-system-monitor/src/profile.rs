@@ -25,11 +25,8 @@ impl Drop for Scope {
     fn drop(&mut self) {
         static RECORDS: AtomicU32 = AtomicU32::new(0);
         if let Some((stage, start)) = self.0 {
-            if RECORDS
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                    (n < 8192).then_some(n + 1)
-                })
-                .is_ok()
+            if RECORDS.load(Ordering::Relaxed) < 8192
+                && RECORDS.fetch_add(1, Ordering::Relaxed) < 8192
             {
                 let cpu = ns(ClockId::ThreadCPUTime).saturating_sub(start);
                 eprintln!("aurora-stage {} {stage} {cpu}", ns(ClockId::Monotonic));

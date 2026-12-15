@@ -9,6 +9,10 @@ on:
         description: 'Optional successful RPM build run ID in this repository (installed replay only)'
         type: string
         required: false
+      full_review:
+        description: 'Run current full graphical contract against replayed RPMs (requires matching interfaces)'
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -159,7 +163,7 @@ jobs:
           fi
           cat /tmp/preview.log
       - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
-        if: ${{ inputs.replay_run }}
+        if: ${{ inputs.replay_run && !inputs.full_review }}
         shell: bash
         run: |
           dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo
@@ -178,21 +182,23 @@ jobs:
             echo "::notice title=RPM replay $variant::${detail//$'\n'/'%0A'}"
           done
       - name: Installed GTK shell accessibility and restart
-        if: ${{ !inputs.replay_run }}
+        if: ${{ !inputs.replay_run || inputs.full_review }}
         shell: bash
         run: |
-          dnf install -y python3-pillow /usr/bin/setxkbmap /usr/bin/xmodmap /usr/bin/xdpyinfo
-          install -m755 tests/services/xvfb-host.sh /tmp/
-
-          install -m644 tests/apps/{shell_review,host_frame}.py tests/services/{installed-gtk-shell,panel_chord}.py /tmp/
-          install -d -o aurora-test -m700 /tmp/installed-review
+          dnf install -y python3-pillow
+          install -m644 tests/apps/{shell_review,host_frame,review}.py tests/services/{installed-gtk-shell,panel_chord}.py /tmp/
           cd /tmp
-          if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -noreset -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR=/tmp/installed-review AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /tmp/xvfb-host.sh >/tmp/gtk-shell.log 2>&1; then
-            cat /tmp/installed-review/host-{before,after}.txt | head -c 1500 | python3 -c 'import sys;print("::notice title=Xvfb fixture::"+sys.stdin.read().replace("\n","%0A"))'
-            tail -c 3800 /tmp/gtk-shell.log | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
-            exit 1
-          fi
-          cat /tmp/gtk-shell.log
+          for edge in top bottom; do
+            dir=/tmp/installed-review/$edge
+            install -d -o aurora-test -m700 /tmp/installed-review "$dir"
+            bottom=0; thumbnail=(); if [[ $edge == bottom ]]; then bottom=1; thumbnail=(--supplemental); fi
+            if ! runuser -u aurora-test -- xvfb-run -a -s '-screen 0 1280x800x24 -noreset -nolisten tcp' env AURORA_LAYER_TRACE=1 AURORA_REVIEW_DIR="$dir" AURORA_BOTTOM_REVIEW=$bottom AURORA_GTK_SHELL=1 AURORA_TEST_DOMAIN=/tmp/exec-domain /usr/bin/python3 installed-preview.py >"/tmp/gtk-$edge.log" 2>&1; then
+              tail -c 4200 "/tmp/gtk-$edge.log" | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+              exit 1
+            fi
+            cat "/tmp/gtk-$edge.log"
+            python3 review.py "$dir/gtk-panels.png" "${thumbnail[@]}"
+          done
       - name: Preserve installed host frames and metrics, including failed first frame
         if: always()
         uses: actions/upload-artifact@v4

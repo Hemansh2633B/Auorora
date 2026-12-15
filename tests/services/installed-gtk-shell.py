@@ -94,4 +94,5 @@ run(
     SimpleNamespace(pid=int(sys.argv[1])),
     descendants,
     Path(os.environ["AURORA_REVIEW_DIR"]),
+    bottom=os.environ.get("AURORA_BOTTOM_REVIEW") == "1",
 )

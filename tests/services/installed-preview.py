@@ -232,6 +232,11 @@ with tempfile.TemporaryDirectory(
     config.write_text(
         "[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n"
     )
+    if os.environ.get("AURORA_BOTTOM_REVIEW") == "1":
+        assert gtk_shell
+        with config.open("a") as f:
+            f.write('[shell]\npanel_edge="bottom"\ngtk_theme="HighContrast"\n')
+        env.update(GTK_THEME="HighContrast", GDK_DPI_SCALE="1.35")
     preview = sp.Popen(
         [*domain, "/usr/bin/aurora-integrated-preview", "--config", config],
         cwd=work,
@@ -344,8 +349,26 @@ with tempfile.TemporaryDirectory(
             "/org/freedesktop/Notifications",
             "org.freedesktop.Notifications.GetServerInformation",
         )
+        survivors = (
+            []
+            if probe
+            else [
+                require(busname, "/usr/bin/aurora-" + binary)
+                for busname, binary in [
+                    ("org.aurora.Terminal", "terminal"),
+                    ("org.aurora.Files", "files"),
+                    ("org.aurora.SystemMonitor", "system-monitor"),
+                ]
+            ]
+        )
         preview.terminate()
         assert preview.wait(timeout=20) == 143 and not list(run.iterdir())
+        end = time.monotonic() + 5
+        while any(executable(p) for p in survivors) and time.monotonic() < end:
+            time.sleep(0.05)
+        assert not any(
+            executable(p) for p in survivors
+        ), "application remained after private display shutdown"
         print(
             "Diagnostic RPM probe complete"
             if probe
