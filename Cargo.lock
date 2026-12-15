@@ -363,6 +363,7 @@ name = "aurora-gtk-shell"
 version = "0.5.0-dev.1"
 dependencies = [
  "aurora-core",
+ "aurora-shell-common",
  "aurora-ui",
  "gtk4",
  "gtk4-layer-shell",
@@ -408,11 +409,19 @@ version = "0.5.0-dev.1"
 dependencies = [
  "ab_glyph",
  "aurora-core",
+ "aurora-shell-common",
  "ctrlc",
  "font8x8",
  "gdk-pixbuf",
  "smithay-client-toolkit",
  "wayland-client",
+]
+
+[[package]]
+name = "aurora-shell-common"
+version = "0.5.0-dev.1"
+dependencies = [
+ "gdk-pixbuf",
 ]
 
 [[package]]

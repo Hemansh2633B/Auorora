@@ -1,0 +1,11 @@
+[package]
+name = "aurora-shell-common"
+description = "Session artwork and read-only status feed shared by the Aurora shell clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+gdk-pixbuf = "0.20"
+[lints]
+workspace = true

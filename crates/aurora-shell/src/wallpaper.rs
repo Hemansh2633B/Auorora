@@ -1,26 +1,7 @@
 //! Paint the session's chosen image onto a background layer, not into the compositor.
 use super::paint::Canvas;
+pub(super) use aurora_shell_common::wallpaper as load;
 use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
-use std::{env, path::PathBuf};
-
-pub(super) fn load() -> Option<Pixbuf> {
-    let path = PathBuf::from(env::var_os("AURORA_WALLPAPER")?);
-    if path.as_os_str().is_empty() {
-        return None;
-    }
-    let (_, width, height) = Pixbuf::file_info(&path)?;
-    if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > 100_000_000 {
-        return None;
-    }
-    match Pixbuf::from_file_at_scale(path, width.min(3840), height.min(3840), true) {
-        Ok(image) => Some(image.apply_embedded_orientation().unwrap_or(image)),
-        Err(e) => {
-            eprintln!("aurora-shell: wallpaper unavailable, using background color: {e}");
-            None
-        }
-    }
-}
-
 pub(super) fn draw(image: &Pixbuf, canvas: &mut Canvas<'_>, background: u32) -> bool {
     let (w, h) = (canvas.w, canvas.h);
     let Some(rgb) = Pixbuf::new(Colorspace::Rgb, false, 8, w, h) else {

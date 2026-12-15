@@ -104,6 +104,7 @@ struct Shell {
     recent: RefCell<VecDeque<String>>,
     wallpaper: Option<gdk::Texture>,
     network: gio::NetworkMonitor,
+    service_status: RefCell<String>,
 }
 impl Shell {
     fn send(&self, text: &str) {
@@ -208,7 +209,9 @@ impl Shell {
         menu.set_popover(Some(&pop));
         bar.append(&menu);
         let network = gtk::Label::new(None);
-        network.set_tooltip_text(Some("Network availability reported by GIO"));
+        network.set_tooltip_text(Some("Network, battery and volume when available"));
+        network.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        network.set_max_width_chars(22);
         network.set_margin_end(4);
         bar.append(&network);
         let clock = gtk::Label::new(None);
@@ -240,7 +243,10 @@ impl Shell {
         }
     }
     fn network(&self) {
-        let text = if self.network.is_network_available() {
+        let service = self.service_status.borrow();
+        let text = if !service.is_empty() && service.as_str() != "Settings" {
+            service.as_str()
+        } else if self.network.is_network_available() {
             "Online"
         } else {
             "Offline"
@@ -359,18 +365,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     let monitors = gdk::Display::default().ok_or("no display")?.monitors();
-    let wallpaper = std::env::var_os("AURORA_WALLPAPER")
-        .and_then(|p| {
-            gtk::gdk_pixbuf::Pixbuf::file_info(&p)
-                .and_then(|(_, w, h)| {
-                    (w > 0 && h > 0 && i64::from(w) * i64::from(h) <= 100_000_000).then_some((w, h))
-                })
-                .and_then(|(w, h)| {
-                    gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(p, w.min(3840), h.min(3840), true)
-                        .ok()
-                })
-        })
-        .map(|p| gdk::Texture::for_pixbuf(&p.apply_embedded_orientation().unwrap_or(p)));
+    let wallpaper = aurora_shell_common::wallpaper().map(|p| gdk::Texture::for_pixbuf(&p));
     let css = gtk::CssProvider::new();
     css.load_from_data(&format!(
         "window.wallpaper {{ background-color: #{:06x}; }}",
@@ -391,6 +386,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         recent: Default::default(),
         wallpaper,
         network: gio::NetworkMonitor::default(),
+        service_status: Default::default(),
     });
     let s = shell.clone();
     let net = Rc::downgrade(&shell);
@@ -431,6 +427,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     glib::timeout_add_seconds_local(60, move || {
         s.clock();
         glib::ControlFlow::Continue
+    });
+    let _status = aurora_shell_common::status::start().map(|(guard, mut feed)| {
+        let weak = Rc::downgrade(&shell);
+        glib::source::unix_fd_add_local(
+            feed.socket().as_raw_fd(),
+            glib::IOCondition::IN | glib::IOCondition::HUP,
+            move |_, _| {
+                let Some(s) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                match feed.receive() {
+                    Ok(Some(text)) => {
+                        s.service_status.replace(text);
+                        s.network();
+                    }
+                    Ok(None) => (),
+                    Err(_) => {
+                        s.service_status.take();
+                        s.network();
+                        return glib::ControlFlow::Break;
+                    }
+                }
+                glib::ControlFlow::Continue
+            },
+        );
+        guard
     });
     let main = glib::MainLoop::new(None, false);
     for sig in [2, 15] {

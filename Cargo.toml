@@ -4,6 +4,7 @@ resolver = "2"
 default-members = ["crates/aurora-core", "crates/aurora-compositor", "crates/aurora-shell"]
 members = [
     "crates/aurora-gtk-shell",
+    "crates/aurora-shell-common",
     "crates/aurora-files",
     "crates/aurora-terminal",
     "crates/aurora-system-monitor",
