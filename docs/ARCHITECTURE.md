@@ -366,3 +366,5 @@ Only create a crate when a real responsibility or dependency boundary exists. Do
 ## 0.5 development
 
 The [staged GTK shell](GTK4_SHELL.md) is a separate Wayland client, not a compositor dependency. [Display proposals](MULTI_OUTPUT_TRANSACTIONS.md) remain on the private editor fd; shell task commands do not confer modeset authority.
+
+`aurora-shell-common` contains only bounded wallpaper decoding and the optional read-only status stream. Both the SCTK fallback and GTK client use it; it has no compositor control, seat access or window-management state. The compositor retains the private output/task IDs and handles validation. The display editor uses a different inherited socket and a pidfd watch, not the public shell subscriber path.

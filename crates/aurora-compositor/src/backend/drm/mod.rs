@@ -46,6 +46,38 @@ struct Events {
     card_error: Option<String>,
     fault: Option<String>,
 }
+/// Shared policy for a live card reporting an error during rendering,
+/// submission or completion. Never retry a failed preview as the new desktop.
+#[derive(Default)]
+struct Recovery {
+    rebuilt: bool,
+}
+impl Recovery {
+    fn reopen(
+        &mut self,
+        rolled_back: bool,
+        restoring: bool,
+        reason: &dyn std::fmt::Display,
+    ) -> NativeResult<()> {
+        if rolled_back {
+            tracing::warn!(%reason,"presentation failed; restoring previous scanouts");
+        } else if restoring {
+            return Err(format!("failed to present restored scanout: {reason}").into());
+        } else if self.rebuilt {
+            return Err(
+                format!("presentation still failing after renderer recreation: {reason}").into(),
+            );
+        } else {
+            self.rebuilt = true;
+            tracing::warn!(%reason,"rebuilding DRM/EGL resources");
+        }
+        Ok(())
+    }
+    fn fault(&mut self, state: &mut AppState, reason: &dyn std::fmt::Display) -> NativeResult<()> {
+        let rolled_back = state.revert_display();
+        self.reopen(rolled_back, state.displays.restoring.is_some(), reason)
+    }
+}
 pub fn run(config: Config) -> NativeResult<()> {
     let(session,notifier)=LibSeatSession::new().map_err(|e|format!("libseat acquisition failed: {e}; start from an active local VT under logind or an authorized seatd session"))?;
     let seat = session.seat();
@@ -187,7 +219,7 @@ pub fn run(config: Config) -> NativeResult<()> {
     })?;
     let mut card: Option<gpu::Gpu> = None;
     let mut ready = false;
-    let mut retried = false;
+    let mut recovery = Recovery::default();
     let measure = std::env::var_os("AURORA_RESOURCE_TRACE").is_some();
     let mut last_counts = None;
     while state.running.load(Ordering::Relaxed) {
@@ -204,11 +236,9 @@ pub fn run(config: Config) -> NativeResult<()> {
         if let Some(reason) = e.card_error.take() {
             if !session.is_active() || e.reopen {
                 tracing::debug!(%reason,"discarded event from retiring card");
-            } else if retried {
-                return Err(reason.into());
             } else {
-                tracing::warn!(%reason,"recreating DRM device");
-                retried = true;
+                recovery.fault(&mut state, &reason)?;
+                state.displays.recreate = false;
                 e.reopen = true;
             }
         }
@@ -343,19 +373,17 @@ pub fn run(config: Config) -> NativeResult<()> {
                 for (c, meta) in std::mem::take(&mut e.flips) {
                     if let Some(h) = g.heads.get_mut(&c) {
                         if let Err(err) = h.finish(started.elapsed(), meta) {
-                            if state.revert_display() {
-                                e.reopen = true;
-                                break;
-                            }
-                            return Err(err);
+                            recovery.fault(&mut state, &err)?;
+                            e.reopen = true;
+                            break;
                         }
                     }
                 }
-                if !g.heads.is_empty() && g.heads.values().all(|h| h.last_flip.is_some()) {
-                    if !state.displays.recreate
-                        && !e.reopen
-                        && state.displays.restoring.take().is_some()
-                    {
+                if !e.reopen
+                    && !g.heads.is_empty()
+                    && g.heads.values().all(|h| h.last_flip.is_some())
+                {
+                    if !state.displays.recreate && state.displays.restoring.take().is_some() {
                         tracing::info!(
                             outputs = g.heads.len(),
                             "surviving restored scanouts presented"
@@ -376,25 +404,16 @@ pub fn run(config: Config) -> NativeResult<()> {
                     state.dirty = false;
                 }
                 for h in g.heads.values_mut() {
+                    if e.reopen {
+                        break;
+                    }
                     let result = if h.gate.wait(Instant::now()) == Some(std::time::Duration::ZERO) {
                         Err("page flip timed out".into())
                     } else {
                         h.render(&mut g.renderer, &state, &cursor)
                     };
                     if let Err(err) = result {
-                        if state.revert_display() {
-                            e.reopen = true;
-                            break;
-                        }
-                        if retried {
-                            return Err(format!(
-                                "{}: presentation still failing after renderer recreation: {err}",
-                                h.name
-                            )
-                            .into());
-                        }
-                        tracing::warn!(output=%h.name,%err,"rebuilding DRM/EGL resources");
-                        retried = true;
+                        recovery.fault(&mut state, &format_args!("{}: {err}", h.name))?;
                         e.reopen = true;
                         break;
                     }
@@ -452,4 +471,26 @@ pub fn run(config: Config) -> NativeResult<()> {
     drop(card);
     input.suspend();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Recovery;
+    #[test]
+    fn presentation_errors_revert_before_retry_and_fail_closed_on_restore() {
+        let mut recovery = Recovery::default();
+        recovery
+            .reopen(true, true, &"injected queue rejection during preview")
+            .unwrap();
+        assert!(!recovery.rebuilt);
+        assert!(recovery
+            .reopen(false, true, &"injected restored frame failure")
+            .is_err());
+        recovery
+            .reopen(false, false, &"injected GBM buffer failure")
+            .unwrap();
+        assert!(recovery
+            .reopen(false, false, &"injected flip timeout on replacement")
+            .is_err());
+    }
 }
