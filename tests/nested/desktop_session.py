@@ -16,6 +16,9 @@ def run(stack, work, binary, runtime, start, until, quiet):
     env = os.environ.copy()
     appdir = work / "data" / "applications"
     appdir.mkdir(parents=True, exist_ok=True)
+    # Hide host desktop entries, not the shared MIME database. GdkPixbuf
+    # uses it to identify the fixture PNG before selecting a decoder.
+    (appdir.parent / "mime").symlink_to("/usr/share/mime", target_is_directory=True)
     env.update(XDG_DATA_HOME=str(appdir.parent), XDG_DATA_DIRS=str(work / "no-apps"))
     marker = work / "launched"
     marker.unlink(missing_ok=True)
@@ -81,7 +84,12 @@ def run(stack, work, binary, runtime, start, until, quiet):
         frame = ImageGrab.grab().convert("RGB")
         return has_panels(frame) and frame.getpixel((643, 790)) == bg
 
-    wait("two shell panels and wallpaper", panels)
+    try:
+        wait("two shell panels and wallpaper", panels)
+    except TimeoutError as error:
+        frame = ImageGrab.grab().convert("RGB")
+        samples = [frame.getpixel(p) for p in ((3, 4), (643, 4), (643, 790))]
+        raise AssertionError(f"panel/panel/wallpaper RGB: {samples}, expected {[panel, panel, bg]}") from error
 
     startup = time.monotonic() - tstart
 
