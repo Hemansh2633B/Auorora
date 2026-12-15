@@ -81,7 +81,7 @@ def summarize(directory, rc):
                 for row in f:
                     cols=row.split()
                     if len(cols)!=5 or not cols[3].isdigit(): continue
-                    name='shell' if cols[1]=='aurora-shell' else 'compositor'
+                    name='shell' if cols[1] in ('aurora-shell', 'aurora-gtk-shell') else 'compositor'
                     values=resources.setdefault(name,{'samples':0,'max_pss_kib':0,'max_cpu_pct':None})
                     values['samples']+=1
                     values['max_pss_kib']=max(values['max_pss_kib'],int(cols[3]))
@@ -89,6 +89,33 @@ def summarize(directory, rc):
         report['sampled_resources']=resources
     return report
 
+def annotate(report, observed):
+    """Overlay only structured operator observations; never rewrite automated checks."""
+    if not isinstance(observed,dict) or set(observed)-{'checks','visible_dimensions','seat_provider'}:
+        raise ValueError('unexpected observation fields')
+    checks=observed.get('checks',{})
+    allowed=set(report['checks'])-{'startup','shutdown'}
+    if not isinstance(checks,dict) or set(checks)-allowed or any(v not in ('PASS','FAIL','NOT RUN','NOT AVAILABLE') for v in checks.values()):
+        raise ValueError('invalid manual outcome or attempt to replace an automatic check')
+    dimensions=observed.get('visible_dimensions',{})
+    if not isinstance(dimensions,dict) or len(dimensions)>8: raise ValueError('invalid visible dimensions')
+    names=set(report.get('observed_enabled_modes',{}))
+    for connector, size in dimensions.items():
+        if connector not in names or not isinstance(size,list) or len(size)!=2 or not all(type(v) is int and 0<v<=16384 for v in size):
+            raise ValueError('expected observed width and height for an enabled connector')
+    provider=observed.get('seat_provider','unknown')
+    if provider not in ('logind','seatd','builtin','unknown'): raise ValueError('unrecognized seat provider')
+    return dict(report,manual_observations={'checks':checks,'visible_dimensions':dimensions,'seat_provider':provider})
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--directory',type=Path,default=Path('.'));parser.add_argument('--exit-code',type=int)
-    args=parser.parse_args();print(json.dumps(summarize(args.directory,args.exit_code),indent=2))
+    parser.add_argument('--annotate',type=Path,nargs=2,metavar=('REPORT','OBSERVATIONS'))
+    args=parser.parse_args()
+    try:
+        if args.annotate:
+            base, observations=args.annotate
+            if base.stat().st_size>2*1024*1024 or observations.stat().st_size>8192:raise ValueError('report or observations exceed input limit')
+            data=annotate(json.loads(base.read_text()),json.loads(observations.read_text()))
+        else:data=summarize(args.directory,args.exit_code)
+        print(json.dumps(data,indent=2))
+    except (ValueError,OSError,KeyError) as e:parser.exit(1,f'report error: {e}\n')

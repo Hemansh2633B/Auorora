@@ -18,8 +18,8 @@ while os.getppid() == supervisor:
     for child in children:
         p = root / child
         try:
-            name = p.joinpath('comm').read_text().strip()
-            if int(child) != compositor and name != 'aurora-shell':
+            name = p.joinpath('exe').readlink().name
+            if int(child) != compositor and name not in ('aurora-shell','aurora-gtk-shell'):
                 continue
             now = time.monotonic()
             fields = p.joinpath('stat').read_text().rsplit(')', 1)[1].split()

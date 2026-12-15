@@ -102,6 +102,8 @@ pub fn run(config: Config) -> NativeResult<()> {
             UdevEvent::Removed { device_id } => {
                 e.cards.remove(&device_id);
                 if e.selected == Some(device_id) {
+                    state.displays.invalidate();
+                    state.revert_display();
                     e.card_removed = true;
                     e.reopen = true
                 }
@@ -173,6 +175,8 @@ pub fn run(config: Config) -> NativeResult<()> {
                 };
                 if !ok {
                     e.fault = Some("libinput failed to acquire devices on activation".into());
+                    s.host_focus(false);
+                    return;
                 }
                 s.host_focus(true);
                 tracing::info!("reacquiring active seat");
