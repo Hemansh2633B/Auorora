@@ -63,7 +63,7 @@ def run(stack, work, binary, runtime, start, until):
     key("alt+p")
     until(
         "scale preview advertised on wl_output",
-        lambda: "output scale 2" in events.read_text(),
+        lambda: "output scale 2 aurora-0" in events.read_text(),
         client,
     )
     at = events.stat().st_size
@@ -71,7 +71,7 @@ def run(stack, work, binary, runtime, start, until):
     time.sleep(6)
     until(
         "unconfirmed mode automatically rolled back",
-        lambda: b"output scale 1" in events.read_bytes()[at:],
+        lambda: b"output scale 1 aurora-0" in events.read_bytes()[at:],
         client,
     )
     until(
@@ -83,7 +83,9 @@ def run(stack, work, binary, runtime, start, until):
     key("Up")
     key("alt+p")
     until(
-        "second preview", lambda: b"output scale 2" in events.read_bytes()[at:], client
+        "second preview",
+        lambda: b"output scale 2 aurora-0" in events.read_bytes()[at:],
+        client,
     )
     children = Path(f"/proc/{comp.pid}/task/{comp.pid}/children").read_text().split()
     (pid,) = [
@@ -95,17 +97,20 @@ def run(stack, work, binary, runtime, start, until):
     # until() is bounded below the 15-second fallback timeout: exercise pidfd readiness.
     until(
         "editor death rolled back preview",
-        lambda: b"output scale 1" in events.read_bytes()[at:],
+        lambda: b"output scale 1 aurora-0" in events.read_bytes()[at:],
         client,
     )
     assert not record.exists(), "preview or rollback saved an unconfirmed layout"
     # A fresh editor can confirm after all virtual targets submit; driving a
     # mnemonic before the compositor acknowledgement must not be necessary.
-    baseline = log.read_text().count("editor inventory ready")
+    baseline = log.stat().st_size
     key("Super_L+Shift_L+d")
     until(
         "replacement editor ready",
-        lambda: log.read_text().count("editor inventory ready") > baseline,
+        lambda: all(
+            tag in log.read_bytes()[baseline:]
+            for tag in (b"editor focused", b"editor inventory ready")
+        ),
         comp,
     )
     for step in range(5):
