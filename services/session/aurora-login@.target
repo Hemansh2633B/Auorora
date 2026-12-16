@@ -1,0 +1,7 @@
+[Unit]
+Description=Aurora graphical login %i
+Documentation=man:systemd.special(7)
+BindsTo=graphical-session.target
+After=graphical-session.target
+# Deliberately no Wants=xdg-desktop-autostart.target or [Install]. The login
+# scheduler requests individually validated generated units, not a second pass.

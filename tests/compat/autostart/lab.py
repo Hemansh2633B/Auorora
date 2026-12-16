@@ -119,9 +119,10 @@ def main(ctl, root, gui):
         wait(lambda:(root/'manager-ready').exists());state('managed');worker=supervise()
         try:
             wait(lambda:status().get('complete'));r=status()['entries'];assert r['old.desktop']['state']=='already-handled',r['old.desktop']
-            assert r['generated.desktop']['state']=='job-submitted',r['generated.desktop'];assert r['failure.desktop']['state']=='launch-failed'
+            assert r['generated.desktop']['state']=='started',r['generated.desktop'];assert r['failure.desktop']['state']=='launch-failed'
             assert sorted((root/'units').read_text().splitlines())==['failure','generated']
         finally:worker.terminate();worker.wait(timeout=4)
+        assert (root/'targets').read_text().splitlines()==['StartUnit aurora-login@managed.target','StopUnit aurora-login@managed.target']
         (root/'external').touch(); state('external');worker=supervise()
         try:
             wait(lambda:status().get('complete'));assert status()['entries']['base.desktop']['state']=='external-target';assert not any(e['kind']=='wrong' for e in records())

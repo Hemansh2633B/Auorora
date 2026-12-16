@@ -391,6 +391,7 @@ fn condition(c: &str) -> Result<(), &'static str> {
     if !matches!(default.to_ascii_lowercase().as_str(), "true" | "false") {
         return Err("unsupported-condition");
     }
+    let mut first = None;
     for root in roots() {
         let d = match opened(root.parent().ok_or("unsupported-condition")?, true) {
             Ok(f) => f,
@@ -409,10 +410,10 @@ fn condition(c: &str) -> Result<(), &'static str> {
         k.load_from_data(&s, glib::KeyFileFlags::NONE)
             .map_err(|_| "unsupported-condition")?;
         if let Ok(v) = k.string(group, key) {
-            return boolean(v.as_str());
+            first.get_or_insert(v);
         }
     }
-    boolean(default)
+    boolean(first.as_deref().unwrap_or(default))
 }
 pub fn discover() -> io::Result<Vec<Entry>> {
     let mut entries = BTreeMap::<String, Entry>::new();

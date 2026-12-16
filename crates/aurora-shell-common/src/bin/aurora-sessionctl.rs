@@ -41,6 +41,7 @@ fn command() -> io::Result<()> {
                                 | "running"
                                 | "condition-false"
                                 | "submitted"
+                                | "started"
                                 | "job-submitted"
                                 | "already-handled"
                                 | "external-target"

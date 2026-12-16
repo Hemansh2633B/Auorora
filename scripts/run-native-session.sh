@@ -41,7 +41,8 @@ cleanup(){
   trap - EXIT TERM INT HUP
   # Give the notification supervisor time to reap its own daemon before
   # considering escalation of that supervisor. Stop the Wayland server last.
-  aurora_stop_children 30 "$startup" "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
+  aurora_stop_children 65 "$startup"
+  aurora_stop_children 30 "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
   aurora_stop_children 100 "$notify"
   aurora_stop_children 30 "$configd"
   aurora_stop_children 30 "$comp"

@@ -172,6 +172,9 @@ async fn dispatch(
                 {
                     return record("systemd", "unit-unavailable-or-stale");
                 }
+                if value(&props, "ActiveState") == "failed" {
+                    return record("systemd", "unit-failed");
+                }
                 if value(&props, "ActiveState") != "inactive"
                     || props
                         .lookup::<u64>("InactiveExitTimestampMonotonic")
@@ -181,23 +184,14 @@ async fn dispatch(
                 {
                     return record("systemd", "already-handled");
                 }
-                // Generated units start Exec, not org.freedesktop.Application.Activate.
-                if e.dbus {
-                    return record("systemd", "unsupported-generated-dbus-activation");
+                if children.target.borrow().is_none() {
+                    return record("systemd", "session-target-unavailable");
                 }
-                return match call(
-                    bus,
-                    SD,
-                    MANAGER,
-                    SYSTEM,
-                    "StartUnit",
-                    (name, "fail").to_variant(),
-                )
-                .await
-                {
-                    Ok(_) => record("systemd", "job-submitted"),
-                    Err(_) => record("systemd", "launch-failed"),
-                };
+                // This supervisor never pulls in the XDG target. Choose exactly
+                // one route before dispatch; never fall back after StartUnit or Activate.
+                if !e.dbus {
+                    return start_generated(bus, &name).await;
+                }
             }
             _ => (),
         }
@@ -207,6 +201,49 @@ async fn dispatch(
     } else {
         record("aurora", "launch-failed")
     }
+}
+async fn start_generated(bus: &gio::DBusConnection, name: &str) -> Record {
+    if call(
+        bus,
+        SD,
+        MANAGER,
+        SYSTEM,
+        "StartUnit",
+        (name, "fail").to_variant(),
+    )
+    .await
+    .is_err()
+    {
+        return record("systemd", "launch-failed");
+    }
+    // Job submission alone doesn't prove Exec succeeded. Bound the phase
+    // barrier; never wait for the app's lifetime, nor retry an ambiguous start.
+    let outcome = glib::future_with_timeout(Duration::from_secs(3), async {
+        loop {
+            match properties(bus, name).await {
+                Ok(Some(p)) => match value(&p, "ActiveState").as_str() {
+                    "active" => return "started",
+                    "failed" => return "unit-failed",
+                    "inactive"
+                        if p.lookup::<u64>("InactiveExitTimestampMonotonic")
+                            .ok()
+                            .flatten()
+                            .unwrap_or(0)
+                            > 0 =>
+                    {
+                        return "exited"
+                    }
+                    _ => (),
+                },
+                Ok(None) => return "job-submitted",
+                Err(()) => return "job-unknown",
+            }
+            glib::timeout_future(Duration::from_millis(80)).await
+        }
+    })
+    .await
+    .unwrap_or("job-submitted");
+    record("systemd", outcome)
 }
 async fn bus_owner(bus: &gio::DBusConnection) -> Result<bool, ()> {
     call(
@@ -241,19 +278,45 @@ async fn execute(
     } else {
         None
     };
-    let external = if manager == Some(true) {
-        match properties(bus.as_ref().unwrap(), "xdg-desktop-autostart.target").await {
-            Ok(Some(p)) => !matches!(value(&p, "ActiveState").as_str(), "inactive"),
-            Ok(None) => false,
-            Err(()) => true,
+    let mut external = false;
+    if let (Some(b), Some(true)) = (&bus, manager) {
+        for name in ["xdg-desktop-autostart.target", "graphical-session.target"] {
+            external |= match properties(b, name).await {
+                Ok(Some(p)) => value(&p, "ActiveState") != "inactive",
+                Ok(None) => false,
+                Err(()) => true,
+            };
         }
-    } else {
-        false
-    };
+    }
     let env_ready = match (&bus, manager) {
-        (Some(bus), Some(m)) if !external => update_environment(bus, m).await.is_ok(),
+        (Some(b), Some(m)) if !external => update_environment(b, m).await.is_ok(),
         _ => false,
     };
+    if let (Some(b), Some(true), true) = (&bus, manager, env_ready) {
+        // Unique, non-enabled instance. Stopping it releases the dependency on
+        // graphical-session.target; systemd owns generated PartOf= services.
+        let instance = dir.file_name().and_then(|s| s.to_str()).filter(|s| {
+            s.len() <= 100
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+        });
+        if let Some(instance) = instance {
+            let name = format!("aurora-login@{instance}.target");
+            if call(
+                b,
+                SD,
+                MANAGER,
+                SYSTEM,
+                "StartUnit",
+                (&name, "fail").to_variant(),
+            )
+            .await
+            .is_ok()
+            {
+                children.target.replace(Some((b.clone(), name)));
+            }
+        }
+    }
     let limit = env::var("AURORA_AUTOSTART_CONCURRENCY")
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
@@ -370,6 +433,18 @@ pub fn run() -> io::Result<()> {
             glib::timeout_future(Duration::from_millis(300)).await;
             children.signal(rustix::process::Signal::KILL)
         }
+        let owned = children.target.take();
+        if let Some((bus, unit)) = owned {
+            let _ = call(
+                &bus,
+                SD,
+                MANAGER,
+                SYSTEM,
+                "StopUnit",
+                (unit, "fail").to_variant(),
+            )
+            .await;
+        }
         rc
     })
 }
@@ -388,6 +463,7 @@ pub fn shell_ready() {
 pub(crate) struct Children {
     dir: PathBuf,
     handles: std::rc::Rc<std::cell::RefCell<BTreeMap<String, rustix::fd::OwnedFd>>>,
+    target: std::cell::RefCell<Option<(gio::DBusConnection, String)>>,
     states: std::rc::Rc<std::cell::RefCell<BTreeMap<String, String>>>,
 }
 impl Children {
@@ -395,6 +471,7 @@ impl Children {
         Self {
             dir,
             handles: Default::default(),
+            target: Default::default(),
             states: Default::default(),
         }
     }
