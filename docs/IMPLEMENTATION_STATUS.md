@@ -1,6 +1,6 @@
-# Aurora 0.9 implementation status
+# Aurora implementation status — 0.11.0-dev.1
 
-The 0.11 panel host is under development: [panel system](PANEL_SYSTEM.md), [implementation boundaries](PLASMA_PARITY_ARCHITECTURE.md), and [open parity contracts](PLASMA_FEATURE_PARITY.md).
+This page separates code that exists from automated and physical/manual evidence. Its historical sections remain tied to their original revisions. The 0.11 panel host is under development: [panel system](PANEL_SYSTEM.md), [implementation boundaries](PLASMA_PARITY_ARCHITECTURE.md), and [open parity contracts](PLASMA_FEATURE_PARITY.md).
 
 Implementation means code exists; the verification column describes its **oracle**, not a standing PASS. Consult the [pinned job results](QUALIFICATION_0.9.md) before reporting a tested revision.
 
