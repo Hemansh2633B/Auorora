@@ -27,7 +27,7 @@ jobs:
       - name: Native libraries
         run: |
           .github/scripts/ubuntu-apt.sh update
-          .github/scripts/ubuntu-apt.sh install -y libvte-2.91-gtk4-dev libgtk-4-dev libdrm-dev libgbm-dev libegl-dev libudev-dev libinput-dev libseat-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev
+          .github/scripts/ubuntu-apt.sh install -y python3-gi dbus-daemon libvte-2.91-gtk4-dev libgtk-4-dev libdrm-dev libgbm-dev libegl-dev libudev-dev libinput-dev libseat-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev
           for p in libdrm gbm egl libudev libinput libseat wayland-server xkbcommon; do echo "::notice::$p $(pkg-config --modversion "$p")"; done
       - name: Install GTK4 layer-shell development library
         run: .github/scripts/gtk4-layer-shell.sh
@@ -45,6 +45,8 @@ jobs:
             tail -c 3800 /tmp/native-test | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+      - name: Native checkout control discovery and profile owner (no seat)
+        run: bash tests/services/checkout-controls.sh
       - run: RUSTDOCFLAGS='-D warnings' cargo doc --locked --workspace --no-deps
       - name: Diagnostics and startup rejection without taking a seat
         shell: bash

@@ -6,8 +6,8 @@ use smithay_client_toolkit::reexports::calloop::{
 };
 use std::io;
 pub(super) fn settings_program() -> &'static str {
-    if status::source_preview() {
-        "aurora-settings" // private preview PATH contains the sibling Rust binary
+    if status::checkout_helpers() {
+        "aurora-settings" // session-private PATH contains the checkout launcher
     } else {
         "/usr/bin/aurora-settings"
     }

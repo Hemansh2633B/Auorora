@@ -45,9 +45,11 @@ fn summary(v: [u8; 4]) -> String {
         parts.join(" · ")
     }
 }
-pub fn source_preview() -> bool {
+pub fn checkout_helpers() -> bool {
     cfg!(debug_assertions)
-        && std::env::var_os("AURORA_ISOLATED_PREVIEW").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && ["AURORA_NATIVE_CHECKOUT", "AURORA_ISOLATED_PREVIEW"]
+            .iter()
+            .any(|k| std::env::var_os(k).as_deref() == Some(std::ffi::OsStr::new("1")))
 }
 
 /// A nonblocking, four-byte stream. A short read is not a complete status update.
@@ -78,7 +80,7 @@ impl Feed {
     }
 }
 pub fn start() -> Option<(Watch, Feed)> {
-    let helper = if source_preview() {
+    let helper = if checkout_helpers() {
         std::env::current_exe()
             .ok()?
             .with_file_name("aurora-status")
