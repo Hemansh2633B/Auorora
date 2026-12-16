@@ -245,6 +245,7 @@ jobs:
           install -d -m755 /tmp/autostart-lab
           install -m644 tests/compat/autostart/*.py /tmp/autostart-lab/
           runuser -u aurora-test -- /usr/bin/python3 /tmp/autostart-lab/lab.py /usr/bin/aurora-sessionctl
+          runuser -u aurora-test -- xvfb-run -a /usr/bin/python3 /tmp/autostart-lab/settings.py /usr/bin/aurora-settings /usr/bin/aurora-sessionctl
           runuser -u aurora-test -- dbus-run-session -- aurora-compat-info
       - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
         if: ${{ inputs.replay_run && !inputs.full_review }}

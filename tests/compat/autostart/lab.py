@@ -74,6 +74,7 @@ def main(ctl, root, gui):
     for id_ in [service,'org.example.Absent']:
         entry(id_, 'DBusActivatable=true')
     if gui:
+        entry('tray',exec_=recorder+' tray')
         entry('gtk',exec_=recorder+' gtk');entry('qt',exec_=recorder+' qt');entry('kcalc',exec_='/usr/bin/kcalc')
     t=time.monotonic(); listing={e['id']:e for e in json.loads(invoke('list').stdout)}
     for id_, reason in {'hidden':'hidden','other':'desktop-filtered','exclude':'desktop-filtered',
@@ -85,11 +86,14 @@ def main(ctl, root, gui):
     original=(system/'base.desktop').read_bytes();invoke('disable','base.desktop');assert 'Hidden=true' in (user/'base.desktop').read_text();invoke('enable','base.desktop');assert not (user/'base.desktop').exists() and (system/'base.desktop').read_bytes()==original
     invoke('disable','override.desktop');assert 'Name[fr]=Bonjour' in (user/'override.desktop').read_text();invoke('enable','override.desktop');assert 'Name[fr]=Bonjour' in (user/'override.desktop').read_text()
     apps=root/'data/applications';apps.mkdir();entry('installed',dest=apps,exec_='/bin/true');invoke('add-installed','installed.desktop');assert invoke('add-installed','installed.desktop',check=False).returncode!=0;invoke('remove','installed.desktop');assert not (user/'installed.desktop').exists()
+    watcher=None
+    if gui:
+        watcher=sp.Popen([str(Path(ctl).with_name('aurora-gtk-shell')),'--status-watcher']);sp.run(['gdbus','wait','--session','--timeout','5','org.kde.StatusNotifierWatcher'],check=True)
     state('first'); worker=supervise()
     try:
         wait(lambda: status().get('complete'));wait(lambda: {'base','service','dependent','chosen','long','bus','exit','condition'}<=set(e['kind'] for e in records()))
         if gui:
-            wait(lambda: {'gtk','qt'}<=set(e['kind'] for e in records()))
+            wait(lambda: {'gtk','qt','tray'}<=set(e['kind'] for e in records()))
             wait(lambda: b'kcalc' in sp.check_output(['xwininfo','-root','-tree']).lower())
         log=records();assert [e['kind'] for e in log].count('bus')==1 and all(e['kind']!='wrong' for e in log)
         base=next(e for e in log if e['kind']=='base');assert base['args']==['two words','%',str(system/'base.desktop')]
@@ -105,6 +109,8 @@ def main(ctl, root, gui):
     finally:
         t=time.monotonic();worker.terminate();worker.wait(timeout=4)
     metrics['shutdown_ms']=round(1000*(time.monotonic()-t));longpid=next(e['pid'] for e in log if e['kind']=='long');wait(lambda:not Path(f'/proc/{longpid}').exists());print('autostart-workload:',json.dumps(metrics),flush=True)
+    if watcher:
+        watcher.terminate();watcher.wait(timeout=4);(system/'tray.desktop').unlink()
     state('second');worker=supervise()
     try:
         wait(lambda:status().get('complete'));wait(lambda:any(e['kind']=='later' for e in records()));assert sum(e['kind']=='base' for e in records())==2

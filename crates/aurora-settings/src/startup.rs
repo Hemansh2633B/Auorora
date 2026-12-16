@@ -77,7 +77,11 @@ impl View {
                 e.id,
                 origin,
                 ["Base desktop", "Desktop services", "Applications"][e.phase as usize],
-                e.decision,
+                match e.decision {
+                    "eligible" => "Enabled",
+                    "hidden" => "Disabled",
+                    s => s,
+                },
                 current
             );
             if !format!("{} {} {detail}", e.name, e.description)
@@ -105,6 +109,15 @@ impl View {
             } else {
                 "Disable"
             });
+            btn.update_property(&[gtk::accessible::Property::Label(&format!(
+                "{} {} at next login",
+                if e.decision == "hidden" {
+                    "Enable"
+                } else {
+                    "Disable"
+                },
+                e.id
+            ))]);
             btn.set_sensitive(e.can_toggle());
             let v = Rc::downgrade(self);
             let entry = e.clone();

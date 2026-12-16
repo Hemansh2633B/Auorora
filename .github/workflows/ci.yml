@@ -77,10 +77,12 @@ jobs:
           fi
       - name: Isolated session autostart laboratory
         run: |
-          cargo build --locked -p aurora-shell-common --bin aurora-sessionctl
+          cargo build --locked -p aurora-shell-common --bin aurora-sessionctl -p aurora-gtk-shell --bin aurora-gtk-shell
           if ! xvfb-run -a /usr/bin/python3 tests/compat/autostart/lab.py target/debug/aurora-sessionctl --gui >/tmp/autostart-lab 2>&1; then
             tail -c 3400 /tmp/autostart-lab | python3 -c 'import sys;print("::error title=Session startup::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
           fi
+          cargo build --locked -p aurora-settings --bin aurora-settings -p aurora-gtk-shell --bin aurora-gtk-shell
+          xvfb-run -a /usr/bin/python3 tests/compat/autostart/settings.py target/debug/aurora-settings target/debug/aurora-sessionctl
           grep autostart-workload /tmp/autostart-lab | sed 's/^/::notice::/'
       - name: StatusNotifier watcher and independent bus clients
         run: |
