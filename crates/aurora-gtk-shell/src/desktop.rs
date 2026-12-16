@@ -225,7 +225,7 @@ impl Desktop {
         });
         items
     }
-    fn draw(&self) {
+    fn draw(self: &Rc<Self>) {
         while let Some(c) = self.grid.first_child() {
             self.grid.remove(&c)
         }
@@ -244,7 +244,32 @@ impl Desktop {
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             item.append(&img);
             item.append(&label);
-            self.grid.insert(&item, -1);
+            let c = gtk::FlowBoxChild::new();
+            c.set_child(Some(&item));
+            self.grid.insert(&c, -1);
+            let weak = Rc::downgrade(self);
+            let info = info.clone();
+            aurora_ui::item_menu(
+                &c,
+                &[
+                    ("open", "Open"),
+                    ("properties", "Properties"),
+                    ("folder", "Open containing folder"),
+                ],
+                move |a| {
+                    if let Some(d) = weak.upgrade() {
+                        match a {
+                            "open" => d.open_info(&info),
+                            "properties" => d.note.set_text(&format!(
+                                "{} · {}",
+                                info.display_name(),
+                                info.content_type().as_deref().unwrap_or("unknown type")
+                            )),
+                            _ => d.action("folder"),
+                        }
+                    }
+                },
+            );
         }
         self.note.set_text(&if items.is_empty() {
             String::new()
@@ -263,10 +288,13 @@ impl Desktop {
         });
     }
     fn open(&self, index: usize) {
-        let Some(f) = self.folder.as_ref().filter(|f| f.current()) else {
+        let Some(info) = self.visible().get(PAGE * self.page.get() + index).cloned() else {
             return;
         };
-        let Some(info) = self.visible().get(PAGE * self.page.get() + index).cloned() else {
+        self.open_info(&info);
+    }
+    fn open_info(&self, info: &gio::FileInfo) {
+        let Some(f) = self.folder.as_ref().filter(|f| f.current()) else {
             return;
         };
         let path = f.path.join(info.name());

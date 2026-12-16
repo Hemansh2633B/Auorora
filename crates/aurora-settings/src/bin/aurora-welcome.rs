@@ -2,7 +2,11 @@
 use gtk::{gio, glib, prelude::*};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 fn marker() -> PathBuf {
-    glib::user_state_dir().join("aurora/welcome-0.9.done")
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| glib::home_dir().join(".local/state"))
+        .join("aurora/welcome-0.9.done")
 }
 fn finish() -> std::io::Result<()> {
     let path = marker();

@@ -374,3 +374,24 @@ pub fn context_menu(widget: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
     });
     widget.add_controller(keys);
 }
+
+/// Actions belong to the widget which was clicked, not the previously selected
+/// row. The caller can bind stable item identity and revalidate it on invocation.
+pub fn item_menu(
+    widget: &impl IsA<gtk::Widget>,
+    entries: &[(&'static str, &str)],
+    invoke: impl Fn(&str) + 'static,
+) {
+    let group = gio::SimpleActionGroup::new();
+    let model = gio::Menu::new();
+    let invoke = Rc::new(invoke);
+    for &(name, label) in entries {
+        let a = gio::SimpleAction::new(name, None);
+        let run = invoke.clone();
+        a.connect_activate(move |_, _| run(name));
+        group.add_action(&a);
+        model.append(Some(label), Some(&format!("item.{name}")));
+    }
+    widget.insert_action_group("item", Some(&group));
+    context_menu(widget, &model);
+}

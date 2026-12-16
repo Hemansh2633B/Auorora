@@ -235,7 +235,13 @@ impl Shell {
         network.set_margin_end(4);
         bar.append(&network);
         let clock = gtk::Label::new(None);
-        bar.append(&clock);
+        let calendar = gtk::MenuButton::new();
+        calendar.set_child(Some(&clock));
+        let date = gtk::Popover::new();
+        date.set_child(Some(&gtk::Calendar::new()));
+        calendar.set_popover(Some(&date));
+        calendar.update_property(&[gtk::accessible::Property::Label("Calendar")]);
+        bar.append(&calendar);
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {

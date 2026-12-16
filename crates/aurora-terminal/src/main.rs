@@ -35,6 +35,33 @@ fn tab(n: &gtk::Notebook, cwd: PathBuf) {
     let label = gtk::Label::new(Some("Shell"));
     let i = n.append_page(&term, Some(&label));
     n.set_current_page(Some(i));
+    let pages = n.downgrade();
+    let target = term.downgrade();
+    aurora_ui::item_menu(
+        &label,
+        &[("switch", "Switch to tab"), ("close", "Close tab")],
+        move |a| {
+            if let (Some(n), Some(t)) = (pages.upgrade(), target.upgrade()) {
+                if let Some(i) = n.page_num(&t) {
+                    if a == "close" {
+                        n.remove_page(Some(i));
+                    } else {
+                        n.set_current_page(Some(i));
+                    }
+                }
+            }
+        },
+    );
+    let content = gio::Menu::new();
+    for (name, key) in [
+        ("Copy", "win.copy"),
+        ("Paste", "win.paste"),
+        ("Larger text", "win.larger"),
+        ("Smaller text", "win.smaller"),
+    ] {
+        content.append(Some(name), Some(key));
+    }
+    aurora_ui::context_menu(&term, &content);
     term.grab_focus();
     let status = label.clone();
     term.connect_child_exited(move |_, code| {
@@ -185,7 +212,6 @@ fn main() -> glib::ExitCode {
                 header.pack_start(&b)
             }
         }
-        aurora_ui::context_menu(&n, &menu);
         header.pack_end(
             &gtk::MenuButton::builder()
                 .label("Actions")

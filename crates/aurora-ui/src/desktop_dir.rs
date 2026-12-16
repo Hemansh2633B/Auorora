@@ -16,11 +16,23 @@ fn xdg(home: &Path) -> io::Result<Option<PathBuf>> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
-    let file = match File::open(base.join("user-dirs.dirs")) {
+    use std::os::unix::fs::MetadataExt;
+    let file = match open(
+        base.join("user-dirs.dirs"),
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map(File::from)
+    .map_err(io::Error::from)
+    {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != getuid().as_raw() || meta.mode() & 0o022 != 0 {
+        return Err(io::Error::other("Unsafe XDG directory preference file"));
+    }
     let mut text = String::new();
     file.take(65537).read_to_string(&mut text)?;
     if text.len() > 65536 {
@@ -69,6 +81,9 @@ pub struct Directory {
 }
 impl Directory {
     pub fn open(preference: &str) -> io::Result<Self> {
+        if getuid().is_root() {
+            return Err(io::Error::other("Desktop manager must not run as root"));
+        }
         let path = location(preference)?;
         let home = env::var_os("HOME")
             .map(PathBuf::from)
