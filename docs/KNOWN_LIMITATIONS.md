@@ -1,6 +1,6 @@
-# Aurora 0.9 limitations
+# Aurora limitations — 0.11.0-dev.1 development snapshot
 
-A missing provider is different from a missing implementation. An implemented and tested software path can still be unqualified on a physical machine.
+A missing provider is different from a missing implementation. This register describes the development snapshot; it is not a 1.0.1 support statement. Recheck every entry against the exact release candidate before publishing a stable support matrix. An implemented and tested software path can still be unqualified on a physical machine.
 
 | Area | Boundary and likely symptom | Safe response / evidence |
 |---|---|---|
