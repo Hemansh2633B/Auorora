@@ -98,6 +98,9 @@ fn keyboard(bus: &Bus, name: &str) -> Option<String> {
         return percent(now, max);
     }
     let next = level(max, now, name, 1)?;
+    if owner(bus, UP)? != up {
+        return None;
+    }
     call(
         bus,
         &up,
@@ -106,7 +109,11 @@ fn keyboard(bus: &Bus, name: &str) -> Option<String> {
         "SetBrightness",
         Some(&(next,).to_variant()),
     )?;
-    percent(read("GetBrightness")?, max)
+    let confirmed = read("GetBrightness")?;
+    if owner(bus, UP)? != up {
+        return None;
+    }
+    percent(confirmed, max)
 }
 fn brightness(bus: &Bus, root: &Path, name: &str) -> Option<String> {
     let login = owner(bus, LOGIN)?;
@@ -191,7 +198,10 @@ fn media(bus: &Bus, action: &str) -> Option<()> {
         }
     }
     players.sort();
-    let (_, _, id, method) = players.first()?;
+    let (_, name, id, method) = players.first()?;
+    if &owner(bus, name)? != id {
+        return None;
+    }
     if action != "probe" {
         call(bus, id, MP, PLAYER, method, None)?;
     }
@@ -303,7 +313,7 @@ pub fn serve() -> std::io::Result<()> {
     let mut sock = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
     sock.peer_addr()?;
     let session = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).ok();
-    let mut replacement = 0u32;
+    let mut notification: Option<(String, u32)> = None;
     loop {
         let mut buf = [0; 96];
         if let Err(e) = sock.read_exact(&mut buf) {
@@ -348,9 +358,20 @@ pub fn serve() -> std::io::Result<()> {
                     }
                     _ => icon,
                 };
+                // Replacement IDs belong to one notification daemon. Pin the
+                // destination so a bus-name handover cannot reuse an old ID.
+                let Some(destination) = owner(bus, iface) else {
+                    notification = None;
+                    sock.write_all(&[1])?;
+                    continue;
+                };
+                let replacement = notification
+                    .take()
+                    .filter(|(peer, _)| peer == &destination)
+                    .map_or(0, |(_, id)| id);
                 if let Some((id,)) = call(
                     bus,
-                    iface,
+                    &destination,
                     "/org/freedesktop/Notifications",
                     iface,
                     "Notify",
@@ -370,7 +391,7 @@ pub fn serve() -> std::io::Result<()> {
                 )
                 .and_then(|v| v.get::<(u32,)>())
                 {
-                    replacement = id;
+                    notification = Some((destination, id));
                 }
             }
         }

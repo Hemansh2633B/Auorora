@@ -164,15 +164,25 @@ fn light_view(max: i32, level: i32) -> View {
 pub(super) fn keyboard(s: Rc<State>, ep: Endpoint) {
     let next = ep.clone();
     ep.call(KBD_PATH, KBD, "GetMaxBrightness", None, false, move |r| {
-        let Some((max,)) = r.ok().and_then(|v| v.get::<(i32,)>()).filter(|(m,)| *m > 0) else {
+        let r = match r {
+            Ok(v) => v,
+            Err(e) => {
+                s.finish(Err(e));
+                return;
+            }
+        };
+        let Some((max,)) = r.get::<(i32,)>().filter(|(m,)| *m > 0) else {
             s.finish(Ok(light_view(0, 0)));
             return;
         };
         next.call(KBD_PATH, KBD, "GetBrightness", None, false, move |r| {
-            s.finish(Ok(light_view(
-                max,
-                r.ok().and_then(|v| v.get::<(i32,)>()).map_or(-1, |(n,)| n),
-            )))
+            s.finish(
+                r.and_then(|v| {
+                    v.get::<(i32,)>()
+                        .ok_or_else(|| "Invalid keyboard light readback".into())
+                })
+                .map(|(level,)| light_view(max, level)),
+            )
         });
     });
 }
