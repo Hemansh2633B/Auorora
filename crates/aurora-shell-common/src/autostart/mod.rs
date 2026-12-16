@@ -133,6 +133,8 @@ pub struct Entry {
     #[serde(skip)]
     text: String,
     #[serde(skip)]
+    exec: String,
+    #[serde(skip)]
     path: PathBuf,
 }
 impl Entry {
@@ -150,6 +152,7 @@ impl Entry {
             decision: "unsafe-or-unreadable",
             dbus: false,
             text: String::new(),
+            exec: String::new(),
             path,
         };
         let Ok(s) = read_entry(dir, &e.id) else {
@@ -208,6 +211,7 @@ impl Entry {
         if !a.dbus_activatable && !a.program().is_some_and(local_program) {
             return Err("untrusted-executable");
         }
+        self.exec = a.login_exec();
         self.name = a.name;
         self.description = a.description;
         self.icon = a.icon_name;
@@ -245,6 +249,7 @@ impl Entry {
         let k = glib::KeyFile::new();
         k.load_from_data(&self.text, glib::KeyFileFlags::KEEP_TRANSLATIONS)
             .map_err(|_| "invalid-entry")?;
+        k.set_string(GROUP, "Exec", &self.exec);
         let app = gio::DesktopAppInfo::from_keyfile(&k).ok_or("invalid-entry")?;
         launch::submit_child(&app, |pid| children.track(&self.id, pid))
     }
@@ -280,7 +285,7 @@ impl Entry {
         if read_entry(&dir, &self.id)? != self.text {
             return Err(invalid());
         }
-        fs::remove_file(anchored(&dir).join(&self.id))
+        remove_exact(&dir, &self.id, &self.text)
     }
     pub fn toggle(&self) -> io::Result<()> {
         if !self.can_toggle() {
@@ -304,7 +309,7 @@ impl Entry {
             return Err(invalid());
         }
         if self.bare_mask() {
-            return fs::remove_file(path);
+            return remove_exact(&dir, &self.id, &self.text);
         }
         let k = glib::KeyFile::new();
         k.load_from_data(
@@ -330,7 +335,28 @@ fn writable_dir() -> io::Result<File> {
         return Err(invalid());
     }
     let root = user_root().ok_or_else(invalid)?;
-    let parent = opened(&root, true)?;
+    if root.starts_with("/etc") || root.starts_with("/usr") {
+        return Err(invalid());
+    }
+    let parent = match opened(&root, true) {
+        Ok(d) => d,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let d = opened(root.parent().ok_or_else(invalid)?, true)?;
+            if d.metadata()?.uid() != rustix::process::geteuid().as_raw() {
+                return Err(invalid());
+            }
+            rfs::mkdirat(
+                &d,
+                root.file_name().ok_or_else(invalid)?,
+                Mode::from_bits_truncate(0o700),
+            )?;
+            opened(&root, true)?
+        }
+        Err(e) => return Err(e),
+    };
+    if parent.metadata()?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(invalid());
+    }
     match rfs::mkdirat(&parent, "autostart", Mode::from_bits_truncate(0o700)) {
         Ok(()) | Err(rustix::io::Errno::EXIST) => (),
         Err(e) => return Err(e.into()),
@@ -340,6 +366,29 @@ fn writable_dir() -> io::Result<File> {
         return Err(invalid());
     }
     Ok(dir)
+}
+// Verify the file actually removed, not just a racy pre-unlink pathname. If
+// another editor wins a race, restore without clobbering; retain both on conflict.
+fn remove_exact(dir: &File, id: &str, expected: &str) -> io::Result<()> {
+    let base = anchored(dir);
+    let stash = tempfile::Builder::new()
+        .prefix(".aurora-recover-")
+        .tempdir_in(&base)?
+        .keep();
+    let held = File::open(&stash)?;
+    if let Err(e) = rfs::renameat(dir, id, &held, "entry") {
+        let _ = fs::remove_dir(&stash);
+        return Err(e.into());
+    }
+    if read_entry(&held, "entry").is_ok_and(|s| s == expected) {
+        fs::remove_file(stash.join("entry"))?;
+        fs::remove_dir(stash)
+    } else {
+        if rfs::renameat_with(&held, "entry", dir, id, rfs::RenameFlags::NOREPLACE).is_ok() {
+            let _ = fs::remove_dir(stash);
+        }
+        Err(invalid())
+    }
 }
 fn create(dir: &File, id: &str, text: &str) -> io::Result<()> {
     if Path::new(id).file_name() != Some(id.as_ref()) {

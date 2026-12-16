@@ -568,6 +568,20 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     apps
 }
 impl App {
+    /// Serialize already expanded zero-document argv for GIO's keyfile loader.
+    /// g_shell_quote is quoting only, never execution. GIO performs its own
+    /// percent expansion before g_shell_parse_argv, so protect literal percents.
+    pub(crate) fn login_exec(&self) -> String {
+        self.argv
+            .iter()
+            .map(|s| {
+                gio::glib::shell_quote(s.replace('%', "%%"))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
     pub(crate) fn program(&self) -> Option<&str> {
         self.argv.first().map(String::as_str)
     }

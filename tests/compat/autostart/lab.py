@@ -53,7 +53,7 @@ def main(ctl, root, gui):
         return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
 
     entry('base', 'X-KDE-autostart-phase=BaseDesktop\nNoDisplay=true\nTryExec=python3',
-          exec_=recorder + ' base "two words" %%')
+          exec_=recorder + ' base "two words" %% %k')
     entry('service', 'X-KDE-autostart-phase=1\nTryExec=/bin/true\nOnlyShowIn=Aurora;', exec_=recorder+' service')
     entry('a-dependent', 'X-KDE-autostart-phase=DesktopServices\nX-KDE-autostart-after=service', exec_=recorder+' dependent')
     entry('exit', 'X-KDE-autostart-phase=Applications', exec_=recorder+' exit')
@@ -92,7 +92,7 @@ def main(ctl, root, gui):
             wait(lambda: {'gtk','qt'}<=set(e['kind'] for e in records()))
             wait(lambda: b'kcalc' in sp.check_output(['xwininfo','-root','-tree']).lower())
         log=records();assert [e['kind'] for e in log].count('bus')==1 and all(e['kind']!='wrong' for e in log)
-        base=next(e for e in log if e['kind']=='base');assert base['args']==['two words','%']
+        base=next(e for e in log if e['kind']=='base');assert base['args']==['two words','%',str(system/'base.desktop')]
         chosen=next(e for e in log if e['kind']=='chosen');assert chosen['cwd']==str(root) and chosen['desktop']=='Aurora:X-Aurora'
         r=status(); assert r['entries']['org.example.Absent.desktop']['state']=='launch-failed'
         times=[r['entries'][id_+'.desktop']['timestamp_ms'] for id_ in ['base','service','a-dependent','exit']];assert times==sorted(times), times
