@@ -24,7 +24,7 @@ Aurora has two distinct ways to run:
 
 The compositor owns window policy, focus and seat decisions. Shells and applications are separate clients; GTK is not embedded in the compositor. See [Architecture](docs/ARCHITECTURE.md) for the process boundaries.
 
-## Try Aurora in a window
+## Try the GTK desktop without changing your login
 
 Start from an existing Linux graphical session. Install the [build prerequisites](docs/FEDORA_INSTALLATION.md#build), then run the preview as your normal user from the repository checkout:
 
