@@ -1,6 +1,6 @@
-# Develop and test Aurora 0.9
+# Develop and test Aurora
 
-Run these commands from the checkout as your normal user. Use current stable Rust with rustfmt and Clippy, Git, a C compiler, pkg-config and Python 3.10+. For Fedora 44 use [Build](FEDORA_INSTALLATION.md#build); for Ubuntu 24.04 consult the package and GTK layer-shell steps in [Rust CI](../.github/workflows/ci.yml). Install system packages as administrator; **never** build the workspace or start a seat as root.
+These instructions apply to the current development workspace; the exact compiler and dependency requirements remain defined by the manifests and CI. Run these commands from the checkout as your normal user. Use current stable Rust with rustfmt and Clippy, Git, a C compiler, pkg-config and Python 3.10+. For Fedora 44 use [Build](FEDORA_INSTALLATION.md#build); for Ubuntu 24.04 consult the package and GTK layer-shell steps in [Rust CI](../.github/workflows/ci.yml). Install system packages as administrator; **never** build the workspace or start a seat as root.
 
 ## Pick a build
 
