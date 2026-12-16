@@ -10,16 +10,51 @@ use std::{
 use toml_edit::DocumentMut;
 pub struct Editor {
     host: gtk::Box,
+    presets: gtk::Box,
+    reset: gtk::Button,
+    count: gtk::Label,
     draft: RefCell<Vec<Panel>>,
     dirty: Cell<bool>,
 }
 impl Editor {
     pub fn new(host: &gtk::Box) -> Rc<Self> {
-        Rc::new(Self {
-            host: host.clone(),
+        let hint = gtk::Label::new(Some(
+            "Save to apply to the default profile in either shell. Reload discards edits.",
+        ));
+        hint.set_wrap(true);
+        let count = gtk::Label::new(None);
+        let presets = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let reset = gtk::Button::with_label("Restore default panels");
+        let cards = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        host.append(&hint);
+        host.append(&count);
+        host.append(&presets);
+        host.append(&reset);
+        host.append(&cards);
+        let editor = Rc::new(Self {
+            host: cards,
+            presets,
+            reset,
+            count,
             draft: Default::default(),
             dirty: Cell::new(false),
-        })
+        });
+        editor.presets.set_sensitive(false);
+        editor.reset.set_sensitive(false);
+        for (label, preset) in [
+            ("Add panel", PanelPreset::Standard),
+            ("Add empty panel", PanelPreset::Empty),
+            ("Add floating dock", PanelPreset::Dock),
+        ] {
+            editor.button(&editor.presets, label, true, move |v| {
+                let n = (1..)
+                    .find(|n| !v.iter().any(|p| p.id.0 == format!("panel-{n}")))
+                    .unwrap();
+                v.push(preset.instantiate(PanelId(format!("panel-{n}"))));
+            });
+        }
+        editor.bind(&editor.reset, |v| *v = vec![Panel::default()]);
+        editor
     }
     pub fn load(self: &Rc<Self>, panels: Vec<Panel>) {
         self.draft.replace(panels);
@@ -42,6 +77,9 @@ impl Editor {
         let b = gtk::Button::with_label(label);
         b.set_sensitive(enabled);
         row.append(&b);
+        self.bind(&b, f);
+    }
+    fn bind(self: &Rc<Self>, b: &gtk::Button, f: impl Fn(&mut Vec<Panel>) + 'static) {
         let weak = Rc::downgrade(self);
         b.connect_clicked(move |_| {
             if let Some(e) = weak.upgrade() {
@@ -105,27 +143,10 @@ impl Editor {
             self.host.remove(&w)
         }
         let draft = self.draft.borrow();
-        self.host.append(&gtk::Label::new(Some(
-            "Panel layout · Save to apply to the default profile in either shell. Reload discards edits.",
-        )));
-        for (label, preset) in [
-            ("Add panel", PanelPreset::Standard),
-            ("Add empty panel", PanelPreset::Empty),
-            ("Add floating dock", PanelPreset::Dock),
-        ] {
-            self.button(&self.host, label, draft.len() < 8, move |v| {
-                let n = (1..)
-                    .find(|n| !v.iter().any(|p| p.id.0 == format!("panel-{n}")))
-                    .unwrap();
-                v.push(preset.instantiate(PanelId(format!("panel-{n}"))));
-            });
-        }
-        self.button(
-            &self.host,
-            "Restore default panels",
-            !draft.iter().any(|p| p.locked),
-            |v| *v = vec![Panel::default()],
-        );
+        self.count
+            .set_text(&format!("Panels in draft: {}", draft.len()));
+        self.presets.set_sensitive(draft.len() < 8);
+        self.reset.set_sensitive(!draft.iter().any(|p| p.locked));
         for (i, p) in draft.iter().enumerate() {
             let frame = gtk::Frame::new(Some(&p.id.0));
             let content = gtk::Box::new(gtk::Orientation::Vertical, 4);

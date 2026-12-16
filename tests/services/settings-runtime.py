@@ -64,9 +64,9 @@ try:
         import tomllib
         subprocess.run([sys.argv[1], 'Panels'], check=True, timeout=4)
         rev, text, _ = call('Read')
-        click('Add panel')
-        click('Add empty panel')
-        click('Add floating dock')
+        for count, label in enumerate(('Add panel','Add empty panel','Add floating dock'), 2):
+            click(label)
+            wait(lambda:node(f'Panels in draft: {count}',pyatspi.ROLE_LABEL), f'draft after {label}')
         assert call('Read')[:2] == (rev, text)
         click('Save for next login')
         def migrated():
