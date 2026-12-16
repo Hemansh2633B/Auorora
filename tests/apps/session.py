@@ -497,11 +497,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         total = 0
         components = {}
         missing = []
-        for p in set(
+        observed_tree = set(
             descendants(supervisor.pid)
             + [p.pid for p in apps.values()]
             + [c for p in apps.values() for c in descendants(p.pid)]
-        ):
+        )
+        for p in observed_tree:
             try:
                 observed = sample(p)
                 total += observed["pss_kib"]
@@ -522,6 +523,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 phase=phase,
                 apps=data,
                 components=components,
+                sampled_tree_process_count=len(observed_tree),
                 readable_session_pss_kib=total,
                 unreadable=missing,
             )
