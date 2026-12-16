@@ -305,8 +305,18 @@ def run(
     # Observe compositor workspace changes, not just synthetic key delivery.
     key("Super_L+2")
     wait(lambda: " workspace=2 " in compositor(), "switched to workspace 2")
-    key("Super_L+1")
-    wait(lambda: " workspace=1 " in compositor(), "returned to workspace 1")
+    key("Super_L+d")
+    button = wait(lambda: named("Show all workspaces"), "overview launcher action")
+    assert button.queryAction().doAction(0)
+    row = wait(lambda: node(lambda n: (n.name or "").startswith("Workspace 1 · ") and "Terminal" in n.name and n.getRole() == pyatspi.ROLE_LIST_ITEM), "Terminal overview row on inactive workspace")
+    # Focus the real row and activate through the keyboard; compositor state
+    # and an actual PTY operation must agree, not just a GTK selection.
+    assert row.queryComponent().grabFocus()
+    key("Return")
+    wait(lambda: " workspace=1 " in compositor(), "overview switched to task's workspace")
+    type_text(": > ~/overview-restored")
+    key("Return")
+    wait((Path.home() / "overview-restored").exists, "overview activated Terminal")
     key("Super_L+d")
     wait(
         lambda: named("Search applications and windows"), "launcher before cancellation"

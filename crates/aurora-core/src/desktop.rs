@@ -288,6 +288,14 @@ impl WindowManager {
             })
             .map(|w| w.id)
     }
+    /// Stable task membership on every workspace. Parked and unmapped roles
+    /// have no actionable overview row. This iterator does not change focus.
+    pub fn mapped_tasks(&self) -> impl Iterator<Item = (WorkspaceId, OutputId, WindowId)> + '_ {
+        self.windows.iter().filter_map(|w| {
+            let out = w.output?;
+            (w.state == WindowState::Mapped).then_some((w.workspace, out, w.id))
+        })
+    }
     /// Update logical surface geometry without changing stacking order or focus.
     pub fn set_geometry(&mut self, id: WindowId, rect: Rect) -> Result<(), WindowError> {
         let index = self.index(id)?;

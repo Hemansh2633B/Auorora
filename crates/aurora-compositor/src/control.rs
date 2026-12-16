@@ -18,6 +18,7 @@ struct Subscription {
     peer: Option<PathBuf>,
     last: String,
     v2: bool,
+    overview: Option<OutputId>,
 }
 pub struct Control {
     socket: UnixDatagram,
@@ -53,6 +54,7 @@ impl Control {
                 peer: None,
                 last: String::new(),
                 v2: false,
+                overview: None,
             })),
         };
         let sub = ctl.sub.clone();
@@ -97,6 +99,7 @@ impl Control {
                     }
                     let mut sub = sub.borrow_mut();
                     if matches!(cmd, "1 hello" | "2 hello" | "3 hello") {
+                        sub.overview = None;
                         sub.v2 = cmd != "1 hello";
                         state.panel_keyboard = None;
                         state.visual_switcher = cmd == "3 hello";
@@ -123,7 +126,25 @@ impl Control {
                         }
                         continue;
                     }
-                    if let Some(request) = cmd.strip_prefix("3 task ") {
+                    if let Some(out) = cmd
+                        .strip_prefix("3 overview ")
+                        .and_then(|s| s.parse().ok())
+                        .map(OutputId)
+                    {
+                        if state.visual_switcher && state.topology.get(out).is_ok() {
+                            state.panel_keyboard = None;
+                            state.switch_direction = None;
+                            sub.overview = Some(out);
+                            state.launcher = Some(out);
+                        }
+                        continue;
+                    }
+                    let overview_op = cmd
+                        .strip_prefix("3 visit ")
+                        .and_then(|s| s.split_once(' '))
+                        .and_then(|(ws, rest)| Some((WorkspaceId(ws.parse().ok()?), rest)));
+                    if let Some(request) = cmd.strip_prefix("3 task ").or(overview_op.map(|p| p.1))
+                    {
                         let mut fields = request.split(' ');
                         let parsed = (
                             fields
@@ -135,8 +156,19 @@ impl Control {
                             fields.next(),
                         );
                         if let (Some(out), Some(raw), Some(op), None) = parsed {
-                            if state.visual_switcher && state.launcher == Some(out) {
-                                if let Some(id) = state.resolve_task(out, raw) {
+                            let target = if let Some((ws, _)) = overview_op {
+                                (sub.overview.is_some()
+                                    && sub.overview == state.launcher
+                                    && state.switch_direction.is_none())
+                                .then(|| state.overview_target(ws, out, raw))
+                                .flatten()
+                            } else {
+                                (state.launcher == Some(out))
+                                    .then(|| state.resolve_task(out, raw))
+                                    .flatten()
+                            };
+                            if state.visual_switcher {
+                                if let Some(id) = target {
                                     let act = match op {
                                         "focus" => None,
                                         op if op.starts_with("send-")
@@ -182,6 +214,13 @@ impl Control {
                                         }
                                         _ => continue,
                                     };
+                                    if let Some((ws, _)) = overview_op {
+                                        state.shortcut(
+                                            Action::Switch(ws),
+                                            SERIAL_COUNTER.next_serial(),
+                                        );
+                                        let _ = state.topology.select(out);
+                                    }
                                     state.shortcut(
                                         Action::Activate(id),
                                         SERIAL_COUNTER.next_serial(),
@@ -245,6 +284,9 @@ impl Control {
     }
     pub fn update(&self, state: &mut AppState) {
         let mut sub = self.sub.borrow_mut();
+        if sub.overview != state.launcher || state.switch_direction.is_some() {
+            sub.overview = None;
+        }
         let Some(peer) = sub.peer.as_ref() else {
             return;
         };
@@ -283,8 +325,16 @@ impl Control {
             if let Some(next) = state.switch_direction {
                 let _ = write!(msg, "\nswitch\t{}", if next { "next" } else { "previous" });
             }
-            for (id, title, app) in state.task_rows(out) {
-                let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
+            if sub.overview == Some(out) {
+                msg.push_str("\noverview");
+                for row in state.overview_rows() {
+                    msg.push('\n');
+                    msg.push_str(&row);
+                }
+            } else {
+                for (id, title, app) in state.task_rows(out) {
+                    let _ = write!(msg, "\ntask\t{id}\t{title}\t{app}");
+                }
             }
         }
         if msg == sub.last {

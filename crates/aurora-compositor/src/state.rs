@@ -268,6 +268,41 @@ impl AppState {
     pub(crate) fn resolve_task(&self, out: OutputId, raw: u64) -> Option<WindowId> {
         self.windows.tasks_on(out).find(|w| w.get() == raw)
     }
+    pub(crate) fn overview_rows(&self) -> Vec<String> {
+        let mut tasks: Vec<_> = self.windows.mapped_tasks().collect();
+        tasks.sort_by_key(|(ws, out, id)| (ws.0, out.0, id.get()));
+        tasks
+            .into_iter()
+            .take(40)
+            .map(|(ws, out, id)| {
+                let (title, app) = self.task_text(id);
+                let flag = if self.windows.minimized(id) {
+                    "Minimized"
+                } else if self.windows.focused() == Some(id) {
+                    "Active"
+                } else {
+                    "Open"
+                };
+                format!(
+                    "row\t{}\t{}\t{}\t{flag}\t{title}\t{app}",
+                    ws.0,
+                    out.0,
+                    id.get()
+                )
+            })
+            .collect()
+    }
+    pub(crate) fn overview_target(
+        &self,
+        ws: WorkspaceId,
+        out: OutputId,
+        raw: u64,
+    ) -> Option<WindowId> {
+        self.windows
+            .mapped_tasks()
+            .find(|&(w, o, id)| (w, o, id.get()) == (ws, out, raw))
+            .map(|(_, _, id)| id)
+    }
     fn task_text(&self, id: WindowId) -> (String, String) {
         use smithay::wayland::shell::xdg::XdgToplevelSurfaceData;
         let scrub = |s: Option<&str>| {
