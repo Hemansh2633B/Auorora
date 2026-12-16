@@ -294,7 +294,7 @@ impl AppState {
     }
     pub(crate) fn overview_target(
         &self,
-        ws: WorkspaceId,
+        ws: aurora_core::workspace::WorkspaceId,
         out: OutputId,
         raw: u64,
     ) -> Option<WindowId> {
