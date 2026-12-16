@@ -115,9 +115,13 @@ jobs:
             exit 1
           fi
       - name: Function-row service worker on private provider buses
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
           cargo build --locked -p aurora-system-services --bin aurora-hotkeys
-          dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"; exec /usr/bin/python3 tests/services/hotkey-worker.py target/debug/aurora-hotkeys'
+          if ! dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"; exec /usr/bin/python3 tests/services/hotkey-worker.py target/debug/aurora-hotkeys' >/tmp/function-worker 2>&1; then
+            tail -c 3800 /tmp/function-worker | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
       - name: Paired status stream and virtual PipeWire mixer
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |

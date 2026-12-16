@@ -229,22 +229,18 @@ impl Center {
             } else {
                 Self::window(false)
             };
-            if let Some(connector) = hints
+            let monitor = hints
                 .get("x-aurora-output")
                 .and_then(|v| v.get::<String>())
                 .filter(|n| aurora_core::output::valid_name(n))
-            {
-                if let Some(m) = gtk::prelude::WidgetExt::display(&w)
-                    .monitors()
-                    .iter::<gtk::gdk::Monitor>()
-                    .flatten()
-                    .find(|m| m.connector().as_deref() == Some(connector.as_str()))
-                {
-                    w.set_monitor(Some(&m));
-                }
-            } else {
-                w.set_monitor(None::<&gtk::gdk::Monitor>);
-            }
+                .and_then(|connector| {
+                    gtk::prelude::WidgetExt::display(&w)
+                        .monitors()
+                        .iter::<gtk::gdk::Monitor>()
+                        .flatten()
+                        .find(|m| m.connector().as_deref() == Some(connector.as_str()))
+                });
+            w.set_monitor(monitor.as_ref());
             w.set_child(Some(&self.card(&e)));
             w.present();
             let weak = Rc::downgrade(self);

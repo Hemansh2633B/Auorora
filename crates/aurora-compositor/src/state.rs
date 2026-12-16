@@ -154,7 +154,7 @@ pub struct AppState {
     #[cfg(feature = "native")]
     pub(crate) pad_enabled: Option<bool>,
     suppressed: HashSet<Keycode>,
-    bindings: Table,
+    pub(crate) bindings: Table,
     layout_dirty: bool,
     pub config: Config,
     pub running: Arc<AtomicBool>,

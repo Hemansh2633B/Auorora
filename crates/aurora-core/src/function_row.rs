@@ -141,6 +141,36 @@ pub const SPECIAL: &[Special] = &[
         binding: None,
     },
     Special {
+        name: "XF86TouchpadOn",
+        symbol: 0x1008ffb0,
+        evdev: 531,
+        binding: None,
+    },
+    Special {
+        name: "XF86TouchpadOff",
+        symbol: 0x1008ffb1,
+        evdev: 532,
+        binding: None,
+    },
+    Special {
+        name: "XF86CameraAccessEnable",
+        symbol: 0x1008124b,
+        evdev: 587,
+        binding: None,
+    },
+    Special {
+        name: "XF86CameraAccessDisable",
+        symbol: 0x1008124c,
+        evdev: 588,
+        binding: None,
+    },
+    Special {
+        name: "XF86Fn",
+        symbol: 0x100811d0,
+        evdev: 464,
+        binding: None,
+    },
+    Special {
         name: "XF86Fn_Esc",
         symbol: 0x100811d1,
         evdev: 465,
@@ -166,7 +196,7 @@ pub fn function_code(n: u32) -> Option<u32> {
 }
 pub fn evdev_symbol(code: u32) -> Option<u32> {
     match code {
-        200 => Some(0x1008ff14),
+        200 | 207 => Some(0x1008ff14),
         201 => Some(0x1008ff31),
         _ => SPECIAL.iter().find(|k| k.evdev == code).map(|k| k.symbol),
     }

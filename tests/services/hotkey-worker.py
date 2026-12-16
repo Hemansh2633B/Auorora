@@ -13,6 +13,8 @@ assert os.environ['DBUS_SYSTEM_BUS_ADDRESS'] == os.environ['DBUS_SESSION_BUS_ADD
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 ctx = GLib.MainContext.default()
 level = 1
+stall = False
+late = []
 writes = []
 notices = []
 media_calls = []
@@ -44,6 +46,9 @@ def daemon(method, sig, args):
 
 def keyboard(conn, sender, path, iface, method, args, inv):
     global level
+    if stall:
+        late.append(inv)  # retain without fulfilling: exercise worker timeout
+        return
     if method == 'SetBrightness':
         (target,) = args.unpack(); writes.append(target)
         # Simulate a provider that clamps requests; OSD must use readback.
@@ -102,5 +107,7 @@ with ExitStack() as stack:
     assert notices[-1][6]['x-aurora-output']=='eDP-1'
     daemon('ReleaseName','(s,)',(up,));key('keyboard_light_down');assert notices[-1][4]=='NOT AVAILABLE' and writes==[2,3]
     own(up);key('keyboard_light_toggle');assert writes[-1]==0 and notices[-1][4]=='0% (0/4)'
+    stall=True; key('keyboard_light_up'); assert notices[-1][4]=='NOT AVAILABLE' and writes[-1]==0
+    stall=False; late.pop().return_dbus_error('org.freedesktop.DBus.Error.Failed','late reply');key('keyboard_light_up'); assert notices[-1][4]=='25% (1/4)'
     key('media_play');assert media_calls==['PlayPause'];key('media_next');assert notices[-1][4]=='NOT AVAILABLE'
 print('Confirmed backlight clamp/readback, absent/reacquired owner, OSD replacement and MPRIS dispatch')
