@@ -247,7 +247,16 @@ def visible_node(check):
 wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
 if rust_choices:
     check = wait('boolean application choice', lambda:visible_node(lambda n:n.name=='Include extras' and n.getRole()==pyatspi.ROLE_CHECK_BOX))
-    assert check.queryAction().doAction(0)
+    # GTK4 exposes this checkbox's role/state but not an AT-SPI Action.
+    # Exercise actual keyboard navigation in the focused host/Wayland chooser.
+    assert not check.getState().contains(pyatspi.STATE_CHECKED)
+    for _ in range(48):
+        if check.getState().contains(pyatspi.STATE_FOCUSED):
+            break
+        subprocess.run([xdotool, 'key', 'Tab'], check=True, timeout=2)
+        time.sleep(.04)
+    assert check.getState().contains(pyatspi.STATE_FOCUSED), 'choice unreachable using Tab'
+    subprocess.run([xdotool, 'key', 'space'], check=True, timeout=2)
     wait('choice visibly enabled', lambda:check.getState().contains(pyatspi.STATE_CHECKED))
 subprocess.run([xdotool,'key','ctrl+l'],check=True)
 entry=wait('location entry',lambda:visible_node(lambda n:n.getState().contains(pyatspi.STATE_FOCUSED) and

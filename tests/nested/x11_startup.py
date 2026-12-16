@@ -11,16 +11,33 @@ from Xlib import X, display
 
 
 def client():
-    d = display.Display()
-    x = d.screen().root.create_window(10, 10, 96, 64, 0, X.CopyFromParent)
-    x.set_wm_class('fixture-instance', 'AuroraStartupClass')
-    x.set_wm_name('Startup fixture')
-    seq = os.environ['DESKTOP_STARTUP_ID']
+    # Capture the launch data before GDK consumes it. This fixture tests the
+    # launcher's own completion signal, not GTK's automatic completion message.
+    seq = os.environ.pop('DESKTOP_STARTUP_ID')
     assert re.fullmatch(r'aurora-[0-9a-f]{16}_TIME[0-9]+', seq)
     assert seq != os.environ.get('XDG_ACTIVATION_TOKEN')
+    import gi
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('GdkX11', '3.0')
+    from gi.repository import GdkX11, GLib, Gtk
+    Gtk.Window.set_auto_startup_notification(False)
+    window = Gtk.Window(title='Startup fixture')
+    window.set_wmclass('fixture-instance', 'AuroraStartupClass')
+    window.set_default_size(160, 80)
+    window.add(Gtk.Label(label='Startup notification recipient'))
+    window.realize()
+    window.get_display().sync()
+    d = display.Display()
+    x = d.create_resource_object('window', GdkX11.X11Window.get_xid(window.get_window()))
+    assert x.get_wm_class() == ('fixture-instance', 'AuroraStartupClass')
     x.change_property(d.intern_atom('_NET_STARTUP_ID'), d.intern_atom('UTF8_STRING'), 8, seq.encode())
-    x.map(); d.sync()
-    time.sleep(1.25)
+    d.sync()
+    window.show_all()
+    # Run a rendering toolkit event loop: an X MapNotify is not proof of a
+    # committed buffer on the XWM's corresponding Wayland toplevel.
+    GLib.timeout_add(1600, lambda: Gtk.main_quit() or False)
+    Gtk.main()
+    window.destroy()
     d.close()
 
 
@@ -34,17 +51,21 @@ def drive(binary):
     d = display.Display()
     first, more = [d.intern_atom(s) for s in ('_NET_STARTUP_INFO_BEGIN', '_NET_STARTUP_INFO')]
     d.screen().root.change_attributes(event_mask=X.PropertyChangeMask); d.sync()
-    messages = []; chunks = {}; seen = False
+    messages = []; chunks = {}; seen = False; snapshots = []
     tmp = runtime / (ws + '.shell.' + str(os.getpid()))
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as report:
         report.bind(str(tmp)); report.sendto(b'2 hello', str(runtime / ('aurora-control-'+ws)))
+        report.settimeout(2)
+        assert report.recv(16384).startswith(b'2 state '), 'missing compositor subscription'
         with sp.Popen([binary, '--launch-id', 'org.example.Startup.desktop'], env=dict(os.environ, XDG_DATA_HOME=str(root))) as p:
             try:
                 end = time.monotonic()+3.5  # must complete on map, not expiry at four seconds
                 while time.monotonic()<end and not (seen and len(messages)>=2):
                     ready, _, _ = select.select([report, d], [], [], .05)
                     if report in ready:
-                        seen |= b'\tAuroraStartupClass' in report.recv(16384)
+                        packet = report.recv(16384)
+                        snapshots.append(packet[-240:])
+                        seen |= b'\tAuroraStartupClass' in packet
                     while d.pending_events():
                         e = d.next_event()
                         if e.type!=X.ClientMessage or e.client_type not in (first,more): continue
@@ -52,11 +73,11 @@ def drive(binary):
                         if e.client_type==first: chunks[sender] = bytearray()
                         if sender not in chunks: continue
                         chunks[sender].extend(bytes(e.data[1]))
-                        if 0 in chunks[sender]: messages.append(bytes(chunks.pop(sender)).split(b'\0')[0])
-                assert seen, f'WM_CLASS did not reach native task; wire messages={len(messages)}, launcher={p.poll()}'
+                        if 0 in chunks[sender]: messages.append((sender, bytes(chunks.pop(sender)).split(b'\0')[0]))
+                assert seen, f'WM_CLASS did not reach native task; wire messages={len(messages)}, launcher={p.poll()}, states={snapshots[-3:]!r}'
                 assert len(messages)==2, f'expected new/remove before expiry; observed {len(messages)}'
-                seq = re.fullmatch(rb'new: ID=(aurora-[0-9a-f]{16}_TIME\d+) NAME=Aurora SCREEN=\d+',messages[0])
-                assert seq and messages[1]==b'remove: ID='+seq[1], 'startup sequence did not retire on mapped ID'
+                seq = re.fullmatch(rb'new: ID=(aurora-[0-9a-f]{16}_TIME\d+) NAME=Aurora SCREEN=\d+',messages[0][1])
+                assert seq and messages[1]==(messages[0][0], b'remove: ID='+seq[1]), 'startup sequence did not retire on mapped ID'
                 assert p.wait(timeout=3)==0
             finally:
                 if p.poll() is None: p.kill()
