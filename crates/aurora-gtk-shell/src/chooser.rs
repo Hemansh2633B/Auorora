@@ -152,30 +152,9 @@ pub(super) fn chooser(
                     gtk::accessible::Property::Description(detail),
                 ]);
                 if let Action::Task(id) = action {
-                    let id = *id;
-                    let peer = peer.clone();
-                    aurora_ui::item_menu(
-                        &item,
-                        &[
-                            ("focus", "Raise or restore"),
-                            ("snap-left", "Snap left"),
-                            ("snap-right", "Snap right"),
-                            ("snap-top-left", "Snap top left"),
-                            ("snap-top-right", "Snap top right"),
-                            ("snap-bottom-left", "Snap bottom left"),
-                            ("snap-bottom-right", "Snap bottom right"),
-                            ("minimize", "Minimize"),
-                            ("maximize", "Toggle maximize"),
-                            ("fullscreen", "Toggle fullscreen"),
-                            ("float", "Tile or float"),
-                            ("output", "Move to other output"),
-                        ],
-                        move |op| {
-                            if let Some(shell) = peer.upgrade() {
-                                shell.send(&format!("3 task {output} {id} {op}"));
-                            }
-                        },
-                    );
+                    if let Some(shell) = peer.upgrade() {
+                        task_menu(&item, &shell, output, *id);
+                    }
                 }
                 list.append(&item);
                 actions.push(action.clone());
@@ -261,4 +240,67 @@ pub(super) fn chooser(
         search.grab_focus();
     }
     w
+}
+
+fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, output: u64, id: u64) {
+    let group = gio::SimpleActionGroup::new();
+    let invoke = gio::SimpleAction::new("perform", Some(glib::VariantTy::STRING));
+    let weak = Rc::downgrade(shell);
+    invoke.connect_activate(move |_, v| {
+        if let (Some(shell), Some(op)) = (weak.upgrade(), v.and_then(|v| v.str())) {
+            shell.send(&format!("3 task {output} {id} {op}"));
+        }
+    });
+    group.add_action(&invoke);
+    widget.insert_action_group("task", Some(&group));
+    let menu = gio::Menu::new();
+    let add = |m: &gio::Menu, label: &str, op: &str| {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("task.perform"), Some(&op.to_variant()));
+        m.append_item(&item);
+    };
+    for (label, op) in [
+        ("Raise or restore", "focus"),
+        ("Minimize", "minimize"),
+        ("Toggle maximize", "maximize"),
+        ("Toggle fullscreen", "fullscreen"),
+        ("Tile or float", "float"),
+    ] {
+        add(&menu, label, op);
+    }
+    let snap = gio::Menu::new();
+    for op in [
+        "left",
+        "right",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+    ] {
+        add(&snap, &op.replace('-', " "), &format!("snap-{op}"));
+    }
+    menu.append_submenu(Some("Snap to…"), &snap);
+    let state = shell.state.borrow();
+    if state.ids.len() > 1 {
+        add(&menu, "Move to other output", "output");
+    }
+    for (label, prefix) in [
+        ("Move to workspace…", "send"),
+        ("Move and follow…", "follow"),
+    ] {
+        let spaces = gio::Menu::new();
+        for (n, name, _) in &state.spaces {
+            if *n != state.ws {
+                add(
+                    &spaces,
+                    &format!("Workspace {name}"),
+                    &format!("{prefix}-{n}"),
+                );
+            }
+        }
+        if spaces.n_items() > 0 {
+            menu.append_submenu(Some(label), &spaces);
+        }
+    }
+    aurora_ui::context_menu(widget, &menu);
 }

@@ -151,6 +151,34 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn space_rows(&self) -> impl Iterator<Item = (u8, &str, bool)> {
+        (1..=9).filter_map(|n| {
+            self.windows
+                .workspace(aurora_core::workspace::WorkspaceId(n))
+                .ok()
+                .map(|w| (n, w.name.as_str(), w.members().is_empty()))
+        })
+    }
+    pub(crate) fn change_space(&mut self, n: u8, create: bool) {
+        use aurora_core::workspace::WorkspaceId;
+        let id = WorkspaceId(n);
+        if create && self.windows.workspace(id).is_err() {
+            if self.windows.create_workspace(id).is_ok() {
+                if let Some(name) = self
+                    .config
+                    .shell
+                    .workspace_names
+                    .split(';')
+                    .nth(usize::from(n) - 1)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = self.windows.rename(id, name.to_string());
+                }
+            }
+        } else if !create {
+            let _ = self.windows.remove_workspace(id);
+        }
+    }
     pub fn valid_workspace(&self, id: aurora_core::workspace::WorkspaceId) -> bool {
         self.windows.workspace(id).is_ok()
     }
@@ -338,6 +366,19 @@ impl AppState {
             running,
             dirty: true,
         };
+        for (i, name) in state
+            .config
+            .shell
+            .workspace_names
+            .split(';')
+            .enumerate()
+            .filter(|(_, s)| !s.is_empty())
+        {
+            let _ = state.windows.rename(
+                aurora_core::workspace::WorkspaceId(i as u8 + 1),
+                name.to_string(),
+            );
+        }
         if !state.native {
             state.resize_output(output_size);
         }

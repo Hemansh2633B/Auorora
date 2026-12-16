@@ -15,6 +15,12 @@ struct Field(&'static str, &'static str, &'static str, Kind);
 use Kind::*;
 const FIELDS: &[Field] = &[
     Field(
+        "Windows",
+        "Workspace names (1 to 9, separated by semicolons)",
+        "shell.workspace_names",
+        Text(""),
+    ),
+    Field(
         "Appearance",
         "Favorite apps (space-separated desktop IDs)",
         "shell.favorites",

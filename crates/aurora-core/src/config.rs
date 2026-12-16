@@ -122,6 +122,7 @@ pub enum ShellClient {
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
     pub favorites: String,
+    pub workspace_names: String,
     pub client: ShellClient,
     pub desktop_directory: String,
     pub theme: Theme,
@@ -167,6 +168,7 @@ impl Default for ShellConfig {
     fn default() -> Self {
         Self {
             favorites: String::new(),
+            workspace_names: String::new(),
             client: Default::default(),
             desktop_directory: String::new(),
             theme: Theme::Dark,
@@ -234,6 +236,19 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.shell.workspace_names.split(';').count() > 9
+            || self.shell.workspace_names.split(';').any(|s| {
+                s.chars().count() > 24
+                    || s.chars().any(|c| {
+                        c.is_control()
+                            || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+                    })
+            })
+        {
+            return Err(ConfigError::InvalidValue(
+                "Use up to nine workspace names of at most 24 characters",
+            ));
+        }
         let fav = &self.shell.favorites;
         if fav.len() > 4096
             || fav.split_whitespace().count() > 32
