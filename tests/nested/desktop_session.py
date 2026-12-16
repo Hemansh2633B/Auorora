@@ -212,7 +212,23 @@ def run(stack, work, binary, runtime, start, until, quiet):
     if dest:
         Path(dest).mkdir(parents=True, exist_ok=True)
         ImageGrab.grab().save(Path(dest) / "launcher.png")
+    # Change installation twice without reopening, typing again or touching
+    # the panel. The selected result paints a tall accent stripe; compare the
+    # result area only (not the search text, cursor, clock or desktop).
+    def result_selected():
+        region = ImageGrab.grab().convert("RGB").crop((705, 330, 753, 423))
+        return any(n >= 90 and color == accent for n, color in region.getcolors(5000))
+
     mouse("type", "no-results")
+    wait("initial query has no selected application", lambda: not result_selected())
+    live = appdir / "live.desktop"
+    for _ in range(2):
+        temp = live.with_suffix(".tmp")
+        temp.write_text("[Desktop Entry]\nType=Application\nName=no-results fixture\nExec=/usr/bin/false\n")
+        temp.replace(live)
+        wait("installed result painted without further input", result_selected)
+        live.unlink()
+        wait("uninstalled result erased without further input", lambda: not result_selected())
     mouse("key", "Return")
     assert not marker.exists()
     mouse("key", "Escape")

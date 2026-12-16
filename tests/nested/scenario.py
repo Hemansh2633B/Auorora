@@ -154,15 +154,45 @@ def scenario(stack, restart):
         until('activation destination mapped', lambda: b'frame\n' in dest_log.read_bytes(), dest)
         src, src_log = start(stack, 'activation-source', [work/'pattern'], env)
         until('activation origin has input', lambda: b'keyboard enter' in src_log.read_bytes(), src)
-        src.stdin.write(b'T'); src.stdin.flush()
-        until('token probe ready', lambda: b'armed activation' in src_log.read_bytes(), src)
-        sp.run(['xdotool','key','a'],check=True,timeout=4)
-        until('token delivered from real input', lambda: b'gesture token delivered' in src_log.read_bytes(), src)
-        before=dest_log.stat().st_size
-        dest.stdin.write(b'B'); dest.stdin.flush()
+        token = Path(env['AURORA_ACTIVATION_FILE'])
+
+        def completed(proc, log, cmd, message):
+            pos = log.stat().st_size
+            proc.stdin.write(cmd)
+            proc.stdin.flush()
+            until(message.decode(), lambda: message in log.read_bytes()[pos:], proc)
+
+        def real_token():
+            completed(src, src_log, b'T', b'armed activation')
+            pos = src_log.stat().st_size
+            sp.run(['xdotool', 'key', 'a'], check=True, timeout=4)
+            until('real input dispatched token', lambda: b'gesture token delivered' in src_log.read_bytes()[pos:], src)
+
+        def assert_receiver(proc, log):
+            pos = log.stat().st_size
+            sp.run(['xdotool', 'key', 'b'], check=True, timeout=4)
+            until('activation policy routes keyboard input', lambda: b'key 48 1' in log.read_bytes()[pos:], proc)
+
+        # The protocol returns an opaque string even when issuance was denied.
+        # Test keyboard delivery after a server roundtrip, not string content.
+        completed(src, src_log, b'N', b'gesture token delivered')
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert_receiver(src, src_log)
+        token.unlink()
+        real_token()
+        time.sleep(5.1)  # exceeds the server's five-second grant lifetime
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert_receiver(src, src_log)
+        token.unlink()
+        real_token()
+        before = dest_log.stat().st_size
+        completed(dest, dest_log, b'B', b'activation processed')
         until('transferred token focused destination', lambda: b'keyboard enter' in dest_log.read_bytes()[before:], dest)
-        sp.run(['xdotool','key','b'],check=True,timeout=4)
-        until('destination receives input', lambda: b'key 48 1' in dest_log.read_bytes()[before:], dest)
+        # Replay to the original client before sending any fresh input. A new
+        # keypress would invalidate the grant and hide a one-shot policy bug.
+        completed(src, src_log, b'B', b'activation processed')
+        assert_receiver(dest, dest_log)
+        token.unlink()
         for p in (src,dest):
             p.stdin.write(b'q'); p.stdin.flush(); assert p.wait(timeout=5)==0
     if not restart and os.getenv('AURORA_TEST_KDE'):

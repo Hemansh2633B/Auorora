@@ -194,6 +194,7 @@ int main(void) {
         if (read(STDIN_FILENO, &cmd, 1) != 1) break;
 #ifdef AURORA_ACTIVATION_PROBE
         if(cmd=='T'){assert(activation);arm_activation=1;puts("armed activation");}
+        if(cmd=='N'){assert(activation);issue(0);}
         if(cmd=='B'){assert(activation);redeem();}
 #endif
         if (cmd == 'A') {defer_ack=1;puts("deferring ack");}
