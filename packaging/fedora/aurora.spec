@@ -117,9 +117,10 @@ cargo build --offline --locked --workspace --release --no-default-features
 %install
 install -Dm755 target/release/aurora-welcome %{buildroot}%{_bindir}/aurora-welcome
 install -Dm644 services/settings/org.aurora.Welcome.desktop %{buildroot}%{_datadir}/applications/org.aurora.Welcome.desktop
-for icon in artwork/icons/*.svg; do install -Dm644 "$icon" "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/${icon##*/}"; done
 install -d %{buildroot}%{_datadir}/aurora/wallpapers
 install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
+install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -m644 icons/hicolor/scalable/apps/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
 install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
 install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop
@@ -183,6 +184,9 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-native-session
 %endif
 %{_datadir}/aurora/
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Aurora.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Compositor.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Portal.svg
 
 %files files
 %{_datadir}/icons/hicolor/scalable/apps/org.aurora.Files.svg
@@ -213,9 +217,9 @@ target/release/aurora-compositor --backend winit --diagnose
 %license LICENSE
 %{_libexecdir}/aurora-notifications
 %{_datadir}/applications/aurora-notifications.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Notifications.svg
 
 %files settings
-%{_datadir}/icons/hicolor/scalable/apps/aurora-settings.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.aurora.Welcome.svg
 %{_bindir}/aurora-welcome
 %{_datadir}/applications/org.aurora.Welcome.desktop
@@ -225,8 +229,11 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_libexecdir}/aurora/display-editor
 %{_libexecdir}/aurora/aurora-clipboard
 %{_datadir}/applications/aurora-clipboard.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Clipboard.svg
 %{_bindir}/aurora-settings
 %{_datadir}/applications/aurora-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Settings.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Display.svg
 
 %files config
 %license LICENSE

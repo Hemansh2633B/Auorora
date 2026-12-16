@@ -1,4 +1,33 @@
-# Aurora
+<p align="center">
+  <img src="branding/aurora-wordmark.svg" alt="Aurora — Polar Light" width="760">
+</p>
+
+<p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
+
+[Brand identity](docs/BRAND_IDENTITY.md) · [Application icons](icons/README.md)
+
+## Native application icon family
+
+<table>
+  <tr>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Aurora.svg" width="72" alt="Aurora"><br><sub>Aurora</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Files.svg" width="72" alt="Files"><br><sub>Files</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Terminal.svg" width="72" alt="Terminal"><br><sub>Terminal</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.SystemMonitor.svg" width="72" alt="System Monitor"><br><sub>System Monitor</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Settings.svg" width="72" alt="Settings"><br><sub>Settings</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Display.svg" width="72" alt="Display"><br><sub>Display</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Clipboard.svg" width="72" alt="Clipboard"><br><sub>Clipboard</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Notifications.svg" width="72" alt="Notifications"><br><sub>Notifications</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Compositor.svg" width="72" alt="Compositor"><br><sub>Compositor</sub></td>
+    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Portal.svg" width="72" alt="Portal"><br><sub>Portal</sub></td>
+  </tr>
+</table>
+
+## Aurora visual identity
+
+Aurora's native applications and session components share the **Pixel World** identity: dark RPG-style menus, crisp 8-bit silhouettes, violet and cyan highlights, and original pixel-art symbols. The repository includes the standalone mark, wordmark and hicolor SVG application icons. The native launcher renders the same app artwork when the system SVG loader is available.
 
 ## 0.9 development · everyday desktop (draft)
 

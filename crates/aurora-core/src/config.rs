@@ -174,11 +174,11 @@ impl Default for ShellConfig {
             theme: Theme::Dark,
             gtk_theme: String::new(),
             icon_theme: String::new(),
-            font_family: String::new(),
+            font_family: "monospace".into(),
             panel_edge: PanelEdge::Top,
             panel_height: 36,
-            background: 0x182b37,
-            accent: 0x85e0bd,
+            background: 0x0b0d1f,
+            accent: 0x5147ce,
         }
     }
 }

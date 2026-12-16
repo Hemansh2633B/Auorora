@@ -33,7 +33,7 @@ if [[ -x $here/run-nested-session.sh ]]; then
   ln -s "$bin/debug/aurora-clipboard" "$preview/bin/aurora-clipboard"
   ln -s "$bin/debug/aurora-welcome" "$preview/bin/aurora-welcome"
   mkdir -p "$XDG_DATA_HOME/icons/hicolor/scalable/apps"
-  cp "$root"/artwork/icons/*.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/"
+  cp "$root"/icons/hicolor/scalable/apps/*.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/"
   cp "$root/services/settings/org.aurora.Welcome.desktop" "$XDG_DATA_HOME/applications/"
   ln -s "$bin/debug/aurora-settings" "$preview/bin/aurora-settings"
   for app in files terminal system-monitor; do

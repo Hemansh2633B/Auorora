@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges" role="img" aria-labelledby="title desc">
+<title id="title">Welcome to Aurora</title><desc id="desc">A glowing star above the open pages of a field guide.</desc>
+<path fill="#272B68" d="M4 0h56v4h4v56h-4v4H4v-4H0V4h4z"/><path fill="#10132A" d="M4 4h56v56H4z"/>
+<path fill="#FFD982" d="M28 8h8v8h8v4h-8v8h-8v-8h-8v-4h8z"/>
+<path fill="#5147CE" d="M8 28h12v4h8v4h8v-4h8v-4h12v24H44v4H20v-4H8z"/>
+<path fill="#E8E7FF" d="M12 32h8v4h8v4h4v8h-4v-4h-8v-4h-8z"/><path fill="#36CDE8" d="M52 32h-8v4h-8v4h-4v8h4v-4h8v-4h8z"/>
+</svg>

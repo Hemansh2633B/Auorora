@@ -102,7 +102,8 @@ jobs:
           for bin in aurora-settings aurora-welcome aurora-files aurora-terminal aurora-system-monitor; do test -x /usr/bin/"$bin"; done
           for id in org.aurora.{Files,Terminal,SystemMonitor,Welcome} aurora-settings; do
             desktop-file-validate "/usr/share/applications/$id.desktop"
-            test -s "/usr/share/icons/hicolor/scalable/apps/$id.svg"
+            icon=$(sed -n 's/^Icon=//p' "/usr/share/applications/$id.desktop")
+            test -s "/usr/share/icons/hicolor/scalable/apps/$icon.svg"
           done
           descriptor=/usr/share/wayland-sessions/aurora-experimental.desktop
           grep -Fx 'Exec=/usr/bin/aurora-native-session' "$descriptor"

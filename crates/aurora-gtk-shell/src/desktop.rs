@@ -98,12 +98,13 @@ impl Desktop {
                     aurora_shell_common::apps::discover(&ids)
                         .into_iter()
                         .filter(|a| ids.split_whitespace().any(|id| id == a.id))
+                        .map(|a| (a.path().to_owned(), a.name))
                         .collect::<Vec<_>>()
                 })
                 .await
                 .unwrap_or_default();
-                for entry in registered {
-                    let Some(app) = gio::DesktopAppInfo::from_filename(entry.path()) else {
+                for (path, name) in registered {
+                    let Some(app) = gio::DesktopAppInfo::from_filename(path) else {
                         continue;
                     };
                     let b = gtk::Button::new();
@@ -111,9 +112,9 @@ impl Desktop {
                     if let Some(icon) = app.icon() {
                         label.append(&gtk::Image::from_gicon(&icon));
                     }
-                    label.append(&gtk::Label::new(Some(&entry.name)));
+                    label.append(&gtk::Label::new(Some(&name)));
                     b.set_child(Some(&label));
-                    b.update_property(&[gtk::accessible::Property::Label(&entry.name)]);
+                    b.update_property(&[gtk::accessible::Property::Label(&name)]);
                     let note = note.clone();
                     b.connect_clicked(move |_| {
                         if app.launch(&[], None::<&gio::AppLaunchContext>).is_err() {

@@ -53,7 +53,7 @@ const SHORTCUTS: [(&str, &str); 4] = [
     ("Stats", "org.aurora.SystemMonitor.desktop"),
     ("Alerts", "aurora-notifications.desktop"),
 ];
-const SHORTCUT_WIDTH: i32 = 50;
+const SHORTCUT_WIDTH: i32 = 58;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -182,7 +182,7 @@ fn session(
         },
     )?;
     let shm = Shm::bind(&globals, &qh)?;
-    let apps = apps::discover(&settings.favorites);
+    let apps = apps::discover_with_icons(&settings.favorites);
     let mut app = Shell {
         pool: SlotPool::new(4096, &shm)?,
         shm,
@@ -379,7 +379,7 @@ impl Shell {
                     self.query.push('@')
                 }
                 self.selected = 0;
-                self.apps = apps::discover(&self.settings.favorites);
+                self.apps = apps::discover_with_icons(&self.settings.favorites);
                 self.create(qh, out, Kind::Launcher);
             }
         }
@@ -461,9 +461,13 @@ impl Shell {
                     if pane.hover == Some(0) {
                         c.tile(3, 3, BRAND - 7, h - 6, hover)
                     }
-                    c.tile(9, y + 2, 14, 14, accent);
-                    c.rect(13, y + 6, 6, 6, panel);
-                    c.text(29, y, 18., "Aurora", fg);
+                    c.rect(8, y + 1, 18, 18, 0x10132a);
+                    c.rect(10, y + 12, 3, 3, 0x36cde8);
+                    c.rect(13, y + 9, 3, 3, 0x36cde8);
+                    c.rect(16, y + 6, 3, 3, 0x887bff);
+                    c.rect(19, y + 3, 3, 3, 0x887bff);
+                    c.rect(22, y + 9, 3, 3, 0xffd982);
+                    c.text(33, y, 18., "Aurora", fg);
                     for i in 1..=9 {
                         let x = BRAND + (i - 1) * STEP;
                         if pane.hover == Some(i) {
@@ -495,8 +499,13 @@ impl Shell {
                     if w >= 1100 {
                         for (i, (label, entry)) in SHORTCUTS.iter().enumerate() {
                             let x = BRAND + 9 * STEP + i as i32 * SHORTCUT_WIDTH;
-                            if self.apps.iter().any(|a| a.matches_entry(entry)) {
-                                c.text(x + 3, y, 14., label, fg);
+                            if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
+                                if let Some(icon) = &app.icon {
+                                    c.pixbuf(icon, x + 2, y + 1, 16);
+                                } else {
+                                    c.tile(x + 2, y + 2, 15, 15, accent);
+                                }
+                                c.text(x + 21, y, 13., label, fg);
                             }
                         }
                     }
@@ -588,8 +597,13 @@ impl Shell {
                                 muted,
                             );
                         } else {
-                            c.text(26, y + 1, 17., &self.apps[idx].name, fg);
-                            c.text(26, y + 20, 13., &self.apps[idx].description, muted);
+                            if let Some(icon) = &self.apps[idx].icon {
+                                c.pixbuf(icon, 24, y + 4, 32);
+                            } else {
+                                c.tile(24, y + 4, 32, 32, accent);
+                            }
+                            c.text(68, y + 1, 17., &self.apps[idx].name, fg);
+                            c.text(68, y + 20, 13., &self.apps[idx].description, muted);
                         }
                     }
                 }
