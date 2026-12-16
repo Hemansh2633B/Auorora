@@ -19,3 +19,5 @@ pub mod snap;
 pub mod session_query;
 
 pub mod function_row;
+
+pub mod panels;

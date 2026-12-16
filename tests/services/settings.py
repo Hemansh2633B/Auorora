@@ -45,7 +45,7 @@ def ticks():
 initial_pss = pss_kib()
 assert ok and text.encode() == old
 rejected('Apply', '(ss)', rev, 'unknown = 1')
-rejected('Apply', '(ss)', rev, 'schema_version = 2')
+rejected('Apply', '(ss)', rev, 'schema_version = 3')
 assert path.read_bytes() == old
 
 def compete(n):

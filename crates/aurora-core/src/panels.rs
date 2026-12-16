@@ -1,0 +1,272 @@
+//! Persisted intent in logical pixels. Surface and output handles never enter a profile.
+use crate::config::{ConfigError, PanelEdge, ShellConfig};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+pub const API_VERSION: u8 = 1;
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PanelId(pub String);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    #[default]
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Align {
+    Start,
+    #[default]
+    Center,
+    End,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibility {
+    #[default]
+    Reserve,
+    Overlay,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    #[default]
+    Chrome,
+    Accent,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Launcher,
+    Tasks,
+    Pager,
+    Clock,
+    Volume,
+    Network,
+    Notifications,
+    Desktop,
+}
+impl Kind {
+    pub const ALL: [Self; 8] = [
+        Self::Launcher,
+        Self::Tasks,
+        Self::Pager,
+        Self::Desktop,
+        Self::Volume,
+        Self::Network,
+        Self::Notifications,
+        Self::Clock,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Launcher => "Applications",
+            Self::Tasks => "Task overview",
+            Self::Pager => "Workspaces",
+            Self::Clock => "Clock",
+            Self::Volume => "Volume",
+            Self::Network => "Network",
+            Self::Notifications => "Notifications",
+            Self::Desktop => "Desktop",
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Widget {
+    pub id: String,
+    pub kind: Kind,
+    #[serde(default)]
+    pub hour12: bool,
+}
+impl Widget {
+    pub fn new(kind: Kind) -> Self {
+        Self {
+            id: format!("{kind:?}").to_ascii_lowercase(),
+            kind,
+            hour12: false,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Panel {
+    pub id: PanelId,
+    pub output: String,
+    pub edge: Edge,
+    pub thickness: u16,
+    /// Zero stretches across the output.
+    pub length: u16,
+    pub align: Align,
+    pub visibility: Visibility,
+    pub style: Style,
+    pub locked: bool,
+    pub widgets: Vec<Widget>,
+}
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            id: PanelId("main".into()),
+            output: "*".into(),
+            edge: Edge::Top,
+            thickness: 36,
+            length: 0,
+            align: Align::Center,
+            visibility: Visibility::Reserve,
+            style: Style::Chrome,
+            locked: false,
+            widgets: [
+                Kind::Launcher,
+                Kind::Pager,
+                Kind::Tasks,
+                Kind::Desktop,
+                Kind::Network,
+                Kind::Clock,
+            ]
+            .into_iter()
+            .map(Widget::new)
+            .collect(),
+        }
+    }
+}
+impl Panel {
+    pub fn vertical(&self) -> bool {
+        matches!(self.edge, Edge::Left | Edge::Right)
+    }
+    /// zwlr_layer_surface_v1 anchor bits; a corner alone has no unique exclusive edge.
+    pub fn geometry(&self) -> (u32, (u32, u32), i32) {
+        let (side, start, end) = match self.edge {
+            Edge::Top => (1, 4, 8),
+            Edge::Bottom => (2, 4, 8),
+            Edge::Left => (4, 1, 2),
+            Edge::Right => (8, 1, 2),
+        };
+        let anchor = side
+            | if self.length == 0 {
+                start | end
+            } else {
+                match self.align {
+                    Align::Center => 0,
+                    Align::Start => start,
+                    Align::End => end,
+                }
+            };
+        let t = self.thickness.into();
+        let l = self.length.into();
+        (
+            anchor,
+            if self.vertical() { (t, l) } else { (l, t) },
+            if self.visibility == Visibility::Reserve {
+                self.thickness.into()
+            } else {
+                0
+            },
+        )
+    }
+}
+impl ShellConfig {
+    pub fn panel_layout(&self) -> Vec<Panel> {
+        self.panels.clone().unwrap_or_else(|| {
+            vec![Panel {
+                edge: if self.panel_edge == PanelEdge::Top {
+                    Edge::Top
+                } else {
+                    Edge::Bottom
+                },
+                thickness: self.panel_height,
+                ..Default::default()
+            }]
+        })
+    }
+    pub fn panels_for(&self, output: &str) -> Vec<Panel> {
+        self.panel_layout()
+            .into_iter()
+            .filter(|p| p.output == "*" || p.output == output)
+            .collect()
+    }
+}
+fn valid_id(s: &str) -> bool {
+    (1..=48).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
+    let bad = ConfigError::InvalidValue;
+    if panels.len() > 8 {
+        return Err(bad("at most eight panel definitions"));
+    }
+    let mut ids = HashSet::new();
+    for p in panels {
+        if !valid_id(&p.id.0) || !ids.insert(&p.id) {
+            return Err(bad("invalid or duplicate panel ID"));
+        }
+        if p.output != "*" && !valid_id(&p.output) {
+            return Err(bad("invalid panel output selector"));
+        }
+        if !(24..=128).contains(&p.thickness) || p.length != 0 && !(64..=4096).contains(&p.length) {
+            return Err(bad("invalid panel dimensions"));
+        }
+        if p.align != Align::Center && (p.length == 0 || p.visibility == Visibility::Reserve) {
+            return Err(bad("start/end require fixed length and overlay visibility"));
+        }
+        if p.widgets.is_empty() || p.widgets.len() > 16 {
+            return Err(bad("expected one to sixteen widgets per panel"));
+        }
+        let mut wids = HashSet::new();
+        for w in &p.widgets {
+            if !valid_id(&w.id) || !wids.insert(&w.id) || w.hour12 && w.kind != Kind::Clock {
+                return Err(bad("invalid widget ID or clock option"));
+            }
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    #[test]
+    fn legacy_resolution_and_output_reconnect() {
+        let c = Config::parse("[shell]\npanel_edge='bottom'\npanel_height=48").unwrap();
+        assert_eq!(c.shell.panels_for("eDP-1")[0].geometry(), (14, (0, 48), 48));
+        let text="schema_version=2\n[[shell.panels]]\nid='side'\noutput='DP-1'\nedge='left'\nthickness=44\n[[shell.panels]]\nid='bottom'\nedge='bottom'";
+        let s = Config::parse(text).unwrap().shell;
+        assert_eq!(s.panels_for("DP-1").len(), 2);
+        assert_eq!(s.panels_for("eDP-1").len(), 1);
+        assert_eq!(s.panels_for("DP-1")[0].geometry(), (7, (44, 0), 44));
+        assert_eq!(Config::parse(text).unwrap().shell, s);
+    }
+    #[test]
+    fn reject_bad_manifests() {
+        for field in [
+            "edge='diagonal'",
+            "thickness=1",
+            "output='../../home'",
+            "align='end'",
+            "widgets=[]",
+            "widgets=[{id='x',kind='run_command'}]",
+            "widgets=[{id='x',kind='pager',hour12=true}]",
+            "widgets=[{id='x',kind='clock'},{id='x',kind='clock'}]",
+            "[[shell.panels]]",
+        ] {
+            assert!(
+                Config::parse(&format!("schema_version=2\n[[shell.panels]]\n{field}")).is_err(),
+                "{field}"
+            )
+        }
+    }
+    #[test]
+    fn right_overlay() {
+        let p = Panel {
+            edge: Edge::Right,
+            length: 180,
+            align: Align::End,
+            visibility: Visibility::Overlay,
+            ..Default::default()
+        };
+        assert_eq!(p.geometry(), (10, (36, 180), 0));
+    }
+}
