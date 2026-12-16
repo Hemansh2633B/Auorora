@@ -2,7 +2,9 @@
 
 **Linux/KDE interoperability:** [architecture](COMPATIBILITY_ARCHITECTURE.md) · [matrix](COMPATIBILITY_MATRIX.md) · [compatibility lab](COMPATIBILITY_TESTING.md).
 
-**0.11 desktop foundation:** [capability inventory](PLASMA_FEATURE_PARITY.md) · [upstream source map](PLASMA_DESKTOP_REFERENCE.md) · [architecture](PLASMA_PARITY_ARCHITECTURE.md) · [programme](PLASMA_PARITY_ROADMAP.md) · [panels](PANEL_SYSTEM.md) · [widgets](WIDGET_API.md).
+**1.0.0 candidate:** [personalize your desktop](PERSONALIZATION.md) · [release gates](ROAD_TO_1.0.md).
+
+**Desktop foundation:** [capability inventory](PLASMA_FEATURE_PARITY.md) · [upstream source map](PLASMA_DESKTOP_REFERENCE.md) · [architecture](PLASMA_PARITY_ARCHITECTURE.md) · [programme](PLASMA_PARITY_ROADMAP.md) · [panels](PANEL_SYSTEM.md) · [widgets](WIDGET_API.md).
 
 **First time?** [Start Aurora in a window](../README.md#try-the-gtk-desktop-without-changing-your-login), then follow the [everyday user guide](USER_GUIDE_0.9.md). **Testing a laptop?** Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification), not a nested screenshot. **Contributing?** Start with [development](DEVELOPMENT.md) and [the source-of-truth policy](DOCUMENTATION_POLICY.md).
 
@@ -10,7 +12,7 @@
 
 - [Using the 0.9 development desktop](USER_GUIDE_0.9.md)
 - [First login and Welcome](FIRST_RUN.md)
-- [Fedora 44: build, install and remove Aurora 0.9](FEDORA_INSTALLATION.md)
+- [Fedora 44: build, install and remove the candidate](FEDORA_INSTALLATION.md)
 
 ## Everyday desktop use
 

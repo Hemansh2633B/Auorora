@@ -46,8 +46,8 @@ jobs:
             tail -120 /tmp/rpm.log
             detail=$(tail -c 3800 /tmp/rpm.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
-          rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-          rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+          rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-[0-9]*.rpm
+          rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-[0-9]*.rpm
       - name: Identify the exact Fedora candidate and lockfile
         run: python3 scripts/fedora-candidate.py stage /tmp/package-artifact --rpms /tmp/rpms/RPMS
       - uses: actions/upload-artifact@v4
@@ -80,20 +80,20 @@ jobs:
         run: |
           trap 'echo "::error::Installed transaction failed at shell line $LINENO: $BASH_COMMAND"' ERR
           # Clean base-only installation is a separate transaction from upgrade.
-          dnf install -y /tmp/candidate/aurora-desktop-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop-[0-9]*.rpm
           test -x /usr/bin/aurora-gtk-shell
           test ! -e /usr/libexec/aurora-configd
           test ! -e /usr/libexec/aurora-portal
           /usr/bin/aurora-compositor --backend drm --diagnose
           dnf remove -y aurora-desktop
           for app in files terminal system-monitor; do
-            dnf install -y /tmp/candidate/aurora-desktop-"$app"-0*.rpm
+            dnf install -y /tmp/candidate/aurora-desktop-"$app"-[0-9]*.rpm
             test -x "/usr/bin/aurora-$app"
             test ! -e /usr/bin/aurora-compositor
             dnf remove -y "aurora-desktop-$app"
             test ! -e "/usr/bin/aurora-$app"
           done
-          dnf install -y /tmp/candidate/aurora-desktop-{settings,config}-0*.rpm
+          dnf install -y /tmp/candidate/aurora-desktop-{settings,config}-[0-9]*.rpm
           test -x /usr/bin/aurora-settings
           test -x /usr/libexec/aurora-configd
           test ! -e /usr/bin/aurora-compositor
@@ -142,11 +142,11 @@ jobs:
         run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - uses: actions/checkout@v4
         with:
-          ref: 6811d7bc0740b614ebe910f905b463eac78b5e16
+          ref: 2a8e0d3728b2fc00ef27cba0938931407cd9ed49
           path: .previous
       - name: Previous release build requirements
         run: bash .github/scripts/fedora-build-deps.sh
-      - name: Upgrade the merged 0.10 desktop and verify optional removals
+      - name: Upgrade the merged 0.11 desktop and verify optional removals
         shell: bash
         run: |
           trap 'echo "::error::Upgrade transaction failed at line $LINENO: $BASH_COMMAND"' ERR
@@ -154,19 +154,19 @@ jobs:
           old=/tmp/aurora-previous
           git config --global --add safe.directory "$GITHUB_WORKSPACE/.previous"
           AURORA_RPM_DIR="$old" .previous/scripts/build-fedora-rpm.sh >/tmp/previous-build.log 2>&1 || { tail -100 /tmp/previous-build.log; exit 1; }
-          dnf install -y "$old"/RPMS/*/aurora-desktop-0*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,files,terminal,system-monitor}-0*.rpm
+          dnf install -y "$old"/RPMS/*/aurora-desktop-[0-9]*.rpm "$old"/RPMS/*/aurora-desktop-{config,settings,files,terminal,system-monitor}-[0-9]*.rpm
           test ! -e /usr/libexec/aurora-portal
           export XDG_CONFIG_HOME=$(mktemp -d)
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.10.0~dev.1'
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.11.0~dev.1'
           export XDG_DATA_HOME=$(mktemp -d)
           mkdir -p "$XDG_DATA_HOME/aurora"
           printf 'installed upgrade fixture\n' > "$XDG_DATA_HOME/aurora/example.txt"
           sha256sum "$XDG_DATA_HOME/aurora/example.txt" >>/tmp/profile.sha256
-          dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.11.0~dev.1'
+          dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-[0-9]*.rpm
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = "$(python3 scripts/release-version.py --rpm)"
           sha256sum --check /tmp/profile.sha256
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
@@ -219,9 +219,9 @@ jobs:
           EXPECTED_REVISION: ${{ !inputs.replay_run && (github.event.pull_request.head.sha || github.sha) || '' }}
         shell: bash
         run: |
-          dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
+          dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-[0-9]*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           if [[ -n $EXPECTED_REVISION ]]; then
-            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.11.0-dev.1 build $EXPECTED_REVISION"
+            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora $(python3 scripts/release-version.py) build $EXPECTED_REVISION"
           fi
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so

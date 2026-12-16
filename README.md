@@ -4,11 +4,11 @@
 
 <p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
 
-# Aurora 0.11 development desktop
+# Aurora 1.0.0 release candidate
 
 Aurora is an experimental Wayland desktop for Linux. It combines a Rust/Smithay compositor, a replaceable shell, and small graphical applications. You can try the file desktop in a window without switching logins, or install only Files, Terminal or System Monitor on Fedora.
 
-**Development status:** 0.10 is merged; `0.11.0-dev.1` starts the [Rust-native desktop foundation](docs/PLASMA_PARITY_ROADMAP.md). Try [configurable panels](docs/PANEL_SYSTEM.md); consult the [capability matrix](docs/PLASMA_FEATURE_PARITY.md) for gaps. Neither the parity programme nor a green nested run qualifies a production laptop.
+**Candidate status:** `1.0.0-rc.1` focuses on the everyday desktop: [choose your wallpaper and colors](docs/PERSONALIZATION.md), arrange [panels and widgets](docs/PANEL_SYSTEM.md), and save changes to your own profile. It is **not yet a stable release**. See [the release gates](docs/ROAD_TO_1.0.md) and [capability matrix](docs/PLASMA_FEATURE_PARITY.md).
 
 | Choose | What runs | What this demonstrates |
 |---|---|---|
@@ -82,4 +82,4 @@ python3 scripts/check-doc-links.py
 
 Licensed under [GPL-3.0-only](LICENSE).
 
-**0.10 development:** see the [qualification ledger](docs/QUALIFICATION_0.10.md) for exact CI revisions, and [Road to 1.0](docs/ROAD_TO_1.0.md) for the sixteen open acceptance gates. Hardware and manual Orca results require operators; a green nested run does not qualify a laptop.
+**Qualification:** the [0.10 ledger](docs/QUALIFICATION_0.10.md) records historical revisions only. See [Road to 1.0](docs/ROAD_TO_1.0.md) for the sixteen acceptance gates for this candidate. Hardware and manual Orca results require operators; a green nested run does not qualify a laptop.

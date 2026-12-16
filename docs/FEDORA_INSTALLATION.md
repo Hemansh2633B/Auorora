@@ -34,10 +34,10 @@ sudo dnf install aurora-desktop-suite
 For **local artifacts**, open Bash in the directory containing the matching binary RPMs for your architecture. DNF must see the local dependency RPMs as well as the metapackage:
 
 ```bash
-sudo dnf install ./aurora-desktop{,-suite,-session,-settings,-config,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm
+sudo dnf install ./aurora-desktop{,-suite,-session,-settings,-config,-portal,-notifications,-files,-terminal,-system-monitor}-[0-9]*.rpm
 ```
 
-For Terminal alone use `sudo dnf install ./aurora-desktop-terminal-0*.rpm` instead. A successful [Fedora workflow](../.github/workflows/fedora.yml) publishes unsigned binary RPMs in `experimental-fedora-rpm` with seven-day retention. Verify the source and workflow revision before using artifacts; alternatively build your own below.
+For Terminal alone use `sudo dnf install ./aurora-desktop-terminal-[0-9]*.rpm` instead. A successful [Fedora workflow](../.github/workflows/fedora.yml) publishes unsigned binary RPMs in `experimental-fedora-rpm` with seven-day retention. Verify the source and workflow revision before using artifacts; alternatively build your own below.
 
 ## Try it and check what was installed
 
@@ -90,6 +90,6 @@ Upgrade matching subpackages together, outside the Aurora session. Installing a 
 
 To remove the login entry, sign in to your other desktop, run `sudo dnf remove aurora-desktop-session` and **review the proposed transaction**. Removing the required session split can also remove the suite metapackage. Removing only the metapackage need not remove the session split. Verify the entry is gone with `test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop`. Removing RPMs is not a request to erase your profile or desktop files.
 
-## 0.10 development transaction
+## 1.0.0 release candidate transaction
 
-The 0.10 candidate uses RPM `0.10.0~dev.1` and Cargo `0.10.0-dev.1`. The upgrade job now builds the actual merged **0.9** predecessor `0ce4d54b6033aa8a107c205d9688822d450ab32c` and verifies config and data hashes after upgrade/removal. The independent Settings install includes its matching config split, not the compositor or a chooser entry. Prefix/glob examples above still apply: use a directory containing only one matching build. Interrupted transactions and a real display-manager login remain separate gates; never test those on your only usable login.
+The candidate is Cargo `1.0.0-rc.1`, RPM `1.0.0~rc.1`, which sorts before the final `1.0.0`. The upgrade job is configured to build the actual merged **0.11** predecessor `2a8e0d3728b2fc00ef27cba0938931407cd9ed49` and compare config/data hashes after upgrade and removal. This is the intended gate, not a passing result for this candidate. Use a directory containing only one matching build. Interrupted transactions and a real display-manager login remain separate gates; never test those on your only usable login.

@@ -110,9 +110,9 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 |---|---|---|---|---|---|---|
 | A01 | Global theme, application and widget style | R: shared Pixel World tokens | PARTIAL | settings + ui | Settings1 revision check | Apply across GTK and SCTK, retain high contrast. |
 | A02 | Theme creation/import/export and scheduled light/dark | R: validated asset manifest | MISSING | settings + ui | Settings1 revision check | No scripts, path traversal or unbounded assets. |
-| A03 | Color schemes, accents, font family and scaling | R: appearance fields | PARTIAL | settings + ui | Settings1 revision check | Changes retain contrast and focus visibility. |
+| A03 | Color schemes, accents, font family and scaling | R: staged palettes and individual color fields | PARTIAL | settings + ui | Settings1 revision check | Changes retain contrast and focus visibility. |
 | A04 | Icon/cursor themes and decoration preferences | R: theme negotiation | PARTIAL | settings + ui | Settings1 revision check | Missing asset falls back to a named accessible control. |
-| A05 | Per-output/activity/desktop wallpaper, scaling and slideshow | R: shell wallpaper | PARTIAL | settings + ui | Settings1 revision check | Preserve independent images and release old textures. |
+| A05 | Per-output/activity/desktop wallpaper, scaling and slideshow | R: session-wide solid color, landscapes or bounded local photo in both shells | PARTIAL | settings + ui | Settings1 revision check | Preserve independent images and release old textures. |
 | A06 | Sound themes, splash and login appearance | S: optional greeter integration | MISSING | settings + ui | Settings1 revision check | No system-wide greeter change without authorization. |
 | A07 | Module search, categories, descriptions and deep links | R: Settings pages | PARTIAL | settings + ui | Settings1 revision check | Search keywords and navigate to the exact control without a mouse. |
 | A08 | Apply, revert, restore/default and errors | S: Settings1 | PARTIAL | settings + ui | Settings1 revision check | Stale revision rejected, prior profile recoverable. |
