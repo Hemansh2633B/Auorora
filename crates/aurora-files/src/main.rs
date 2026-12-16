@@ -1,6 +1,7 @@
 use aurora_ui::file_clipboard as clipboard;
 mod listing;
 mod manager;
+mod resources;
 mod trash;
 use aurora_ui::transfer;
 use gtk::{gio, glib, prelude::*};
@@ -100,8 +101,10 @@ async fn enumerate(
 impl View {
     fn go(self: &Rc<Self>, file: gio::File, remember: bool) {
         if !file.is_native() {
-            self.status
-                .set_text("Only local files and locally mounted volumes are supported");
+            if let Some(app) = self.win.upgrade().and_then(|w| w.application()) {
+                resources::open(&app, file, true);
+                self.location.set_text(&self.cwd.borrow().parse_name());
+            }
             return;
         }
         if remember && !self.cwd.borrow().equal(&file) {
@@ -870,7 +873,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     let (w, body, header) = aurora_ui::app_window(app, "Aurora Files");
     let loc = gtk::Entry::builder()
         .hexpand(true)
-        .placeholder_text("Local folder")
+        .placeholder_text("Local folder or provider URI")
         .build();
     body.append(&loc);
     let search = gtk::SearchEntry::new();
@@ -1144,6 +1147,10 @@ fn main() -> glib::ExitCode {
         for f in files.iter().take(8) {
             if f.equal(&gio::File::for_uri("trash:///")) {
                 trash::open(a);
+                continue;
+            }
+            if !f.is_native() {
+                resources::open(a, f.clone(), false);
                 continue;
             }
             if !reuse(f, &[]) {
