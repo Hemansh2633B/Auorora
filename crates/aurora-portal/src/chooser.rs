@@ -4,7 +4,33 @@ use gtk::{gio, prelude::*};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
 use zbus::zvariant::{OwnedValue, Value};
 type Filter = (String, Vec<(u32, String)>);
-type Dialog = (gtk::FileChooserDialog, Vec<(gtk::FileFilter, Filter)>);
+type Choice = (String, String, Vec<(String, String)>, String);
+type Dialog = (
+    gtk::FileChooserDialog,
+    Vec<(gtk::FileFilter, Filter)>,
+    Vec<Choice>,
+);
+fn valid_choices(choices: &[Choice]) -> bool {
+    let valid = |s: &str| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
+    let mut ids = std::collections::HashSet::new();
+    choices.len() <= 16
+        && choices.iter().all(|(id, title, options, initial)| {
+            let mut values = std::collections::HashSet::new();
+            valid(id)
+                && valid(title)
+                && ids.insert(id)
+                && options.len() <= 32
+                && options
+                    .iter()
+                    .all(|(v, text)| valid(v) && valid(text) && values.insert(v))
+                && (initial.is_empty()
+                    || if options.is_empty() {
+                        matches!(initial.as_str(), "true" | "false")
+                    } else {
+                        values.contains(initial)
+                    })
+        })
+}
 fn take<T: TryFrom<OwnedValue>>(map: &mut Options, k: &str) -> Option<Option<T>> {
     map.remove(k).map(T::try_from).transpose().ok()
 }
@@ -39,6 +65,7 @@ pub(crate) struct Spec {
     file: Option<PathBuf>,
     name: Option<String>,
     accept: Option<String>,
+    choices: Vec<Choice>,
     filters: Vec<Filter>,
     current: Option<Filter>,
 }
@@ -73,10 +100,9 @@ impl Spec {
         let filters: Vec<Filter> = take(&mut opts, "filters")?.unwrap_or_default();
         let current: Option<Filter> = take(&mut opts, "current_filter")?;
         let accept = take(&mut opts, "accept_label")?;
-        type Choice = (String, String, Vec<(String, String)>, String);
         let choices: Vec<Choice> = take(&mut opts, "choices")?.unwrap_or_default();
         if !opts.is_empty()
-            || !choices.is_empty()
+            || !valid_choices(&choices)
             || filters.len() > 128
             || filters
                 .iter()
@@ -101,6 +127,7 @@ impl Spec {
             name,
             accept,
             filters,
+            choices,
             current,
         })
     }
@@ -112,13 +139,18 @@ impl Spec {
         } else {
             (gtk::FileChooserAction::Open, "Open file")
         };
+        let accept = self
+            .accept
+            .as_deref()
+            .map(|s| label(s, 80))
+            .filter(|s| !s.is_empty());
         let dialog = gtk::FileChooserDialog::new(
             Some(format!("Aurora — {verb}")),
             None::<&gtk::Window>,
             action,
             &[
                 ("_Cancel", gtk::ResponseType::Cancel),
-                (verb, gtk::ResponseType::Accept),
+                (accept.as_deref().unwrap_or(verb), gtk::ResponseType::Accept),
             ],
         );
         dialog.add_css_class("aurora-chrome");
@@ -179,7 +211,17 @@ impl Spec {
                 return None;
             }
         }
-        Some((dialog, filters))
+        for (id, title, options, initial) in &self.choices {
+            let options = options
+                .iter()
+                .map(|(v, n)| (v.as_str(), n.as_str()))
+                .collect::<Vec<_>>();
+            dialog.add_choice(id.as_str(), title.as_str(), &options);
+            if !initial.is_empty() {
+                dialog.set_choice(id, initial);
+            }
+        }
+        Some((dialog, filters, self.choices))
     }
     pub async fn show(
         self,
@@ -191,7 +233,7 @@ impl Spec {
         if !matches!(cancel.try_recv(), Err(async_channel::TryRecvError::Empty)) {
             return (1, Options::new());
         }
-        let Some((dialog, filters)) = self.dialog() else {
+        let Some((dialog, filters, choices)) = self.dialog() else {
             return super::reject();
         };
         // The cancel gesture belongs to this dialog, not to the focused file
@@ -247,6 +289,21 @@ impl Spec {
                             Value::from(spec).try_to_owned().ok()?,
                         );
                     }
+                }
+                if !choices.is_empty() {
+                    let mut values = Vec::new();
+                    for (id, _, allowed, _) in choices {
+                        let value = dialog.choice(&id)?.to_string();
+                        if !(if allowed.is_empty() {
+                            matches!(value.as_str(), "true" | "false")
+                        } else {
+                            allowed.iter().any(|(v, _)| v == &value)
+                        }) {
+                            return None;
+                        }
+                        values.push((id, value));
+                    }
+                    opts.insert("choices".into(), Value::from(values).try_to_owned().ok()?);
                 }
                 Some(opts)
             })();

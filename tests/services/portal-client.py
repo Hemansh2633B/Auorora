@@ -197,8 +197,8 @@ for cycle in range(2):
         assert all(registered(sibling) and sibling not in responses for sibling in live)
         assert handle not in responses or responses[handle][0] != 0
 assert not duplicates, duplicates
-unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'false')]))
-assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
+unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'not-a-boolean')]))
+assert wait('invalid boolean selection rejected', lambda: responses.get(unsupported))[0] != 0
 assert not window()
 handle = request()
 if wayland:
@@ -220,7 +220,10 @@ handle = request()
 outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())
 assert handle not in responses or responses[handle][0] == 1  # Never return a grant on Close.
-handle = request()
+rust_choices = '/services/portal/' not in os.environ['AURORA_PORTAL_TEST_BACKEND']
+choices = GLib.Variant('a(ssa(ss)s)', [('extra', 'Include extras', [], 'false'),
+    ('encoding', 'Encoding', [('ascii','ASCII'), ('unicode','Unicode')], 'unicode')])
+handle = request(**({'choices': choices} if rust_choices else {}))
 # Drive keyboard location entry, then the chooser's affirmative action. Do not
 # assume GTK3 and GTK4 export identical screen coordinates for row labels.
 def visible_node(check):
@@ -229,6 +232,10 @@ def visible_node(check):
             if n.getState().contains(pyatspi.STATE_SHOWING) and check(n):return n
         except (RuntimeError, LookupError, NotImplementedError): pass
 wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
+if rust_choices:
+    check = wait('boolean application choice', lambda:visible_node(lambda n:n.name=='Include extras' and n.getRole()==pyatspi.ROLE_CHECK_BOX))
+    assert check.queryAction().doAction(0)
+    wait('choice visibly enabled', lambda:check.getState().contains(pyatspi.STATE_CHECKED))
 subprocess.run([xdotool,'key','ctrl+l'],check=True)
 entry=wait('location entry',lambda:visible_node(lambda n:n.getState().contains(pyatspi.STATE_FOCUSED) and
                                                n.getState().contains(pyatspi.STATE_EDITABLE)))
@@ -236,6 +243,7 @@ assert entry.queryEditableText().setTextContents(str(path))
 subprocess.run([xdotool,'key','Return'],check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
+if rust_choices: assert dict(values['choices']) == {'extra':'true', 'encoding':'unicode'}
 # Accept the prefilled save name in the synthetic folder. Selection is not a write.
 target = path.with_name('new-file.txt')
 handle = request('SaveFile', 'Save file', current_name=GLib.Variant('s', target.name))
