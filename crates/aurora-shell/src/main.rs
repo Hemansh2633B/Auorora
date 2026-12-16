@@ -53,7 +53,7 @@ const SHORTCUTS: [(&str, &str); 4] = [
     ("Stats", "org.aurora.SystemMonitor.desktop"),
     ("Alerts", "aurora-notifications.desktop"),
 ];
-const SHORTCUT_WIDTH: i32 = 50;
+const SHORTCUT_WIDTH: i32 = 58;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -460,9 +460,12 @@ impl Shell {
                     if pane.hover == Some(0) {
                         c.tile(3, 3, BRAND - 7, h - 6, hover)
                     }
-                    c.tile(9, y + 2, 14, 14, accent);
-                    c.rect(13, y + 6, 6, 6, panel);
-                    c.text(29, y, 18., "Aurora", fg);
+                    c.tile(8, y + 1, 18, 18, 0x182844);
+                    c.rect(10, y + 12, 14, 2, 0x58e6c8);
+                    c.rect(12, y + 8, 12, 2, 0x76bfff);
+                    c.rect(15, y + 4, 8, 2, 0xb59aff);
+                    c.rect(19, y + 15, 4, 2, 0xffd49a);
+                    c.text(33, y, 18., "Aurora", fg);
                     for i in 1..=9 {
                         let x = BRAND + (i - 1) * STEP;
                         if pane.hover == Some(i) {
@@ -494,8 +497,13 @@ impl Shell {
                     if w >= 1100 {
                         for (i, (label, entry)) in SHORTCUTS.iter().enumerate() {
                             let x = BRAND + 9 * STEP + i as i32 * SHORTCUT_WIDTH;
-                            if self.apps.iter().any(|a| a.matches_entry(entry)) {
-                                c.text(x + 3, y, 14., label, fg);
+                            if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
+                                if let Some(icon) = &app.icon {
+                                    c.pixbuf(icon, x + 2, y + 1, 16);
+                                } else {
+                                    c.tile(x + 2, y + 2, 15, 15, accent);
+                                }
+                                c.text(x + 21, y, 13., label, fg);
                             }
                         }
                     }
@@ -587,8 +595,13 @@ impl Shell {
                                 muted,
                             );
                         } else {
-                            c.text(26, y + 1, 17., &self.apps[idx].name, fg);
-                            c.text(26, y + 20, 13., &self.apps[idx].description, muted);
+                            if let Some(icon) = &self.apps[idx].icon {
+                                c.pixbuf(icon, 25, y + 5, 28);
+                            } else {
+                                c.tile(25, y + 6, 27, 27, accent);
+                            }
+                            c.text(64, y + 1, 17., &self.apps[idx].name, fg);
+                            c.text(64, y + 20, 13., &self.apps[idx].description, muted);
                         }
                     }
                 }
