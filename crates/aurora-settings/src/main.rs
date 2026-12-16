@@ -392,7 +392,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     pages["Displays"].append(&monitor);
     let desktop_path = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Appearance"].append(&desktop_path);
-    pages["About"].append(&gtk::Label::builder().label("Aurora 0.9.0 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
+    pages["About"].append(&gtk::Label::builder().label(concat!("Aurora ", env!("CARGO_PKG_VERSION"), " · native DRM is experimental. Device controls use existing system services and their authorization policies.")).wrap(true).build());
     let kernel = gtk::Label::builder().xalign(0.).build();
     pages["About"].append(&kernel);
     pages["Power"].append(
