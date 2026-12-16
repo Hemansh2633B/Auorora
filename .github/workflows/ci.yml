@@ -83,6 +83,7 @@ jobs:
           probe=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "aurora-gtk-shell" and .profile.test and .executable != null) | .executable' /tmp/host-build.jsonl)
           test -x "$probe"
           xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/compat/status-item.py target/debug/aurora-gtk-shell "$probe"
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/compat/mpris-menu.py "$probe"
       - name: Independent WebDAV provider through GIO
         run: |
           cargo test --locked -p aurora-files --no-run --message-format=json >/tmp/files-build.jsonl

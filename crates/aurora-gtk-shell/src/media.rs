@@ -71,3 +71,59 @@ pub fn button() -> gtk::MenuButton {
     b.set_popover(Some(&pop));
     b
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires Xvfb and two independent MPRIS owners"]
+    fn stale_row() {
+        fn wait<T>(mut f: impl FnMut() -> Option<T>) -> T {
+            let end = std::time::Instant::now() + Duration::from_secs(6);
+            loop {
+                while glib::MainContext::default().iteration(false) {}
+                if let Some(v) = f() {
+                    return v;
+                }
+                assert!(
+                    std::time::Instant::now() < end,
+                    "player widget did not converge"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        gtk::init().unwrap();
+        let w = gtk::Window::new();
+        let menu = button();
+        w.set_child(Some(&menu));
+        w.present();
+        menu.popup();
+        let popup = menu.popover().unwrap();
+        let (status, prev, toggle) = wait(|| {
+            let status = popup
+                .child()?
+                .first_child()?
+                .next_sibling()?
+                .downcast::<gtk::Label>()
+                .ok()?;
+            let prev = status
+                .next_sibling()?
+                .first_child()?
+                .downcast::<gtk::Button>()
+                .ok()?;
+            let toggle = prev.next_sibling()?.downcast::<gtk::Button>().ok()?;
+            Some((status, prev, toggle))
+        });
+        assert_eq!(status.text(), "fixture · Playing");
+        assert!(!prev.is_sensitive());
+        assert!(toggle.is_sensitive());
+        toggle.emit_clicked();
+        wait(|| status.text().starts_with("Control delivered").then_some(()));
+        // The first provider transferred the public name before replying.
+        // Reusing its visible row must not send anything to the replacement.
+        toggle.emit_clicked();
+        wait(|| status.text().starts_with("Player changed").then_some(()));
+        assert!(!toggle.is_sensitive());
+        w.close();
+    }
+}
