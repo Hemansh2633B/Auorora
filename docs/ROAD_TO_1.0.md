@@ -1,5 +1,7 @@
 # What would qualify Aurora 1.0?
 
+The current workspace is `0.11.0-dev.1`; these are release gates, not evidence that the gates have passed. See [1.0.1 stable-release preparation](RELEASE_1.0.1.md) for the version-history decision and release-wide checklist.
+
 The [parity programme](PLASMA_PARITY_ROADMAP.md) adds feature gates; it does not waive any hardware, performance, security or accessibility requirement below.
 
 **No physical platform is qualified for 1.0 today.** The proposed first scope is Fedora 44, local unprivileged login through libseat, one atomic DRM card, GLES composition to linear XRGB8888 primary buffers, and explicitly named tested output/input configurations. Winit in an existing graphical login is a separate target. An Ubuntu Xvfb job is not a substitute for either a Fedora login or an operator's observations. Pin the final SHA, lockfile, RPMs and evidence before deciding support.

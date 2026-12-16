@@ -1,85 +1,87 @@
-<p align="center">
-  <img src="branding/aurora-wordmark.svg" alt="Aurora — Polar Light" width="760">
-</p>
+# Aurora
 
-<p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
+![Aurora — Polar Light wordmark](branding/aurora-wordmark.svg)
 
-# Aurora 0.11 development desktop
+**A Rust-native, Wayland-first Linux desktop environment.**
 
-Aurora is an experimental Wayland desktop for Linux. It combines a Rust/Smithay compositor, a replaceable shell, and small graphical applications. You can try the file desktop in a window without switching logins, or install only Files, Terminal or System Monitor on Fedora.
+Aurora is a modular Linux desktop project built around a Rust/Smithay compositor, independent shell clients and standalone desktop applications. It is designed to work with existing Linux services and protocols rather than replacing the system's authorization, session or device-management infrastructure.
 
-**Development status:** 0.10 is merged; `0.11.0-dev.1` starts the [Rust-native desktop foundation](docs/PLASMA_PARITY_ROADMAP.md). Try [configurable panels](docs/PANEL_SYSTEM.md); consult the [capability matrix](docs/PLASMA_FEATURE_PARITY.md) for gaps. Neither the parity programme nor a green nested run qualifies a production laptop.
+> **Development status:** the workspace currently declares \`0.11.0-dev.1\`. This is a development snapshot, not a stable 1.0.1 release. The [1.0.1 release-preparation guide](docs/RELEASE_1.0.1.md) records the remaining release decisions and evidence requirements. Do not treat a feature description, nested preview or CI build as proof of hardware qualification.
 
-| Choose | What runs | What this demonstrates |
+## Project at a glance
+
+| Area | Components | Responsibility |
 |---|---|---|
-| Nested preview (start here) | Winit hosts the compositor inside your current desktop. SCTK is the default shell; choose GTK for file icons, a calendar, task menus and graphical workspace controls. | Real Wayland app workflows, not DRM scanout or physical laptop-key delivery. |
-| Experimental native session | The same compositor uses libseat, libinput and single-card atomic DRM/KMS on a local seat. The shell and apps remain separate clients. | Requires suitable hardware and authorization. Keep a fallback login; installing the descriptor does not select it by default. |
+| Compositor | \`aurora-core\`, \`aurora-compositor\` | Wayland protocol handling, focus, window policy, workspaces, seat input and outputs. |
+| Shell | \`aurora-shell\`, \`aurora-gtk-shell\` | Separate Wayland clients for panels, launcher, desktop and shell controls. |
+| Applications | Files, Terminal, System Monitor, Settings and Welcome | Independent GTK applications for everyday desktop tasks. |
+| Integration | Portals, profiles and session services | Connects to existing Linux services and exposes bounded user-session interfaces. |
 
-The compositor owns focus, tiling, snap/restore, outputs and shortcut dispatch. GTK is **not** embedded in it. Settings requests profile changes and service operations; it does not own the seat. See [architecture](docs/ARCHITECTURE.md) for the boundaries and [keyboard diagnostics](docs/INPUT_DIAGNOSTICS.md) for the difference between an F-key, a firmware action and a service shortcut.
+Aurora has two distinct ways to run:
+
+- **Nested preview:** Winit hosts Aurora in a window inside an existing graphical session. This is the recommended way to explore the project without changing your login.
+- **Experimental native session:** the compositor uses a local seat and DRM/KMS backend. This requires suitable hardware and a recovery path. Installing a session descriptor does not make Aurora the default login.
+
+The compositor owns window policy, focus and seat decisions. Shells and applications are separate clients; GTK is not embedded in the compositor. See [Architecture](docs/ARCHITECTURE.md) for the process boundaries.
 
 ## Try the GTK desktop without changing your login
 
-From a Linux graphical session with the [build dependencies](docs/FEDORA_INSTALLATION.md#build) installed, run this **as your normal user** from the checkout:
+Start from an existing Linux graphical session. Install the [build prerequisites](docs/FEDORA_INSTALLATION.md#build), then run the preview as your normal user from the repository checkout:
 
-```bash
-# Keep preview files separate from your real desktop folder.
+\`\`\`bash
 preview_files=$(mktemp -d -- "$HOME/aurora-preview-files.XXXXXXXX")
 AURORA_DESKTOP_DIR="$preview_files" AURORA_GTK_SHELL=1 \
   scripts/run-integrated-preview.sh --config examples/desktop.toml
-```
+\`\`\`
 
-The preview opens **one host window with two virtual outputs**. Press **Super+D**, type `Aurora Files`, then press **Enter**. Right-click empty space on the GTK desktop and choose **New Folder**; the resulting folder is in `$preview_files`. Stop the supervisor with **Ctrl+C** in the starting terminal. The preview’s private runtime and profile are disposable; the files you created are not. This is not a filesystem sandbox. Set `AURORA_GTK_SHELL=0` to try SCTK instead.
+The preview opens one host window with two virtual outputs. Press **Super+D**, type **Aurora Files**, then press **Enter**. Right-click an empty area of the GTK desktop to open its context menu. Files created during the preview are stored in \`$preview_files\`.
 
-## Install on Fedora
+Stop the preview with **Ctrl+C** in the terminal that launched it. The temporary runtime and profile are disposable; files in the preview directory are not. This preview is not a filesystem sandbox and does not isolate applications from the logged-in user.
 
-If you have a repository containing matching Aurora candidate RPMs, `sudo dnf install aurora-desktop-suite` installs the experimental login and apps. If you have local RPMs instead, use the [local installation command](docs/FEDORA_INSTALLATION.md#install-the-suite). Installing only Files, Terminal or System Monitor does **not** require installing a login session. The `aurora-desktop-session` split, not the base package, adds the login chooser entry. Keep your current desktop available for [recovery](docs/NATIVE_SESSION.md).
+Set \`AURORA_GTK_SHELL=0\` to try the SCTK shell instead.
 
-## Everyday components
+## Installation
 
-| Component | Responsibility |
-|---|---|
-| `aurora-core` and `aurora-compositor` | One window manager and Smithay/calloop event loop for focus, layout, seat input and output configuration. GTK is not in the compositor. |
-| `aurora-shell` and `aurora-gtk-shell` | Separate Wayland clients for the panel, background and launcher. The GTK shell handles file icons and desktop menus. |
-| Welcome, Settings, Files, Terminal and System Monitor | Rust/GTK applications. Settings edits a validated per-user profile. Terminal uses VTE. |
-| Session services | Integrate with existing Linux services for audio, networking, Bluetooth and power. An unavailable provider is not a working device control. |
+Aurora's Fedora packaging is experimental. It is not an official Fedora package, a supported Fedora spin or a replacement display manager. Keep a known-working desktop session available.
 
-See the [usability audit](docs/USABILITY_AUDIT_0.9.md) for the starting point and the [0.9 qualification matrix](docs/QUALIFICATION_0.9.md) for evidence. A nested screenshot does not qualify physical outputs, and AT-SPI checks do not replace manual Orca testing.
+The [Fedora installation guide](docs/FEDORA_INSTALLATION.md) explains the package split, candidate verification, installation, upgrade and removal. Use RPMs built from the same commit; do not mix packages from different candidate builds. Installing standalone applications does not require selecting the Aurora login session.
 
-## Native application icon family
+## Build and verify
 
-<table>
-  <tr>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Aurora.svg" width="72" alt="Aurora"><br><sub>Aurora</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Files.svg" width="72" alt="Files"><br><sub>Files</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Terminal.svg" width="72" alt="Terminal"><br><sub>Terminal</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.SystemMonitor.svg" width="72" alt="System Monitor"><br><sub>System Monitor</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Settings.svg" width="72" alt="Settings"><br><sub>Settings</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Display.svg" width="72" alt="Display"><br><sub>Display</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Clipboard.svg" width="72" alt="Clipboard"><br><sub>Clipboard</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Notifications.svg" width="72" alt="Notifications"><br><sub>Notifications</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Compositor.svg" width="72" alt="Compositor"><br><sub>Compositor</sub></td>
-    <td align="center"><img src="icons/hicolor/scalable/apps/org.aurora.Portal.svg" width="72" alt="Portal"><br><sub>Portal</sub></td>
-  </tr>
-</table>
+Use a current stable Rust toolchain, the committed lockfile and the native system dependencies described in the [development guide](docs/DEVELOPMENT.md) and [Fedora build instructions](docs/FEDORA_INSTALLATION.md#build).
 
-The [Pixel World identity guide](docs/BRAND_IDENTITY.md) describes the palette and artwork, including the [Welcome icon](icons/hicolor/scalable/apps/org.aurora.Welcome.svg). See the [hicolor naming and installation contract](icons/README.md) when adding an application.
+\`\`\`bash
+# Winit-only compositor build
+cargo build --locked --no-default-features -p aurora-compositor
 
-## Development
+# Full workspace build
+cargo build --locked --workspace
 
-From the checkout, after installing the [build prerequisites](docs/FEDORA_INSTALLATION.md#build), run as your normal user:
-
-```sh
-cargo build --locked --no-default-features -p aurora-compositor  # Winit only
-cargo build --locked --workspace                                # full native-enabled workspace
+# Documentation link validation
 python3 scripts/check-doc-links.py
-```
+\`\`\`
 
-[User guide](docs/USER_GUIDE_0.9.md) · [Application catalogue](docs/APPLICATIONS.md) · [Documentation index](docs/README.md) · [Development and tests](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md)
+Run the relevant tests and CI workflows for the exact commit being reviewed. A successful build does not establish a working native login, readable physical scanout, suspend recovery, device support or screen-reader usability. See [testing and qualification](docs/README.md#release-preparation-and-qualification).
 
-**Limits:** no general multi-GPU, universal Fn-lock, haptic control or Aurora screen locker. A green nested test does not establish suspend recovery, physical output quality or screen-reader usability. See the [limitations register](docs/KNOWN_LIMITATIONS.md) before relying on the native login.
+## Documentation
 
-Licensed under [GPL-3.0-only](LICENSE).
+- [Documentation index](docs/README.md) — user, developer, architecture and release material.
+- [User guide](docs/USER_GUIDE_0.9.md) — the integrated 0.9 desktop baseline; check current limitations before relying on a workflow.
+- [Application catalogue](docs/APPLICATIONS.md) — installed applications and their boundaries.
+- [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) — tested interfaces and known gaps.
+- [Known limitations](docs/KNOWN_LIMITATIONS.md) — implementation, provider and validation boundaries.
+- [Accessibility scope](docs/ACCESSIBILITY.md) — automated checks and the separate manual qualification work.
+- [Security model](docs/SECURITY.md) — privilege, IPC, portal and session boundaries.
+- [Contributing](CONTRIBUTING.md) — development expectations and review requirements.
 
-**0.10 development:** see the [qualification ledger](docs/QUALIFICATION_0.10.md) for exact CI revisions, and [Road to 1.0](docs/ROAD_TO_1.0.md) for the sixteen open acceptance gates. Hardware and manual Orca results require operators; a green nested run does not qualify a laptop.
+## Release track
+
+The current development version and release history are recorded in [the 1.0.1 preparation guide](docs/RELEASE_1.0.1.md). Release readiness is evidence-based: hardware, accessibility, packaging, security and recovery checks must be completed on the exact candidate. A version number or completed documentation pass is not a release sign-off.
+
+## Current limitations
+
+Aurora is still under development. Among the documented limits are experimental native DRM/KMS support, a narrowly qualified hardware scope, incomplete physical laptop-input validation, unavailable haptic actuation, limited portal coverage and incomplete manual assistive-technology qualification. These are not implied to be solved by the nested preview. Review the [limitations register](docs/KNOWN_LIMITATIONS.md) and [Road to 1.0](docs/ROAD_TO_1.0.md) before testing or installing the native session.
+
+## License
+
+Aurora is distributed under the **GNU General Public License v3.0 only**. See [LICENSE](LICENSE) for the license text and project copyright notice.

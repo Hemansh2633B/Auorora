@@ -1,6 +1,8 @@
-# Release readiness
+# Historical release checklists and qualification records
 
-## Current 0.11 candidate
+> This file preserves earlier development-candidate checklists and test records. It is not the authority for a 1.0.1 stable release. Use [Aurora 1.0.1 stable-release preparation](RELEASE_1.0.1.md) for the current release decision and gates.
+
+## Historical 0.11 development candidate
 
 Qualify a single commit, not a collection of green steps from different builds. Record the commit, workflow run IDs, the Fedora artifact ID and the digest printed by the [RPM manifest verifier](FEDORA_INSTALLATION.md#verify-a-ci-candidate). Install these same bytes for the physical and manual accessibility runs. The upgrade baseline for this series is merged 0.10 (`6811d7bc`). Required software runs on this commit:
 
