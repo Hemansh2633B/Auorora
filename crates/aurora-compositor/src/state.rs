@@ -3,6 +3,8 @@ mod interaction;
 mod layers;
 mod management;
 mod outputs;
+#[cfg(feature = "native")]
+mod pad;
 mod popup;
 mod selection;
 mod shortcut_inhibit;
@@ -172,27 +174,9 @@ impl AppState {
     }
     fn toggle_pad(&mut self) -> bool {
         #[cfg(feature = "native")]
-        {
-            use smithay::reexports::input::SendEventsMode as Mode;
-            if self.pads.len() == 1 {
-                let pad = self.pads.values_mut().next().unwrap();
-                let old = pad.config_send_events_mode();
-                if old == Mode::ENABLED || old == Mode::DISABLED {
-                    let enable = old == Mode::DISABLED;
-                    let mode = if enable {
-                        Mode::ENABLED
-                    } else {
-                        Mode::DISABLED
-                    };
-                    if pad.config_send_events_set_mode(mode).is_ok()
-                        && pad.config_send_events_mode() == mode
-                    {
-                        self.pad_enabled = Some(enable);
-                        self.send_hotkey(if enable { "pad_on" } else { "pad_off" });
-                        return true;
-                    }
-                }
-            }
+        if let Some(enabled) = self.toggle_native_pad() {
+            self.send_hotkey(if enabled { "pad_on" } else { "pad_off" });
+            return true;
         }
         self.send_hotkey("pad_unavailable")
     }
@@ -217,6 +201,10 @@ impl AppState {
             }
         }
         for (id, caps) in &self.input_caps {
+            if report.len() + id.len() + caps.len() > 32_000 {
+                report.push_str("\nAdditional device detail omitted (snapshot limit).");
+                break;
+            }
             let _ = write!(report, "\n{id}: {caps}");
         }
         report

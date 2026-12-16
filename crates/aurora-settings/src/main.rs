@@ -123,7 +123,12 @@ impl Page {
                 for (v, old) in self.inputs.iter().zip(&l.original) {
                     v.apply(&mut d, old)
                 }
-                ("Apply", (rev, d.to_string()).to_variant())
+                let text = d.to_string();
+                if let Err(error) = aurora_core::config::Config::parse(&text) {
+                    self.note.set_text(&format!("Cannot save profile: {error}"));
+                    return;
+                }
+                ("Apply", (rev, text).to_variant())
             }
             2 => ("Reset", (rev,).to_variant()),
             _ => ("RestoreBackup", (rev,).to_variant()),

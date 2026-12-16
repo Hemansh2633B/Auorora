@@ -48,12 +48,10 @@ impl Worker {
         while self.outstanding > 0 && matches!(self.socket.read(&mut ack), Ok(1)) {
             self.outstanding -= 1;
         }
-        // Coalesce excess presses, never let a slow provider accumulate an unbounded backlog.
-        if self.outstanding >= 3 {
-            return self
-                .child
-                .as_mut()
-                .is_some_and(|c| c.try_wait().is_ok_and(|s| s.is_none()));
+        // Do not report a dropped toggle/transport action as accepted. When
+        // the bounded queue is full leave the entire pair to the client.
+        if self.outstanding >= 8 {
+            return false;
         }
         // Fixed-size frame so fragmented stream reads are unambiguous. EOF
         // also terminates the helper if its compositor is killed abruptly.
