@@ -66,6 +66,7 @@ impl AppState {
         self.pointer.clone().frame(self);
         self.input_token = None;
         match action {
+            Action::System(_) => return, // handled at the seat filter, never by shell commands
             Action::Displays => self.open_display_settings(),
             Action::Panel => {
                 self.launcher = None;

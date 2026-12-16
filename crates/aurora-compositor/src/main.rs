@@ -2,6 +2,7 @@ mod backend;
 mod cli;
 mod control;
 mod diagnose;
+mod hotkeys;
 mod state;
 
 use std::error::Error;

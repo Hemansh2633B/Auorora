@@ -14,7 +14,7 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
             if d.register(id) {
                 use smithay::reexports::input::DeviceCapability;
                 let fingers = device.config_tap_finger_count();
-                let caps = [
+                let mut caps = [
                     (
                         "keyboard",
                         device.has_capability(DeviceCapability::Keyboard),
@@ -32,6 +32,31 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
                 .map(|(n, _)| n)
                 .collect::<Vec<_>>()
                 .join(", ");
+                if device.has_capability(DeviceCapability::Keyboard) {
+                    use aurora_core::function_row::{function_code, SPECIAL};
+                    for n in 1..=24 {
+                        if device.keyboard_has_key(function_code(n).unwrap()) == Ok(true) {
+                            caps.push_str(&format!(" F{n}"));
+                        }
+                    }
+                    for k in SPECIAL {
+                        if device.keyboard_has_key(k.evdev) == Ok(true) {
+                            caps.push(' ');
+                            caps.push_str(k.name);
+                        }
+                    }
+                }
+                use smithay::reexports::input::SendEventsMode as Mode;
+                if fingers > 0 && device.config_send_events_modes().contains(Mode::DISABLED) {
+                    if let Some(on) = s.pad_enabled.or(s.config.native.input.touchpad_enabled) {
+                        let _ = device.config_send_events_set_mode(if on {
+                            Mode::ENABLED
+                        } else {
+                            Mode::DISABLED
+                        });
+                    }
+                    s.pads.insert(id.to_string(), device.clone());
+                }
                 s.input_caps.insert(id.to_string(), caps);
                 tracing::info!(
                     id,
@@ -79,6 +104,7 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
         }
         InputEvent::DeviceRemoved { device } => {
             let id = device.sysname();
+            s.pads.remove(id);
             s.input_caps.remove(id);
             for press in d.remove(id) {
                 match press {

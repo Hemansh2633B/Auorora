@@ -219,6 +219,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 seat_phase.set(p);
                 *devices.borrow_mut() = Default::default();
                 s.input_caps.clear();
+                s.pads.clear();
                 s.host_focus(false);
                 if assigned.get() {
                     seat_input.suspend();
@@ -261,6 +262,7 @@ pub fn run(config: Config) -> NativeResult<()> {
             state.host_focus(false);
             *wake_devices.borrow_mut() = Default::default();
             state.input_caps.clear();
+            state.pads.clear();
             if session.is_active() && wake_assigned.get() {
                 input.suspend();
                 input

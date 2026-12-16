@@ -32,6 +32,7 @@ fn main() {
         env!("CARGO_PKG_VERSION"),
         option_env!("AURORA_BUILD_REVISION").unwrap_or("revision not recorded")
     );
+    let input = env::args().nth(1).as_deref() == Some("--input");
     let rt = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     println!("runtime={rt:?}");
     println!(
@@ -39,12 +40,16 @@ fn main() {
         rt.and_then(|d| aurora_core::session_query::query(
             &d,
             &env::var("WAYLAND_DISPLAY").ok()?,
-            aurora_core::session_query::Request::Session
+            if input {
+                aurora_core::session_query::Request::Input
+            } else {
+                aurora_core::session_query::Request::Session
+            }
         )
         .ok())
             .unwrap_or_else(|| "No reachable Aurora compositor".into())
     );
-    if env::args().nth(1).as_deref() == Some("--compositor-only") {
+    if input || env::args().nth(1).as_deref() == Some("--compositor-only") {
         return;
     }
     for name in [

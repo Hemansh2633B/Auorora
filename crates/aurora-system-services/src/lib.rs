@@ -627,3 +627,5 @@ mod tests {
 }
 
 pub mod audio;
+
+pub mod hotkeys;

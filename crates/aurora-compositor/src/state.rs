@@ -143,6 +143,11 @@ pub struct AppState {
     host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
+    hotkeys: Option<crate::hotkeys::Worker>,
+    #[cfg(feature = "native")]
+    pub(crate) pads: HashMap<String, smithay::reexports::input::Device>,
+    #[cfg(feature = "native")]
+    pub(crate) pad_enabled: Option<bool>,
     suppressed: HashSet<Keycode>,
     bindings: Table,
     layout_dirty: bool,
@@ -152,6 +157,36 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn toggle_pad(&mut self) -> bool {
+        #[cfg(feature = "native")]
+        {
+            use smithay::reexports::input::SendEventsMode as Mode;
+            if self.pads.len() == 1 {
+                let pad = self.pads.values_mut().next().unwrap();
+                let old = pad.config_send_events_mode();
+                if old == Mode::ENABLED || old == Mode::DISABLED {
+                    let enable = old == Mode::DISABLED;
+                    let mode = if enable {
+                        Mode::ENABLED
+                    } else {
+                        Mode::DISABLED
+                    };
+                    if pad.config_send_events_set_mode(mode).is_ok()
+                        && pad.config_send_events_mode() == mode
+                    {
+                        self.pad_enabled = Some(enable);
+                        if let Some(w) = &mut self.hotkeys {
+                            w.send(if enable { "pad_on" } else { "pad_off" });
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        self.hotkeys
+            .as_mut()
+            .is_some_and(|w| w.send("pad_unavailable"))
+    }
     pub(crate) fn input_report(&self) -> String {
         let mut report = if self.native {
             "Native seat capabilities"
@@ -159,8 +194,15 @@ impl AppState {
             "Native devices: NOT AVAILABLE in a nested session"
         }
         .to_owned();
+        use std::fmt::Write;
+        let i = &self.config.native.input;
+        let _=write!(report,"\nKeyboards: {}\nXKB configured layout={:?} variant={:?} options={:?} (empty = XKB default)\nFn-lock state: not exposed.\nNative service worker: {}", self.input_caps.values().filter(|c|c.starts_with("keyboard")).count(),i.xkb_layout,i.xkb_variant,i.xkb_options,self.hotkeys.is_some());
+        for ((mask, sym), action) in &self.bindings {
+            if let Action::System(name) = action {
+                let _ = write!(report, "\nconfigured {name}: mods={mask} keysym=0x{sym:x}");
+            }
+        }
         for (id, caps) in &self.input_caps {
-            use std::fmt::Write;
             let _ = write!(report, "\n{id}: {caps}");
         }
         report
@@ -309,7 +351,7 @@ impl AppState {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, seat_name.unwrap_or("aurora-seat0"));
         let i = &config.native.input;
-        let (kb, delay, rate) = if seat_name.is_some() {
+        let (kb, delay, rate) = {
             (
                 smithay::input::keyboard::XkbConfig {
                     layout: &i.xkb_layout,
@@ -320,8 +362,6 @@ impl AppState {
                 i.repeat_delay,
                 i.repeat_rate,
             )
-        } else {
-            (Default::default(), 200, 25)
         };
         let keyboard = seat.add_keyboard(kb, delay, rate)?;
         let pointer = seat.add_pointer();
@@ -374,6 +414,11 @@ impl AppState {
             host_focused: true,
             pointer_time: None,
             pointer_target: None,
+            hotkeys: seat_name.and_then(|_| crate::hotkeys::Worker::start().ok()),
+            #[cfg(feature = "native")]
+            pads: Default::default(),
+            #[cfg(feature = "native")]
+            pad_enabled: None,
             suppressed: Default::default(),
             bindings: config.keybindings.compile().expect("validated bindings"),
             layout_dirty: true,
@@ -447,7 +492,7 @@ impl AppState {
 
     pub fn seat_key(&mut self, keycode: Keycode, key_state: KeyState, time: u32) {
         let keyboard = self.keyboard.clone();
-        if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+        if (key_state == KeyState::Pressed) == keyboard.pressed_keys().contains(&keycode) {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
@@ -470,11 +515,50 @@ impl AppState {
                         | u8::from(mods.shift) << 1
                         | u8::from(mods.alt) << 2
                         | u8::from(mods.ctrl) << 3;
-                    if let Some(action) = key
-                        .raw_latin_sym_or_raw_current_sym()
-                        .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
+                    let effective = key.modified_sym().raw();
+                    let symbol = if aurora_core::function_row::SPECIAL
+                        .iter()
+                        .any(|s| s.symbol == effective)
+                    {
+                        Some(effective)
+                    } else {
+                        key.raw_latin_sym_or_raw_current_sym()
+                            .map(|s| s.raw())
+                            .filter(|s| *s != 0)
+                            .or_else(|| {
+                                if state.native {
+                                    keycode
+                                        .raw()
+                                        .checked_sub(8)
+                                        .and_then(aurora_core::function_row::evdev_symbol)
+                                } else {
+                                    None
+                                }
+                            })
+                    };
+                    if let Some(action) = symbol
+                        .and_then(|sym| state.bindings.get(&(mask, sym)))
                         .copied()
                     {
+                        if let Action::System(name) = action {
+                            if !state.native {
+                                return FilterResult::Forward;
+                            }
+                            let handled = match name {
+                                "display_switch" => true,
+                                "touchpad_toggle" => state.toggle_pad(),
+                                other => state.hotkeys.as_mut().is_some_and(|w| w.send(other)),
+                            };
+                            if !handled {
+                                return FilterResult::Forward;
+                            }
+                            state.suppressed.insert(keycode);
+                            return FilterResult::Intercept(if name == "display_switch" {
+                                Some(Action::Displays)
+                            } else {
+                                None
+                            });
+                        }
                         if action == Action::Panel && !state.visual_switcher {
                             return FilterResult::Forward;
                         }
@@ -782,6 +866,13 @@ impl AppState {
             return;
         }
         self.host_focused = focused;
+        if self.native {
+            self.hotkeys = if focused {
+                crate::hotkeys::Worker::start().ok()
+            } else {
+                None
+            };
+        }
         if !focused {
             self.panel_keyboard = None;
             self.revert_display();
