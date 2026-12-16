@@ -19,7 +19,7 @@ enum Order {
     Modified,
 }
 pub(super) struct Desktop {
-    pub widget: gtk::Box,
+    pub widget: gtk::Overlay,
     grid: gtk::FlowBox,
     note: gtk::Label,
     folder: Option<Arc<Directory>>,
@@ -42,9 +42,11 @@ pub(super) struct Desktop {
 }
 impl Desktop {
     pub fn new(cfg: &aurora_core::config::ShellConfig) -> Rc<Self> {
-        let widget = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        widget.set_margin_top(44);
-        widget.set_margin_bottom(44);
+        let widget = gtk::Overlay::new();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        widget.set_child(Some(&content));
+        content.set_margin_top(44);
+        content.set_margin_bottom(44);
         let grid = gtk::FlowBox::new();
         grid.set_selection_mode(gtk::SelectionMode::Multiple);
         grid.set_activate_on_single_click(false);
@@ -56,10 +58,10 @@ impl Desktop {
             .child(&grid)
             .vexpand(true)
             .build();
-        widget.append(&scroll);
+        content.append(&scroll);
         let note = gtk::Label::new(None);
         note.set_xalign(0.);
-        widget.append(&note);
+        content.append(&note);
         let folder = Directory::open(&cfg.desktop_directory);
         if folder.is_err() {
             note.set_text("Desktop folder unavailable. Choose an owned folder in Settings.")
@@ -90,7 +92,7 @@ impl Desktop {
             let favorites = gtk::FlowBox::new();
             favorites.set_selection_mode(gtk::SelectionMode::None);
             favorites.update_property(&[gtk::accessible::Property::Label("Favorite applications")]);
-            d.widget.prepend(&favorites);
+            content.prepend(&favorites);
             let ids = cfg.favorites.clone();
             let note = d.note.clone();
             glib::spawn_future_local(async move {
@@ -125,36 +127,25 @@ impl Desktop {
                 }
             });
         }
-        let actions = gio::SimpleActionGroup::new();
-        let menu = gio::Menu::new();
-        for (name, label) in [
-            ("folder", "Open desktop in Files"),
-            ("new", "New Folder"),
-            ("paste", "Paste copies"),
-            ("cancel-copy", "Cancel copy"),
-            ("settings", "Desktop Settings"),
-            ("refresh", "Refresh Desktop"),
-            ("hidden", "Toggle hidden files"),
-            ("saved", "Use saved icon order"),
-            ("name", "Sort by name"),
-            ("type", "Sort by type"),
-            ("modified", "Sort by modification time"),
-            ("size", "Change icon size"),
-            ("prev", "Previous page"),
-            ("next", "Next page"),
-        ] {
-            let a = gio::SimpleAction::new(name, None);
-            let weak = Rc::downgrade(&d);
-            a.connect_activate(move |_, _| {
-                if let Some(d) = weak.upgrade() {
-                    d.action(name)
-                }
-            });
-            actions.add_action(&a);
-            menu.append(Some(label), Some(&format!("desktop.{name}")));
-        }
-        d.widget.insert_action_group("desktop", Some(&actions));
-        aurora_ui::context_menu(&d.widget, &menu);
+        background_menu::install(
+            &d,
+            &[
+                ("folder", "Open desktop in Files"),
+                ("new", "New Folder"),
+                ("paste", "Paste copies"),
+                ("cancel-copy", "Cancel copy"),
+                ("settings", "Desktop Settings"),
+                ("refresh", "Refresh Desktop"),
+                ("hidden", "Toggle hidden files"),
+                ("saved", "Use saved icon order"),
+                ("name", "Sort by name"),
+                ("type", "Sort by type"),
+                ("modified", "Sort by modification time"),
+                ("size", "Change icon size"),
+                ("prev", "Previous page"),
+                ("next", "Next page"),
+            ],
+        );
         let weak = Rc::downgrade(&d);
         d.grid.connect_child_activated(move |_, child| {
             if let Some(d) = weak.upgrade() {
@@ -692,3 +683,5 @@ impl Drop for Desktop {
         self.cancel.store(true, Ordering::Relaxed);
     }
 }
+
+mod background_menu;
