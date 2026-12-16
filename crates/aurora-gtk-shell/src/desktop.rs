@@ -13,6 +13,7 @@ const PAGE: usize = 96;
 const LIMIT: usize = 8192;
 #[derive(Clone, Copy)]
 enum Order {
+    Saved,
     Name,
     Type,
     Modified,
@@ -31,12 +32,16 @@ pub(super) struct Desktop {
     hidden: Cell<bool>,
     page: Cell<usize>,
     order: Cell<Order>,
+    output: RefCell<String>,
+    saved: RefCell<Vec<PathBuf>>,
+    layout_busy: Cell<bool>,
+    layout_generation: Cell<u64>,
     size: Cell<i32>,
     items: RefCell<Vec<gio::FileInfo>>,
     capped: Cell<bool>,
 }
 impl Desktop {
-    pub fn new(pref: &str) -> Rc<Self> {
+    pub fn new(cfg: &aurora_core::config::ShellConfig) -> Rc<Self> {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 4);
         widget.set_margin_top(44);
         widget.set_margin_bottom(44);
@@ -55,7 +60,7 @@ impl Desktop {
         let note = gtk::Label::new(None);
         note.set_xalign(0.);
         widget.append(&note);
-        let folder = Directory::open(pref);
+        let folder = Directory::open(&cfg.desktop_directory);
         if folder.is_err() {
             note.set_text("Desktop folder unavailable. Choose an owned folder in Settings.")
         }
@@ -73,10 +78,52 @@ impl Desktop {
             hidden: Cell::new(false),
             page: Cell::new(0),
             order: Cell::new(Order::Name),
+            output: Default::default(),
+            saved: Default::default(),
+            layout_busy: Default::default(),
+            layout_generation: Default::default(),
             size: Cell::new(40),
             items: Default::default(),
             capped: Cell::new(false),
         });
+        if !cfg.favorites.trim().is_empty() {
+            let favorites = gtk::FlowBox::new();
+            favorites.set_selection_mode(gtk::SelectionMode::None);
+            favorites.update_property(&[gtk::accessible::Property::Label("Favorite applications")]);
+            d.widget.prepend(&favorites);
+            let ids = cfg.favorites.clone();
+            let note = d.note.clone();
+            glib::spawn_future_local(async move {
+                let registered = gio::spawn_blocking(move || {
+                    aurora_shell_common::apps::discover(&ids)
+                        .into_iter()
+                        .filter(|a| ids.split_whitespace().any(|id| id == a.id))
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+                for entry in registered {
+                    let Some(app) = gio::DesktopAppInfo::from_filename(entry.path()) else {
+                        continue;
+                    };
+                    let b = gtk::Button::new();
+                    let label = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                    if let Some(icon) = app.icon() {
+                        label.append(&gtk::Image::from_gicon(&icon));
+                    }
+                    label.append(&gtk::Label::new(Some(&entry.name)));
+                    b.set_child(Some(&label));
+                    b.update_property(&[gtk::accessible::Property::Label(&entry.name)]);
+                    let note = note.clone();
+                    b.connect_clicked(move |_| {
+                        if app.launch(&[], None::<&gio::AppLaunchContext>).is_err() {
+                            note.set_text("Favorite application could not be launched");
+                        }
+                    });
+                    favorites.insert(&b, -1);
+                }
+            });
+        }
         let actions = gio::SimpleActionGroup::new();
         let menu = gio::Menu::new();
         for (name, label) in [
@@ -87,6 +134,7 @@ impl Desktop {
             ("settings", "Desktop Settings"),
             ("refresh", "Refresh Desktop"),
             ("hidden", "Toggle hidden files"),
+            ("saved", "Use saved icon order"),
             ("name", "Sort by name"),
             ("type", "Sort by type"),
             ("modified", "Sort by modification time"),
@@ -204,6 +252,7 @@ impl Desktop {
             "next" => self.page.set(self.page.get() + 1),
             "hidden" => self.hidden.set(!self.hidden.get()),
             "size" => self.size.set(if self.size.get() == 40 { 64 } else { 40 }),
+            "saved" => self.order.set(Order::Saved),
             "name" => self.order.set(Order::Name),
             "type" => self.order.set(Order::Type),
             "modified" => self.order.set(Order::Modified),
@@ -254,10 +303,7 @@ impl Desktop {
         let dir = gio::File::for_path(f.pinned());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let result = async {
-                let e = dir.enumerate_children_future("standard::name,standard::display-name,standard::icon,standard::type,standard::is-hidden,standard::is-symlink,standard::content-type,time::modified",gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,glib::Priority::DEFAULT_IDLE).await?;
-                let mut items=Vec::new();let mut capped=false;loop{let batch=e.next_files_future(128,glib::Priority::DEFAULT_IDLE).await?;if batch.is_empty(){break}
-                    if items.len()==LIMIT{capped=true;break}items.extend(batch.into_iter().take(LIMIT-items.len()));}Ok::<_,glib::Error>((items,capped))}.await;
+            let result = enumerate(&dir).await;
             if let Some(d) = weak.upgrade() {
                 d.busy.set(false);
                 match result {
@@ -278,6 +324,87 @@ impl Desktop {
             }
         });
     }
+    pub(super) fn set_output(self: &Rc<Self>, out: String) {
+        if *self.output.borrow() == out {
+            return;
+        }
+        self.output.replace(out.clone());
+        let generation = self.layout_generation.get().wrapping_add(1);
+        self.layout_generation.set(generation);
+        self.saved.borrow_mut().clear();
+        self.layout_busy.set(false);
+        let Some(f) = self.folder.clone() else {
+            return;
+        };
+        self.layout_busy.set(true);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let r = gio::spawn_blocking(move || aurora_ui::icon_order::load(&f, &out)).await;
+            if let Some(d) = weak
+                .upgrade()
+                .filter(|d| d.layout_generation.get() == generation)
+            {
+                d.layout_busy.set(false);
+                if let Ok(Ok(names)) = r {
+                    if !names.is_empty() {
+                        d.order.set(Order::Saved);
+                    }
+                    d.saved.replace(names);
+                    d.draw();
+                }
+            }
+        });
+    }
+    fn reposition(self: &Rc<Self>, info: &gio::FileInfo, forward: bool) {
+        if self.layout_busy.get() {
+            self.note
+                .set_text("Wait for the icon arrangement to finish saving or loading");
+            return;
+        }
+        let Some(folder) = self.folder.clone() else {
+            return;
+        };
+        let mut names = self
+            .visible()
+            .into_iter()
+            .map(|i| i.name())
+            .collect::<Vec<_>>();
+        let Some(i) = names.iter().position(|n| *n == info.name()) else {
+            return;
+        };
+        let next = if forward {
+            i.saturating_add(1)
+        } else {
+            i.saturating_sub(1)
+        };
+        if next >= names.len() || i == next {
+            return;
+        }
+        names.swap(i, next);
+        let generation = self.layout_generation.get();
+        let out = self.output.borrow().clone();
+        self.layout_busy.set(true);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                aurora_ui::icon_order::save(&folder, &out, &names).map(|()| names)
+            })
+            .await;
+            if let Some(d) = weak
+                .upgrade()
+                .filter(|d| d.layout_generation.get() == generation)
+            {
+                d.layout_busy.set(false);
+                if let Ok(Ok(names)) = result {
+                    d.saved.replace(names);
+                    d.order.set(Order::Saved);
+                    d.draw();
+                } else {
+                    d.note.set_text("Could not save the icon arrangement");
+                }
+            }
+        });
+    }
     fn visible(&self) -> Vec<gio::FileInfo> {
         let mut items: Vec<_> = self
             .items
@@ -286,8 +413,15 @@ impl Desktop {
             .filter(|i| self.hidden.get() || !i.is_hidden())
             .cloned()
             .collect();
+        let saved = self.saved.borrow();
+        let ranks: HashMap<_, _> = saved.iter().enumerate().map(|(i, n)| (n, i)).collect();
         items.sort_by_cached_key(|i| {
             (
+                if matches!(self.order.get(), Order::Saved) {
+                    ranks.get(&i.name()).copied().unwrap_or(usize::MAX)
+                } else {
+                    0
+                },
                 match self.order.get() {
                     Order::Type => i.content_type().unwrap_or_default().to_string(),
                     _ => String::new(),
@@ -337,14 +471,21 @@ impl Desktop {
                 &c,
                 &[
                     ("open", "Open"),
+                    ("choose", "Open with…"),
+                    ("trash", "Move to trash…"),
                     ("copy", "Copy file"),
+                    ("earlier", "Move one place earlier"),
+                    ("later", "Move one place later"),
                     ("properties", "Properties"),
                     ("folder", "Open containing folder"),
                 ],
                 move |a| {
                     if let Some(d) = weak.upgrade() {
                         match a {
-                            "open" => d.open_info(&info),
+                            "earlier" | "later" => d.reposition(&info, a == "later"),
+                            "open" => d.open_info(&info, false),
+                            "choose" => d.open_info(&info, true),
+                            "trash" => d.trash(&info),
                             "copy" => {
                                 if let Some(f) = d.folder.as_ref().filter(|f| f.current()) {
                                     if let Err(e) = aurora_ui::file_clipboard::write(
@@ -357,9 +498,10 @@ impl Desktop {
                                 }
                             }
                             "properties" => d.note.set_text(&format!(
-                                "{} · {}",
+                                "{} · {} · {} bytes",
                                 info.display_name(),
-                                info.content_type().as_deref().unwrap_or("unknown type")
+                                info.content_type().as_deref().unwrap_or("unknown type"),
+                                info.size()
                             )),
                             _ => d.action("folder"),
                         }
@@ -387,9 +529,56 @@ impl Desktop {
         let Some(info) = self.visible().get(PAGE * self.page.get() + index).cloned() else {
             return;
         };
-        self.open_info(&info);
+        self.open_info(&info, false);
     }
-    fn open_info(&self, info: &gio::FileInfo) {
+    fn trash(&self, info: &gio::FileInfo) {
+        let Some(parent) = self.widget.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        let Some(folder) = self.folder.clone().filter(|f| f.current()) else {
+            return;
+        };
+        let path = folder.path.join(info.name());
+        let file = gio::File::for_path(&path);
+        let identity = (
+            u64::from(info.attribute_uint32("unix::device")),
+            info.attribute_uint64("unix::inode"),
+        );
+        if identity.1 == 0 {
+            return;
+        }
+        let d = gtk::MessageDialog::builder()
+            .transient_for(&parent)
+            .modal(true)
+            .text("Move this item to trash?")
+            .secondary_text(info.display_name())
+            .build();
+        d.add_buttons(&[
+            ("Cancel", gtk::ResponseType::Cancel),
+            ("Move to trash", gtk::ResponseType::Ok),
+        ]);
+        d.set_default_response(gtk::ResponseType::Cancel);
+        let note = self.note.clone();
+        glib::spawn_future_local(async move {
+            let ok = d.run_future().await == gtk::ResponseType::Ok;
+            d.destroy();
+            if ok {
+                use std::os::unix::fs::MetadataExt;
+                if !folder.current()
+                    || !path
+                        .symlink_metadata()
+                        .is_ok_and(|m| (m.dev(), m.ino()) == identity)
+                {
+                    note.set_text("Item changed; nothing was trashed");
+                    return;
+                }
+                if let Err(e) = file.trash_future(glib::Priority::DEFAULT).await {
+                    note.set_text(&format!("Could not move item to trash: {e}"));
+                }
+            }
+        });
+    }
+    fn open_info(&self, info: &gio::FileInfo, choose: bool) {
         let Some(f) = self.folder.as_ref().filter(|f| f.current()) else {
             return;
         };
@@ -419,6 +608,46 @@ impl Desktop {
             }
             return;
         }
+        if choose {
+            let Some(parent) = self.widget.root().and_downcast::<gtk::Window>() else {
+                return;
+            };
+            let chooser = gtk::AppChooserDialog::for_content_type(
+                Some(&parent),
+                gtk::DialogFlags::MODAL,
+                info.content_type()
+                    .as_deref()
+                    .unwrap_or("application/octet-stream"),
+            );
+            let folder = f.clone();
+            let note = self.note.clone();
+            glib::spawn_future_local(async move {
+                let ok = chooser.run_future().await == gtk::ResponseType::Ok;
+                let app = chooser.app_info();
+                chooser.destroy();
+                if ok && folder.current() {
+                    use std::os::unix::fs::MetadataExt;
+                    if !file
+                        .path()
+                        .and_then(|p| p.symlink_metadata().ok())
+                        .is_some_and(|m| {
+                            m.is_file()
+                                && (m.dev(), m.ino()) == (meta.dev(), meta.ino())
+                                && m.permissions().mode() & 0o111 == 0
+                        })
+                    {
+                        note.set_text("Item changed; it was not opened");
+                        return;
+                    }
+                    if !app.is_some_and(|app| {
+                        app.launch(&[file], None::<&gio::AppLaunchContext>).is_ok()
+                    }) {
+                        note.set_text("Application could not open the file");
+                    }
+                }
+            });
+            return;
+        }
         let uri = file.uri();
         let note = self.note.clone();
         glib::spawn_future_local(async move {
@@ -429,6 +658,31 @@ impl Desktop {
                 note.set_text("No available application could open this file")
             }
         });
+    }
+}
+
+async fn enumerate(dir: &gio::File) -> Result<(Vec<gio::FileInfo>, bool), glib::Error> {
+    let attributes="standard::name,standard::display-name,standard::icon,standard::type,standard::is-hidden,standard::is-symlink,standard::content-type,time::modified,unix::device,unix::inode,standard::size";
+    let e = dir
+        .enumerate_children_future(
+            attributes,
+            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+            glib::Priority::DEFAULT_IDLE,
+        )
+        .await?;
+    let mut items = Vec::new();
+    loop {
+        let batch = e
+            .next_files_future(128, glib::Priority::DEFAULT_IDLE)
+            .await?;
+        if batch.is_empty() {
+            return Ok((items, false));
+        }
+        if items.len() + batch.len() > LIMIT {
+            items.extend(batch.into_iter().take(LIMIT - items.len()));
+            return Ok((items, true));
+        }
+        items.extend(batch);
     }
 }
 

@@ -152,6 +152,19 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn input_report(&self) -> String {
+        let mut report = if self.native {
+            "Native seat capabilities"
+        } else {
+            "Native devices: NOT AVAILABLE in a nested session"
+        }
+        .to_owned();
+        for (id, caps) in &self.input_caps {
+            use std::fmt::Write;
+            let _ = write!(report, "\n{id}: {caps}");
+        }
+        report
+    }
     pub(crate) fn space_rows(&self) -> impl Iterator<Item = (u8, &str, bool)> {
         (1..=9).filter_map(|n| {
             self.windows

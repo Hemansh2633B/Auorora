@@ -86,16 +86,7 @@ impl Control {
                         continue;
                     };
                     if cmd == "3 input-info" {
-                        let mut report = if state.native {
-                            "Native seat capabilities"
-                        } else {
-                            "Native devices: NOT AVAILABLE in a nested session"
-                        }
-                        .to_owned();
-                        for (id, caps) in &state.input_caps {
-                            use std::fmt::Write;
-                            let _ = write!(report, "\n{id}: {caps}");
-                        }
+                        let report = state.input_report();
                         let _ = sock.send_to(report.as_bytes(), peer);
                         continue;
                     }

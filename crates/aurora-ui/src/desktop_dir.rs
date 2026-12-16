@@ -77,7 +77,7 @@ pub fn location(preference: &str) -> io::Result<PathBuf> {
 }
 pub struct Directory {
     pub path: PathBuf,
-    fd: OwnedFd,
+    pub(crate) fd: OwnedFd,
 }
 impl Directory {
     pub fn open(preference: &str) -> io::Result<Self> {
@@ -90,7 +90,7 @@ impl Directory {
             .ok_or(io::Error::other("No home"))?;
         Self::at(path, &home)
     }
-    fn at(path: PathBuf, home: &Path) -> io::Result<Self> {
+    pub(crate) fn at(path: PathBuf, home: &Path) -> io::Result<Self> {
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC;
         let uid = getuid().as_raw();
         let mut fd = open("/", flags, Mode::empty())?;

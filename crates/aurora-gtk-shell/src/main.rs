@@ -404,6 +404,9 @@ impl Shell {
             }
             if let Some(head) = home {
                 head.backdrop.add_overlay(&self.desktop.widget);
+                if let Some(out) = head.mon.connector() {
+                    self.desktop.set_output(out.to_string());
+                }
             }
         }
 
@@ -484,7 +487,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let shell = Rc::new(Shell {
         ctl,
-        desktop: desktop::Desktop::new(&cfg.shell.desktop_directory),
+        desktop: desktop::Desktop::new(&cfg.shell),
         config: cfg,
         monitors: monitors.clone(),
         state: Default::default(),
