@@ -12,6 +12,8 @@ Open **Aurora Settings → Appearance** (or run `aurora-settings Appearance`). T
 
 For a personal photo use a regular file, not a symlink, up to 32 MiB and 40 megapixels. Loading is asynchronous in the shell. **Session artwork** in a standalone shell without a supervisor image falls back to the background color. GTK high-contrast preferences take precedence over Aurora's application theme. Choosing a different **desktop shell** or **desktop folder** takes effect on the next login, not mid-session.
 
+**Desktop files (GTK shell):** Toggle **Show desktop files** for a clear background, or set the icon size from 24 to 96 logical pixels. Hiding the grid does not move, unshare or delete any files. The background menu and launcher remain available. **Change icon size** on the background menu is a temporary session adjustment; use Appearance to save a preference.
+
 **Arrange your workspace:** Open **Settings → Panels** to add a dock, move a panel to another edge, rearrange widgets or lock the layout. Add **Peek at desktop** to reveal the background without disturbing your stack of windows, or press **Super+Ctrl+D** with the default modifier. See the [panel guide](PANEL_SYSTEM.md) for per-output layouts.
 
 **Preview without touching your login profile:** run `AURORA_GTK_SHELL=1 scripts/run-integrated-preview.sh` from a normal graphical session with the development dependencies installed. Omit `--config` to follow the preview's disposable Settings profile. An explicit `--config FILE` deliberately pins the shell to that file. Use a private `AURORA_DESKTOP_DIR` if experimenting with files; the profile isolation is not a filesystem sandbox.

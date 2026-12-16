@@ -51,6 +51,18 @@ const FIELDS: &[Field] = &[
         Text(""),
     ),
     Field(
+        "Appearance",
+        "Show desktop files (GTK shell)",
+        "shell.show_desktop_files",
+        Bool(true),
+    ),
+    Field(
+        "Appearance",
+        "Desktop file icon size (logical pixels, GTK shell)",
+        "shell.desktop_icon_size",
+        Int(40, 24, 96),
+    ),
+    Field(
         "Displays",
         "Primary output for new windows",
         "outputs.primary_output",

@@ -125,6 +125,8 @@ pub struct ShellConfig {
     pub workspace_names: String,
     pub client: ShellClient,
     pub desktop_directory: String,
+    pub desktop_icon_size: u16,
+    pub show_desktop_files: bool,
     /// Empty: session image. `solid`: background color. Landscape key or absolute local image path otherwise.
     pub wallpaper: String,
     pub theme: Theme,
@@ -174,6 +176,8 @@ impl Default for ShellConfig {
             workspace_names: String::new(),
             client: Default::default(),
             desktop_directory: String::new(),
+            desktop_icon_size: 40,
+            show_desktop_files: true,
             wallpaper: String::new(),
             theme: Theme::Dark,
             gtk_theme: String::new(),
@@ -302,6 +306,11 @@ impl Config {
         {
             return Err(ConfigError::InvalidValue(
                 "invalid clipboard or notification bounds",
+            ));
+        }
+        if !(24..=96).contains(&self.shell.desktop_icon_size) {
+            return Err(ConfigError::InvalidValue(
+                "desktop icon size must be 24..96 logical pixels",
             ));
         }
         let art = &self.shell.wallpaper;
@@ -465,6 +474,7 @@ mod tests {
         for invalid in [
             "[outputs]\nscale=0",
             "[shell]\nwallpaper='https://example.org/photo.jpg'",
+            "[shell]\ndesktop_icon_size=97",
             "[outputs]\nprimary_output='/tmp/no'",
             "[shell]\ngtk_theme='../themes'",
             "[shell]\nicon_theme='/etc'",

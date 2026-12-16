@@ -224,6 +224,12 @@ impl Shell {
     }
     fn update_layout(self: &Rc<Self>, cfg: aurora_core::config::ShellConfig) {
         let old = self.panel_settings.replace(cfg.clone());
+        if old.show_desktop_files != cfg.show_desktop_files {
+            self.desktop.show_files(cfg.show_desktop_files);
+        }
+        if old.desktop_icon_size != cfg.desktop_icon_size {
+            self.desktop.resize_icons(i32::from(cfg.desktop_icon_size));
+        }
         if old.wallpaper != cfg.wallpaper {
             self.set_wallpaper(None);
             self.artwork.select(&cfg.wallpaper);
