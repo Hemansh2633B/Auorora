@@ -5,6 +5,16 @@ In 0.3.3 the native Settings RPM obsoletes the 0.3.2 `-ui-common` split. Install
 
 The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
 
+## 0.9 suite and selectable login
+
+With a repository containing the matching candidate RPMs: `sudo dnf install aurora-desktop-suite`. With only local unsigned build artifacts, in the directory containing the matching binary RPMs use one transaction:
+
+```bash
+sudo dnf install ./aurora-desktop{,-suite,-session,-settings,-config,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm
+```
+
+The base alone still does not install the Wayland login descriptor. See [native session and recovery](NATIVE_SESSION.md). XWayland is optional. The staged-only statements below describe older versions or the base without `-session`.
+
 ## Build
 
 On Fedora 44, install the tools below using your normal package administration method. `pkgconfig(...)` names are Fedora RPM capabilities, so DNF resolves the right development subpackage for the release rather than assuming Debian package names.

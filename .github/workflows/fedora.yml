@@ -96,7 +96,14 @@ jobs:
             dnf remove -y "aurora-desktop-$app"
             test ! -e "/usr/bin/aurora-$app"
           done
-          dnf install -y /tmp/candidate/*.rpm
+          dnf install -y createrepo_c desktop-file-utils
+          createrepo_c /tmp/candidate
+          dnf --repofrompath=aurora-candidate,file:///tmp/candidate install -y aurora-desktop-suite
+          for bin in aurora-settings aurora-welcome aurora-files aurora-terminal aurora-system-monitor; do test -x /usr/bin/"$bin"; done
+          for id in org.aurora.{Files,Terminal,SystemMonitor,Welcome} aurora-settings; do
+            desktop-file-validate "/usr/share/applications/$id.desktop"
+            test -s "/usr/share/icons/hicolor/scalable/apps/$id.svg"
+          done
           descriptor=/usr/share/wayland-sessions/aurora-experimental.desktop
           grep -Fx 'Exec=/usr/bin/aurora-native-session' "$descriptor"
           rpm -qf "$descriptor" | grep '^aurora-desktop-session-'

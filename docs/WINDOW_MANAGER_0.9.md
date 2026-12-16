@@ -1,0 +1,7 @@
+# Window placement and recovery
+
+All operations go through `WindowManager` and existing Smithay seat/configure policy. **Super+H** minimizes a mapped client; it remains alive and listed. Restore it using Alt+Tab or GTK's `@` task picker. Focused XDG clients can request minimize. No global replacement titlebar is drawn.
+
+**Super+Left/Right** snap to a half of the output work area. Repeat the same snap to return to the prior layout. The GTK task row context menu also offers four corners. Restore from fullscreen/maximize before snapping. Cells follow the work area; size constraints and commit acknowledgement still use the existing tiled configure path. **Super+M/F** toggle maximize/fullscreen. **Super+Shift+Space** toggles the floating exception. **Super+Space** cycles floating, master-stack and monocle. **Super+O** moves a window to another output when available.
+
+**Super+1…9** switch; add Shift to send the focused window or Alt to send and follow. The destination must exist. Configure the initial workspace count and layout in Settings. Keys are profile chords under `keybindings.bindings`, `mod` uses the configured primary modifier, an empty chord disables, and duplicate chords fail validation. Quarter actions `snap_top_left`, `snap_top_right`, `snap_bottom_left`, `snap_bottom_right` have no default bindings. Profiles do not persist client handles. Live workspace creation/naming/removal UI, grouped taskbar, full overview and SSD remain unfinished.

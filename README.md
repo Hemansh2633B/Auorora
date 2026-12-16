@@ -1,5 +1,9 @@
 # Aurora
 
+## 0.9 development · everyday desktop (draft)
+
+[User guide](docs/USER_GUIDE_0.9.md) · [usability audit](docs/USABILITY_AUDIT_0.9.md) · [Fedora session and recovery](docs/NATIVE_SESSION.md) · [qualification status](docs/QUALIFICATION_0.9.md). The suite adds an optional login, not a replacement for your working desktop. GTK remains opt-in. Historical sections below refer to their respective versions.
+
 ## 0.8 development (experimental)
 
 [Architecture](docs/ARCHITECTURE_0.8.md) · [transactional display configuration](docs/MULTI_OUTPUT_TRANSACTIONS.md) · [qualification](docs/QUALIFICATION_0.8.md) · [known limitations](docs/KNOWN_LIMITATIONS.md). The native backend uses one atomic KMS card owner. It is not physically qualified. The Fedora login entry remains staged and GTK shell selection remains opt-in.
