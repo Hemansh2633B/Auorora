@@ -178,6 +178,10 @@ impl Shell {
             picture.set_content_fit(gtk::ContentFit::Cover);
             backdrop.set_child(Some(&picture));
         }
+        bg.add_tick_callback(|_, _| {
+            aurora_shell_common::autostart::session::shell_ready();
+            gtk::glib::ControlFlow::Break
+        });
         bg.present();
         let panels = self
             .panel_settings

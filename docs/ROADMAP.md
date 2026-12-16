@@ -14,3 +14,5 @@ No universal Fn-lock, camera privacy switch, haptic interface or future capture 
 The first 0.10 slices are now implemented: request identity/cleanup checks, service turnover, graphics-only reacquisition, bounded shutdown, GTK task overview, and hardware evidence export. Results and gaps are tracked at [0.10 qualification](QUALIFICATION_0.10.md). The [road to 1.0](ROAD_TO_1.0.md) defines the proposed support boundary rather than a release date.
 
 The [Plasma-class desktop programme](PLASMA_PARITY_ROADMAP.md) sequences Foundations A–F. See the [capability inventory](PLASMA_FEATURE_PARITY.md) before proposing duplicate functionality.
+
+**0.11 session startup:** the [first login-autostart implementation](AUTOSTART.md) covers XDG selection, scheduling and user controls. Keep shared-user-manager coexistence, full KConfig, tray-client and physical logoff/relogin evidence open rather than treating successful nested launch as release qualification.

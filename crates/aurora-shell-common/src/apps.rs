@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     env, fs,
     io::Read,
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Child, Command},
 };
@@ -171,9 +171,11 @@ fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
     }
     Some(argv)
 }
-fn executable(s: &str) -> bool {
+pub(crate) fn executable(s: &str) -> bool {
     let check = |p: &Path| {
-        fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        fs::metadata(p).is_ok_and(|m| {
+            m.is_file() && rustix::fs::access(p, rustix::fs::Access::EXEC_OK).is_ok()
+        })
     };
     let p = Path::new(s);
     if p.is_absolute() {
@@ -187,6 +189,9 @@ fn executable(s: &str) -> bool {
 }
 
 fn parse(s: &str, path: &Path) -> Option<App> {
+    parse_entry(s, path).ok()
+}
+pub(crate) fn parse_entry(s: &str, path: &Path) -> Result<App, &'static str> {
     let mut main = false;
     let mut action_group = None;
     let mut action_exec = HashMap::new();
@@ -212,14 +217,22 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
     let current = env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "Aurora:X-Aurora".into());
     let aurora = |name: &str| !name.is_empty() && current.split(':').any(|s| s == name);
-    if get("X-KDE-SubstituteUID") == "true"
-        || get("Type") != "Application"
-        || get("Hidden") == "true"
-        || (!get("TryExec").is_empty() && !executable(get("TryExec")))
-        || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
+    if get("Hidden") == "true" {
+        return Err("hidden");
+    }
+    if get("X-KDE-SubstituteUID") == "true" || get("Type") != "Application" {
+        return Err("invalid-type-or-elevation");
+    }
+    if fields.contains_key("OnlyShowIn") && fields.contains_key("NotShowIn") {
+        return Err("conflicting-desktop-filters");
+    }
+    if fields.contains_key("OnlyShowIn") && !get("OnlyShowIn").split(';').any(aurora)
         || get("NotShowIn").split(';').any(aurora)
     {
-        return None;
+        return Err("desktop-filtered");
+    }
+    if !get("TryExec").is_empty() && !unescape(get("TryExec")).is_some_and(|v| executable(&v)) {
+        return Err("missing-try-exec");
     }
     let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
@@ -232,25 +245,26 @@ fn parse(s: &str, path: &Path) -> Option<App> {
             .find_map(|tag| fields.get(format!("{key}[{tag}]").as_str()).copied())
             .unwrap_or_else(|| get(key))
     };
-    let name = unescape(localized("Name"))?;
+    let name = unescape(localized("Name")).ok_or("invalid-entry")?;
     if name.is_empty() {
-        return None;
+        return Err("invalid-entry");
     }
-    let icon_name = unescape(get("Icon"))?;
+    let icon_name = unescape(get("Icon")).ok_or("invalid-entry")?;
     let dbus_activatable = get("DBusActivatable") == "true";
     let argv = if get("Exec").is_empty() && dbus_activatable {
         vec![]
     } else {
-        args(get("Exec"), &name, &icon_name, path)?
+        args(get("Exec"), &name, &icon_name, path).ok_or("invalid-exec")?
     };
     if !dbus_activatable && !argv.first().is_some_and(|arg| executable(arg)) {
-        return None;
+        return Err("missing-exec");
     }
-    let generic_name = unescape(localized("GenericName"))?;
-    let keywords = list_values(localized("Keywords"))?;
-    let desc = unescape(localized("Comment"))?;
-    let wd = unescape(get("Path"))?;
-    let actions = list_values(get("Actions"))?
+    let generic_name = unescape(localized("GenericName")).ok_or("invalid-entry")?;
+    let keywords = list_values(localized("Keywords")).ok_or("invalid-entry")?;
+    let desc = unescape(localized("Comment")).ok_or("invalid-entry")?;
+    let wd = unescape(get("Path")).ok_or("invalid-entry")?;
+    let actions = list_values(get("Actions"))
+        .ok_or("invalid-entry")?
         .into_iter()
         .filter(|key| {
             action_exec.get(key.as_str()).is_some_and(|exec| {
@@ -259,7 +273,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
             })
         })
         .collect();
-    Some(App {
+    Ok(App {
         search: format!(
             "{name} {} {} {desc} {} {} {}",
             generic_name,
@@ -276,8 +290,8 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         keywords,
         no_display: get("NoDisplay") == "true",
         icon: None,
-        categories: list_values(get("Categories"))?,
-        mime_types: list_values(get("MimeType"))?,
+        categories: list_values(get("Categories")).ok_or("invalid-entry")?,
+        mime_types: list_values(get("MimeType")).ok_or("invalid-entry")?,
         actions,
         startup_wm_class: get("StartupWMClass").into(),
         startup_notify: get("StartupNotify") == "true",
@@ -554,6 +568,23 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     apps
 }
 impl App {
+    /// Serialize already expanded zero-document argv for GIO's keyfile loader.
+    /// g_shell_quote is quoting only, never execution. GIO performs its own
+    /// percent expansion before g_shell_parse_argv, so protect literal percents.
+    pub(crate) fn login_exec(&self) -> String {
+        self.argv
+            .iter()
+            .map(|s| {
+                gio::glib::shell_quote(s.replace('%', "%%"))
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    pub(crate) fn program(&self) -> Option<&str> {
+        self.argv.first().map(String::as_str)
+    }
     pub fn desktop_info(&self) -> Option<gio::DesktopAppInfo> {
         self.desktop_info
             .get_or_init(|| gio::DesktopAppInfo::from_filename(&self.entry))

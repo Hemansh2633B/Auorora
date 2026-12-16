@@ -59,7 +59,7 @@ trap 'exit 143' TERM
 host=${WAYLAND_DISPLAY:-wayland-0}
 if [[ $host != /* ]]; then host=$parent/$host; fi
 export XDG_RUNTIME_DIR=$work
-unset WAYLAND_SOCKET
+unset WAYLAND_SOCKET AURORA_SESSION_STATE
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Even compositor-launched children must never resolve names on the host bus.
   addr=$(aurora_bus_path "$work/bus")
@@ -82,7 +82,7 @@ for ((i=0;i<200;i++)); do
 done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
 aurora_application_exports
-export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Launch only now: activated services inherit the *client* socket and runtime,
   # not the display used to host the nested window. No global activation update.

@@ -919,6 +919,9 @@ impl Shell {
                 .damage_buffer(0, 0, w * scale, h * scale);
             buffer.attach_to(pane.role.wl_surface())?;
             pane.role.commit();
+            if matches!(pane.kind, Kind::Background) {
+                aurora_shell_common::autostart::session::shell_ready();
+            }
             pane.dirty = false;
         }
         Ok(())

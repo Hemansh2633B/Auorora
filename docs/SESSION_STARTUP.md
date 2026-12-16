@@ -30,3 +30,7 @@ PYTHON=/usr/bin/python3 scripts/soak-nested-session.sh   # 1800s idle; max 3600
 ```
 
 Set `AURORA_EVIDENCE_DIR` to keep host framebuffer PNGs and `AURORA_TEST_LOG_DIR` for logs. Temporary clients, display sockets and the Xvfb instance are not global services. A compositor restart disconnects ordinary Wayland clients; shell reconnect does not restore those applications.
+
+## 0.11 native login applications
+
+[Startup Applications](AUTOSTART.md) documents the post-shell worker, the systemd ownership decision, exact XDG and KDE rules, bounds and debugging. Session identity is `Aurora:X-Aurora` / `Aurora` / `wayland`; the descriptor still advertises `DesktopNames=Aurora;X-Aurora;`. The login's runtime, bus, XDG search roots and PATH remain authoritative. Nested previews never start host login entries.

@@ -38,33 +38,7 @@ pub async fn from_worker(
                 .ok()
                 .filter(|s| !s.is_empty() && s.len() <= 4096);
             if let Some(name) = name.filter(|_| grant.is_some() || xstartup.is_some()) {
-                let bus = glib::future_with_timeout(
-                    std::time::Duration::from_secs(2),
-                    gio::bus_get_future(gio::BusType::Session),
-                )
-                .await
-                .map_err(|_| "Session bus timed out")?
-                .map_err(|_| "Session bus unavailable")?;
-                let path = format!("/{}", name.replace('.', "/").replace('-', "_"));
-                let data = glib::VariantDict::new(None);
-                if let Some(grant) = grant {
-                    data.insert("activation-token", grant.as_str());
-                }
-                if let Some(seq) = xstartup {
-                    data.insert("desktop-startup-id", seq);
-                }
-                bus.call_future(
-                    Some(name),
-                    &path,
-                    "org.freedesktop.Application",
-                    "Activate",
-                    Some(&glib::Variant::tuple_from_iter([data.end()])),
-                    Some(glib::VariantTy::UNIT),
-                    gio::DBusCallFlags::NONE,
-                    15000,
-                )
-                .await
-                .map_err(|_| "Application activation failed")?;
+                activate(name, grant.as_deref(), xstartup).await?;
                 return Ok(());
             }
         }
@@ -86,6 +60,13 @@ pub async fn open_with_context(
         return Err("Too many launch targets".into());
     }
     let app = registered(id).ok_or("Application is no longer registered")?;
+    submit(&app, files, context).await
+}
+pub(crate) async fn submit(
+    app: &gio::DesktopAppInfo,
+    files: &[gio::File],
+    context: Option<&gio::AppLaunchContext>,
+) -> Result<(), String> {
     let uris = files.iter().map(|f| f.uri()).collect::<Vec<_>>();
     let refs = uris.iter().map(|u| u.as_str()).collect::<Vec<_>>();
     glib::future_with_timeout(
@@ -123,4 +104,65 @@ pub async fn desktop_action(
         .await
         .map_err(|_| "Desktop action flush timed out")?
         .map_err(|_| "Desktop action flush failed".into())
+}
+
+pub(crate) async fn activate(
+    name: &str,
+    grant: Option<&str>,
+    xstartup: Option<&str>,
+) -> Result<(), String> {
+    let bus = glib::future_with_timeout(
+        std::time::Duration::from_secs(2),
+        gio::bus_get_future(gio::BusType::Session),
+    )
+    .await
+    .map_err(|_| "Session bus timed out")?
+    .map_err(|_| "Session bus unavailable")?;
+    let path = format!("/{}", name.replace('.', "/").replace('-', "_"));
+    let data = glib::VariantDict::new(None);
+    if let Some(grant) = grant {
+        data.insert("activation-token", grant);
+    }
+    if let Some(seq) = xstartup {
+        data.insert("desktop-startup-id", seq);
+    }
+    bus.call_future(
+        Some(name),
+        &path,
+        "org.freedesktop.Application",
+        "Activate",
+        Some(&glib::Variant::tuple_from_iter([data.end()])),
+        Some(glib::VariantTy::UNIT),
+        gio::DBusCallFlags::NONE,
+        15000,
+    )
+    .await
+    .map_err(|_| "Application activation failed")?;
+    Ok(())
+}
+
+/// GIO owns Exec parsing, Path and Terminal handling. Block SIGCHLD reaping
+/// until the supervisor has acquired a pidfd; never infer ownership from argv.
+pub(crate) fn submit_child(
+    app: &gio::DesktopAppInfo,
+    mut observe: impl FnMut(glib::Pid),
+) -> Result<(), String> {
+    let devnull = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/null")
+            .map_err(|_| "stdio unavailable")
+    };
+    app.launch_uris_as_manager_with_fds(
+        &[],
+        None::<&gio::AppLaunchContext>,
+        glib::SpawnFlags::SEARCH_PATH | glib::SpawnFlags::DO_NOT_REAP_CHILD,
+        None,
+        Some(&mut |_, pid| observe(pid)),
+        &mut devnull()?,
+        &mut devnull()?,
+        &mut devnull()?,
+    )
+    .map_err(|_| "application launch failed".into())
 }

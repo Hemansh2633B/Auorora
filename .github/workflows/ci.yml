@@ -75,6 +75,17 @@ jobs:
           if ! /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell >/tmp/desktop-probe 2>&1; then
             tail -c 3000 /tmp/desktop-probe | python3 -c 'import sys;print("::error title=Desktop activation::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
           fi
+      - name: Isolated session autostart laboratory
+        run: |
+          cargo build --locked -p aurora-shell-common --bin aurora-sessionctl -p aurora-gtk-shell --bin aurora-gtk-shell
+          if ! xvfb-run -a /usr/bin/python3 tests/compat/autostart/lab.py target/debug/aurora-sessionctl --gui >/tmp/autostart-lab 2>&1; then
+            tail -c 3400 /tmp/autostart-lab | python3 -c 'import sys;print("::error title=Session startup::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          cargo build --locked -p aurora-settings --bin aurora-settings
+          if ! xvfb-run -a /usr/bin/python3 tests/compat/autostart/settings.py target/debug/aurora-settings target/debug/aurora-sessionctl >/tmp/autostart-settings 2>&1; then
+            tail -c 2500 /tmp/autostart-settings | python3 -c 'import sys;print("::error title=Startup settings::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          grep autostart-workload /tmp/autostart-lab | sed 's/^/::notice::/'
       - name: StatusNotifier watcher and independent bus clients
         run: |
           cargo build --locked -p aurora-gtk-shell

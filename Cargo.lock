@@ -409,6 +409,7 @@ name = "aurora-settings"
 version = "0.11.0-dev.1"
 dependencies = [
  "aurora-core",
+ "aurora-shell-common",
  "aurora-system-services",
  "aurora-ui",
  "gtk4",
@@ -437,10 +438,14 @@ dependencies = [
 name = "aurora-shell-common"
 version = "0.11.0-dev.1"
 dependencies = [
+ "futures-util",
  "gdk-pixbuf",
  "gio",
  "quick-xml",
  "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

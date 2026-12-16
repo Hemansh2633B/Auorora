@@ -242,6 +242,13 @@ jobs:
         run: |
           install -m644 tests/compat/desktop-launch.py /tmp/desktop-launch.py
           runuser -u aurora-test -- /usr/bin/python3 /tmp/desktop-launch.py /usr/bin/aurora-shell
+          install -d -m755 /tmp/autostart-lab
+          install -m644 tests/compat/autostart/*.py /tmp/autostart-lab/
+          if ! { runuser -u aurora-test -- /usr/bin/python3 /tmp/autostart-lab/lab.py /usr/bin/aurora-sessionctl &&
+                 runuser -u aurora-test -- xvfb-run -a /usr/bin/python3 /tmp/autostart-lab/settings.py /usr/bin/aurora-settings /usr/bin/aurora-sessionctl; } >/tmp/login-lab 2>&1; then
+            tail -c 3000 /tmp/login-lab | python3 -c 'import sys;print("::error title=Installed login startup::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          grep autostart-workload /tmp/login-lab | sed 's/^/::notice::/'
           runuser -u aurora-test -- dbus-run-session -- aurora-compat-info
       - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
         if: ${{ inputs.replay_run && !inputs.full_review }}
