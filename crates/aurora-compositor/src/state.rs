@@ -196,7 +196,7 @@ impl AppState {
         }
         self.send_hotkey("pad_unavailable")
     }
-    pub(crate) fn input_report(&self) -> String {
+    pub(crate) fn input_report(&mut self) -> String {
         let mut report = if self.native {
             "Native seat capabilities"
         } else {
@@ -204,6 +204,11 @@ impl AppState {
         }
         .to_owned();
         use std::fmt::Write;
+        let active = self.keyboard.clone().with_xkb_state(self, |ctx| {
+            let x = ctx.xkb().lock().unwrap();
+            x.layout_name(x.active_layout()).to_owned()
+        });
+        let _ = write!(report, "\nXKB active layout: {active}");
         let i = &self.config.native.input;
         let _=write!(report,"\nKeyboards: {}\nXKB configured layout={:?} variant={:?} options={:?} (empty = XKB default)\nFn-lock state: not exposed.\nNative service worker: {}", self.input_caps.values().filter(|c|c.starts_with("keyboard")).count(),i.xkb_layout,i.xkb_variant,i.xkb_options,self.hotkeys.is_some());
         for ((mask, sym), action) in &self.bindings {
@@ -1370,3 +1375,56 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for AppState {
     }
 }
 smithay::delegate_xdg_foreign!(AppState);
+
+#[cfg(test)]
+mod function_seat_tests {
+    use super::*;
+    use aurora_core::native::{Devices, Press};
+    use std::io::Read;
+    #[test]
+    fn physical_edges_run_one_mock_action_and_balance_unplug() {
+        let display = smithay::reexports::wayland_server::Display::<AppState>::new().unwrap();
+        let mut config = Config::default();
+        config.native.input.xkb_layout = "de".into();
+        let mut state = AppState::new(
+            display.handle(),
+            config,
+            (640, 480),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        // Use real Smithay + XKB filtering. No card, bus or host service.
+        let (worker, mut peer) = crate::hotkeys::Worker::fixture();
+        state.hotkeys = Some(worker);
+        state.native = true;
+        let mut devices = Devices::default();
+        let code = 115 + 8;
+        let k = Press::Key(code);
+        for id in ["internal", "external"] {
+            devices.register(id);
+        }
+        for id in ["internal", "internal", "external"] {
+            if devices.transition(id, k, true) {
+                state.seat_key(code.into(), KeyState::Pressed, 0);
+            }
+        }
+        state.seat_key(code.into(), KeyState::Pressed, 1);
+        assert!(state.suppressed.contains(&code.into()));
+        let mut packet = [0; 96];
+        peer.read_exact(&mut packet).unwrap();
+        assert!(packet.starts_with(b"volume_up\n"));
+        assert!(
+            matches!(peer.read(&mut packet),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+        );
+        assert!(devices.remove("internal").is_empty());
+        assert_eq!(devices.remove("external"), vec![k]);
+        state.seat_key(code.into(), KeyState::Released, 2);
+        assert!(state.suppressed.is_empty());
+        state.seat_key(code.into(), KeyState::Pressed, 3);
+        peer.read_exact(&mut packet).unwrap();
+        state.host_focus(false);
+        assert!(state.suppressed.is_empty());
+        assert!(state.keyboard.pressed_keys().is_empty());
+    }
+}

@@ -7,10 +7,24 @@ use std::{
 };
 pub struct Worker {
     socket: UnixStream,
-    child: Child,
+    child: Option<Child>,
     outstanding: u8,
 }
 impl Worker {
+    #[cfg(test)]
+    pub fn fixture() -> (Self, UnixStream) {
+        let (socket, peer) = UnixStream::pair().unwrap();
+        socket.set_nonblocking(true).unwrap();
+        peer.set_nonblocking(true).unwrap();
+        (
+            Self {
+                socket,
+                child: None,
+                outstanding: 0,
+            },
+            peer,
+        )
+    }
     pub fn start() -> io::Result<Self> {
         let program = if cfg!(debug_assertions) {
             std::env::current_exe()?.with_file_name("aurora-hotkeys")
@@ -25,7 +39,7 @@ impl Worker {
             .spawn()?;
         Ok(Self {
             socket,
-            child,
+            child: Some(child),
             outstanding: 0,
         })
     }
@@ -36,7 +50,10 @@ impl Worker {
         }
         // Coalesce excess presses, never let a slow provider accumulate an unbounded backlog.
         if self.outstanding >= 3 {
-            return self.child.try_wait().is_ok_and(|s| s.is_none());
+            return self
+                .child
+                .as_mut()
+                .is_some_and(|c| c.try_wait().is_ok_and(|s| s.is_none()));
         }
         // Fixed-size frame so fragmented stream reads are unambiguous. EOF
         // also terminates the helper if its compositor is killed abruptly.
@@ -57,7 +74,9 @@ impl Worker {
 }
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Some(c) = &mut self.child {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
     }
 }

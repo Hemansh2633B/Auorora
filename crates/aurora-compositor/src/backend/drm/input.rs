@@ -36,13 +36,16 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
                     use aurora_core::function_row::{function_code, SPECIAL};
                     for n in 1..=24 {
                         if device.keyboard_has_key(function_code(n).unwrap()) == Ok(true) {
-                            caps.push_str(&format!(" F{n}"));
+                            caps.push_str(&format!(" F{n}({})", function_code(n).unwrap()));
                         }
                     }
                     for k in SPECIAL {
                         if device.keyboard_has_key(k.evdev) == Ok(true) {
-                            caps.push(' ');
-                            caps.push_str(k.name);
+                            let mapping = match s.bindings.get(&(0, k.symbol)) {
+                                Some(action) => format!("{action:?}"),
+                                None => "unassigned/forward".into(),
+                            };
+                            caps.push_str(&format!(" {}({}; {})", k.name, k.evdev, mapping));
                         }
                     }
                 }

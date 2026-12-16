@@ -1,13 +1,27 @@
 //! Transient, focused recorder. Never retain an event stream, text, or keycode.
 use gtk::{gdk, glib, prelude::*};
 pub fn open(field: &gtk::Entry) {
-    let Some(parent) = field.root().and_downcast::<gtk::Window>() else {
+    if let Some(parent) = field.root().and_downcast::<gtk::Window>() {
+        listen(&parent, Some(field.clone()));
+    }
+}
+pub fn probe(button: &gtk::Button) {
+    if let Some(parent) = button.root().and_downcast::<gtk::Window>() {
+        listen(&parent, None);
+    }
+}
+fn listen(parent: &gtk::Window, field: Option<gtk::Entry>) {
+    if parent.surface().is_none() {
         return;
-    };
+    }
     let dialog = gtk::Window::builder()
         .modal(true)
-        .transient_for(&parent)
-        .title("Record function shortcut")
+        .transient_for(parent)
+        .title(if field.is_some() {
+            "Record function shortcut"
+        } else {
+            "Test a physical function key"
+        })
         .default_width(340)
         .build();
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -18,8 +32,10 @@ pub fn open(field: &gtk::Entry) {
     body.append(&note);
     let accept = gtk::Button::with_label("Use shortcut");
     accept.set_sensitive(false);
-    body.append(&accept);
-    let cancel = gtk::Button::with_label("Cancel");
+    if field.is_some() {
+        body.append(&accept);
+    }
+    let cancel = gtk::Button::with_label("Close");
     body.append(&cancel);
     dialog.set_child(Some(&body));
     let chord = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
@@ -27,7 +43,11 @@ pub fn open(field: &gtk::Entry) {
     let key = gtk::EventControllerKey::new();
     key.set_propagation_phase(gtk::PropagationPhase::Capture);
     let use_key = accept.clone();
-    key.connect_key_pressed(move |_, k, _, mods| {
+    let ready = std::rc::Rc::new(std::cell::Cell::new(false));
+    let active = ready.clone();
+    let notice = note.clone();
+    key.connect_key_pressed(move |_, k, code, mods| {
+        if !active.get(){return glib::Propagation::Proceed;}
         let Some(name) = k.name() else {
             return glib::Propagation::Proceed;
         };
@@ -71,14 +91,16 @@ pub fn open(field: &gtk::Entry) {
         }
         bits.push(&lower);
         let result = bits.join("+");
-        note.set_text(&format!("Detected: {result}. Not executed."));
+        note.set_text(&format!("Detected: {result} (GDK hardware code {code}). Handled only by this dialog; no action executed."));
         captured.replace(Some(result));
         use_key.set_sensitive(true);
         glib::Propagation::Stop
     });
     dialog.add_controller(key);
-    dialog.connect_map(|d| {
+    dialog.connect_map(move |d| {
+        notice.set_text("Waiting for shortcut inhibition. Do not press a test key yet.");
         if let Some(s) = d.surface().and_downcast::<gdk::Toplevel>() {
+            let ready=ready.clone();let notice=notice.clone();s.connect_shortcuts_inhibited_notify(move|s|{ready.set(s.is_shortcuts_inhibited());notice.set_text(if ready.get(){"Ready. Press a function, navigation or multimedia key. Normal typing is not recorded."}else{"Shortcut inhibition unavailable. Do not press a test key."});});
             s.inhibit_system_shortcuts(None::<&gdk::Event>);
         }
     });
@@ -88,9 +110,9 @@ pub fn open(field: &gtk::Entry) {
         }
     });
     let weak = dialog.downgrade();
-    let entry = field.clone();
+    let entry = field;
     accept.connect_clicked(move |_| {
-        if let Some(c) = chord.borrow().as_ref() {
+        if let (Some(entry), Some(c)) = (&entry, chord.borrow().as_ref()) {
             entry.set_text(c);
         }
         if let Some(w) = weak.upgrade() {
