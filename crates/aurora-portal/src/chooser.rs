@@ -317,6 +317,35 @@ impl Spec {
 mod tests {
     use super::*;
     #[test]
+    fn choices_require_unique_ids_and_declared_initial_values() {
+        fn flag(id: &str, value: &str) -> Choice {
+            (id.into(), "Include extras".into(), vec![], value.into())
+        }
+        let menu = (
+            "mode".into(),
+            "Encoding".into(),
+            vec![("utf8".into(), "Unicode".into())],
+            "utf8".into(),
+        );
+        assert!(valid_choices(&[flag("extra", "false"), menu.clone()]));
+        assert!(!valid_choices(&[
+            flag("extra", "true"),
+            flag("extra", "false")
+        ]));
+        assert!(!valid_choices(&[flag("extra", "on")]));
+        let mut missing = menu.clone();
+        missing.3 = "other".into();
+        assert!(!valid_choices(&[missing]));
+        let mut duplicate = menu;
+        duplicate.2.push(duplicate.2[0].clone());
+        assert!(!valid_choices(&[duplicate]));
+        assert!(!valid_choices(
+            &(0..17)
+                .map(|n| flag(&n.to_string(), "true"))
+                .collect::<Vec<_>>()
+        ));
+    }
+    #[test]
     fn cancellation_before_dispatch_needs_no_display() {
         let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
         let (tx, rx) = async_channel::bounded(1);
