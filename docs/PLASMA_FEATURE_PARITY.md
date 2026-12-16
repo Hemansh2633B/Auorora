@@ -2,6 +2,8 @@
 
 Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desktop/) describes the families; the [Settings module catalogue](https://docs.kde.org/trunk_kf6/en/systemsettings/systemsettings/general.html), [activity semantics](https://docs.kde.org/stable_kf6/en/plasma-desktop/plasma-desktop/activities-interface.html) and [keyboard handbook](https://docs.kde.org/stable_kf6/en/plasma-desktop/plasma-desktop/shortcuts.html) describe user operations. In particular a containment is not just a group of windows. [6.6](https://kde.org/announcements/plasma/6/6.6.0/) adds OSK, grayscale and Slow Keys on Wayland; [6.7](https://kde.org/announcements/plasma/6/6.7.0/) adds per-screen desktops, mic testing and background apps; [6.8](https://kde.org/announcements/plasma/6/6.8.0/) adds dwell clicking, CPU affinity, virtual-screen resolution and remote clipboard. Reference behavior, not upstream code or artwork, is the target.
 
+For the pinned source-component and per-setting audit, see [Plasma Desktop source reference](PLASMA_DESKTOP_REFERENCE.md).
+
 **Counting:** one ID per acceptance contract, not one per marketing bullet. Baseline `6811d7bc0740b614ebe910f905b463eac78b5e16` plus Foundation A work. EQUIVALENT is scoped to the stated contract, not a hardware certification. PARTIAL identifies an existing implementation with gaps. BLOCKED means a prerequisite security or hardware decision is absent. Dependencies are contracts, not proposed compositor dependencies. R = Rust equivalent, S = service integration, X = optional extension, N = deliberate exclusion.
 
 ## Panels and containment
@@ -18,6 +20,7 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | P08 | Desktop containment, placement, rotation, resize | R: desktop icons only | PARTIAL | core + shells | layer-shell, Settings1 | Two independent widget placements survive output change. |
 | P09 | Extension manifest, lifecycle, permissions, resource limits | X: isolated process | BLOCKED | core + shells | layer-shell, Settings1 | Refuse direct device access, recover from hung/crashed guest and remove grants. |
 | P10 | Community distribution, upgrade and removal | X: reviewed manifests | BLOCKED | core + shells | layer-shell, Settings1 | Reject incompatible version before installing and roll back failed update. |
+| P11 | Add a standard panel, empty panel or layout preset | R: typed presets, inset dock | PARTIAL | core + Settings + shells | P01, P03, Settings1 | Add via keyboard, configure the empty panel, verify the dock gap and actual work area in both shells, then reload. |
 
 ## Widget catalogue (panel and desktop placements are distinct)
 
@@ -44,6 +47,9 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | W19 | Folder View and desktop launcher | R: GTK desktop folder | PARTIAL | shell clients | registry + provider snapshots | Multiple independently rooted views survive restart. |
 | W20 | Command shortcuts and user-defined launchers | R: explicit desktop entries | PARTIAL | shell clients | registry + provider snapshots | Preview executable/argv, never evaluate typed search as shell. |
 | W21 | Image frame and desktop information widgets | R: bounded image decoding | MISSING | shell clients | registry + provider snapshots | Remove widget and release all file monitors and textures. |
+| W22 | Global menu panel and application menu bar | S: menu exporter and focused task | MISSING | shell + app integration | verified task/exporter identity | Change focus and invoke an item only on the current exporter; clear on disconnect. |
+| W23 | Trash widget | S: GIO trash provider | MISSING | shell + Files | trash URI support | Open and confirm emptying real trash; unavailable is not empty. |
+| W24 | Minimize all and restore batch | R: compositor-owned actions | MISSING | compositor + shells | task identity, D07 | Preserve previously minimized windows and ignore retired IDs during restore. |
 
 ## Launcher and Runner
 
@@ -60,6 +66,7 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | L09 | Window, process and Settings search | R: typed results | PARTIAL | shell-common + launcher | desktop entries, optional providers | Re-resolve identity at activation, stale targets disabled. |
 | L10 | Media, clipboard and system action runners | S: explicit capabilities | MISSING | shell-common + launcher | desktop entries, optional providers | Require permission for clipboard and confirmation for dangerous actions. |
 | L11 | Optional web search and custom commands | X: opt-in | MISSING | shell-common + launcher | desktop entries, optional providers | No network until consent, execute literal argv only. |
+| L12 | Search and invoke named global shortcuts | R: indexed registered actions | MISSING | shell + shortcut policy | I01, L06 | Search action names by keyboard; reject stale or unauthorized actions without parsing shell commands. |
 
 ## Tasks, tray and notifications
 
@@ -183,4 +190,4 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | R05 | Companion discovery/pairing/encrypted transfer | X: paired devices | BLOCKED | portal + compositor security review | consent and revocable sessions | Authenticate peers, explicit destination, secure unpair erases grants. |
 | R06 | Device notifications, clipboard, media and presentation control | X: per-peer grants | BLOCKED | portal + compositor security review | consent and revocable sessions | Approve each capability, revoke without enabling arbitrary input. |
 
-**Inventory totals:** BLOCKED 9, MISSING 43, NOT_APPLICABLE 2, PARTIAL 75 (129 contracts).
+**Inventory totals:** BLOCKED 9, MISSING 47, NOT_APPLICABLE 2, PARTIAL 76 (134 contracts).

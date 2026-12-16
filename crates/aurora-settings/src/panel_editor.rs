@@ -98,6 +98,9 @@ impl Editor {
         });
     }
     fn render(self: &Rc<Self>) {
+        self.render_focus(None);
+    }
+    fn render_focus(self: &Rc<Self>, focus: Option<(&PanelId, &str)>) {
         while let Some(w) = self.host.first_child() {
             self.host.remove(&w)
         }
@@ -227,7 +230,50 @@ impl Editor {
             for (j, w) in p.widgets.iter().enumerate() {
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
                 content.append(&row);
-                row.append(&gtk::Label::new(Some(w.kind.label())));
+                let alternatives: Vec<_> = Kind::ALL
+                    .into_iter()
+                    .filter(|k| *k == w.kind || !p.widgets.iter().any(|other| other.kind == *k))
+                    .collect();
+                let combo = gtk::ComboBoxText::new();
+                for kind in &alternatives {
+                    combo.append_text(kind.label());
+                }
+                combo.set_active(
+                    alternatives
+                        .iter()
+                        .position(|k| *k == w.kind)
+                        .map(|n| n as u32),
+                );
+                combo.set_tooltip_text(Some("Replace widget in this position"));
+                combo.update_property(&[gtk::accessible::Property::Label(&format!(
+                    "{} · {} · Widget type",
+                    p.id.0, w.id
+                ))]);
+                row.append(&combo);
+                if focus == Some((&p.id, w.id.as_str())) {
+                    combo.grab_focus();
+                }
+                let panel = p.id.clone();
+                let id = w.id.clone();
+                let weak = Rc::downgrade(self);
+                combo.connect_changed(move |c| {
+                    let (Some(e), Some(n)) = (weak.upgrade(), c.active()) else {
+                        return;
+                    };
+                    let Some(kind) = alternatives.get(n as usize).copied() else {
+                        return;
+                    };
+                    let replaced = e
+                        .draft
+                        .borrow_mut()
+                        .iter_mut()
+                        .find(|p| p.id == panel)
+                        .is_some_and(|p| p.replace_widget(&id, kind).is_ok());
+                    if replaced {
+                        e.dirty.set(true);
+                        e.render_focus(Some((&panel, &id)));
+                    }
+                });
                 self.button(&row, "Earlier", j > 0, move |v| v[i].widgets.swap(j, j - 1));
                 self.button(&row, "Later", j + 1 < p.widgets.len(), move |v| {
                     v[i].widgets.swap(j, j + 1)
@@ -289,6 +335,53 @@ fn patch(doc: &mut DocumentMut, layout: &[Panel]) -> Result<(), String> {
 mod tests {
     use super::*;
     use aurora_core::config::Config;
+    #[test]
+    #[ignore = "requires a graphical display; run by test-settings.sh on private Xvfb"]
+    fn widget_alternative_changes_staged_profile_only() {
+        gtk::init().unwrap();
+        let host = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let editor = Editor::new(&host);
+        let widget = Widget {
+            id: "meeting".into(),
+            hour12: true,
+            ..Widget::new(Kind::Clock)
+        };
+        editor.load(vec![Panel {
+            widgets: vec![widget],
+            ..Default::default()
+        }]);
+        let mut document = "# untouched\nmax_windows=4".parse::<DocumentMut>().unwrap();
+        let original = document.to_string();
+        editor.apply(&mut document).unwrap();
+        assert_eq!(document.to_string(), original);
+        fn find(w: &gtk::Widget) -> Option<gtk::ComboBoxText> {
+            if let Some(c) = w.downcast_ref::<gtk::ComboBoxText>() {
+                if c.active_text().as_deref() == Some("Clock") {
+                    return Some(c.clone());
+                }
+            }
+            let mut next = w.first_child();
+            while let Some(child) = next {
+                if let Some(c) = find(&child) {
+                    return Some(c);
+                }
+                next = child.next_sibling();
+            }
+            None
+        }
+        let combo = find(host.upcast_ref()).expect("clock alternative selector");
+        combo.set_active(Some(0)); // Launcher is available in a clock-only panel.
+        assert_eq!(document.to_string(), original);
+        editor.apply(&mut document).unwrap();
+        let layout = Config::parse(&document.to_string())
+            .unwrap()
+            .shell
+            .panel_layout();
+        assert_eq!(layout[0].widgets.len(), 1);
+        assert_eq!(layout[0].widgets[0].id, "meeting");
+        assert_eq!(layout[0].widgets[0].kind, Kind::Launcher);
+        assert!(!layout[0].widgets[0].hour12);
+    }
     #[test]
     fn migrates_only_on_edit_and_round_trips() {
         for source in [

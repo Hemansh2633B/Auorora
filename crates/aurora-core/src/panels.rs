@@ -258,6 +258,30 @@ impl PanelPreset {
     }
 }
 impl Panel {
+    /// Replace a built-in in place. Keep identity/order; never carry settings
+    /// belonging to the old implementation into its replacement.
+    pub fn replace_widget(&mut self, id: &str, kind: Kind) -> Result<(), ConfigError> {
+        let bad = ConfigError::InvalidValue;
+        if self.locked {
+            return Err(bad("unlock panel before replacing a widget"));
+        }
+        let i = self
+            .widgets
+            .iter()
+            .position(|w| w.id == id)
+            .ok_or(bad("widget no longer exists"))?;
+        if self.widgets[i].kind == kind {
+            return Ok(());
+        }
+        if self.widgets.iter().any(|w| w.kind == kind) {
+            return Err(bad("widget kind is already on this panel"));
+        }
+        self.widgets[i] = Widget {
+            id: id.to_owned(),
+            ..Widget::new(kind)
+        };
+        Ok(())
+    }
     /// layer-shell ordering: top, right, bottom, left. Never request a margin
     /// on an unanchored edge (in particular for GTK auto-exclusive zones).
     pub fn margins(&self) -> [i32; 4] {
@@ -457,6 +481,24 @@ mod tests {
         dock.length = 0;
         dock.align = Align::Center;
         assert_eq!(dock.margins(), [12, 0, 12, 12]);
+    }
+    #[test]
+    fn alternative_preserves_position_and_discards_incompatible_settings() {
+        let mut p = PanelPreset::Dock.instantiate(PanelId("work".into()));
+        p.widgets[2].hour12 = true;
+        let before = p.clone();
+        assert!(p.replace_widget("clock", Kind::Tasks).is_err());
+        assert!(p.replace_widget("missing", Kind::Network).is_err());
+        assert_eq!(p, before);
+        p.replace_widget("clock", Kind::Network).unwrap();
+        assert_eq!(p.widgets[..2], before.widgets[..2]);
+        assert_eq!(p.widgets[2].id, "clock");
+        assert_eq!(p.widgets[2].kind, Kind::Network);
+        assert!(!p.widgets[2].hour12);
+        p.locked = true;
+        assert!(p.replace_widget("clock", Kind::Clock).is_err());
+        assert_eq!(p.widgets[2].kind, Kind::Network);
+        validate(&[p]).unwrap();
     }
     #[test]
     fn right_overlay() {

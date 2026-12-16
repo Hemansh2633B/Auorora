@@ -310,8 +310,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     starts = []
     marker = home / "pty-result"
 
+    def host_pixels():
+        return ImageGrab.grab(xdisplay=os.environ["DISPLAY"]).convert("RGB")
+
     def start(binary, ready, *argv, profile=False):
-        frame = ImageGrab.grab().convert("RGB")
+        frame = host_pixels()
         start = time.monotonic()
         # Profile the final, controlled short session only. No trace I/O in
         # either treatment of the long baseline/candidate comparison.
@@ -333,10 +336,17 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             assert proc.poll() is None, binary
             region = (140, 140, 620, 420)
             return ImageChops.difference(
-                frame.crop(region), ImageGrab.grab().convert("RGB").crop(region)
+                frame.crop(region), host_pixels().crop(region)
             ).getbbox()
 
-        wait(changed, "first rendered pixels: " + binary)
+        try:
+            wait(changed, "first rendered pixels: " + binary)
+        except TimeoutError:
+            # Only on this isolated synthetic host: retain evidence instead of
+            # widening the probe or counting a mapped-but-blank window.
+            frame.save(out / f"{binary}-before-timeout.png")
+            host_pixels().save(out / f"{binary}-at-timeout.png")
+            raise
         first = time.monotonic() - start
         wait(ready, "first usable control: " + binary)
         starts.append(
@@ -351,7 +361,7 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
 
     def capture(binary):
         time.sleep(0.25)
-        ImageGrab.grab().convert("RGB").save(out / (binary + ".png"))
+        host_pixels().save(out / (binary + ".png"))
 
     def close(binary):
         key("ctrl+q")

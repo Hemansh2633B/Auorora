@@ -515,16 +515,16 @@ impl Shell {
             let Some(h) = heads.get_mut(&output) else {
                 return false;
             };
-            let Some(i) = h
-                .panels
+            let eligible: Vec<_> = h.panels.iter().filter(|p| p.first.is_some()).collect();
+            let Some(i) = eligible
                 .iter()
                 .position(|v| &v.spec.id == source && v.listening.get())
             else {
                 return false;
             };
-            let n = h.panels.len();
+            let n = eligible.len();
             let next = (i + if reverse { n - 1 } else { 1 }) % n;
-            h.keyboard_panel = Some(h.panels[next].spec.id.clone());
+            h.keyboard_panel = Some(eligible[next].spec.id.clone());
         }
         self.sync(false);
         true
@@ -588,9 +588,13 @@ impl Shell {
             } else if !h
                 .panels
                 .iter()
-                .any(|p| Some(&p.spec.id) == h.keyboard_panel.as_ref())
+                .any(|p| p.first.is_some() && Some(&p.spec.id) == h.keyboard_panel.as_ref())
             {
-                h.keyboard_panel = h.panels.first().map(|p| p.spec.id.clone());
+                h.keyboard_panel = h
+                    .panels
+                    .iter()
+                    .find(|p| p.first.is_some())
+                    .map(|p| p.spec.id.clone());
                 if h.keyboard_panel.is_none() {
                     self.send("3 dismiss-panel");
                 }

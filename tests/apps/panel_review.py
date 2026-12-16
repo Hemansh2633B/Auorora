@@ -272,10 +272,26 @@ def live_edits(info_binary, wait, owner):
     # Compare the gap against the actual rectangle (GTK minimum requisitions
     # need not match the requested thickness), not merely the profile bytes.
     empty = "schema_version=2\n[[shell.panels]]\nid='empty'\nedge='top'\nthickness=40\ninset=12\nwidgets=[]\n"
+    if os.environ.get("AURORA_GTK_SHELL") == "1":
+        sp.run(
+            ["xdotool", "key", "--clearmodifiers", "Super_L+F10"], check=True, timeout=4
+        )
+        wait(
+            lambda: re.search(
+                r"^layer=panel .*keyboard=Exclusive focused=true$",
+                sp.check_output(
+                    [info_binary, "--compositor-only"], text=True, timeout=4
+                ),
+                re.M,
+            ),
+            "focus populated bar before replacement",
+        )
     apply(empty)
 
     def inset_geometry(dock=False):
         text = sp.check_output([info_binary, "--compositor-only"], text=True, timeout=4)
+        if " panel_keyboard=0 " not in text:
+            return False
         output = re.search(
             r"^output=(\d+) aurora-0 (\d+)x(\d+) at 0,0 .* work=(\d+)x(\d+)\+(\d+)\+(\d+)$",
             text,
