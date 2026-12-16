@@ -157,6 +157,28 @@ def run(
         2,
     )
     metrics.update(host_xywh=host_box, panel_probe_colors=last["colors"])
+    # Both callers create this exact folder under a disposable HOME. Do not
+    # test menu writes on an implicitly resolved login desktop.
+    desktop = Path(os.environ["AURORA_DESKTOP_DIR"])
+    assert desktop == Path.home() / "desktop-fixture" and desktop.is_dir()
+    fixture = desktop / "Monitor-雪.txt"
+    with fixture.open("x") as doc:
+        doc.write("fixture")
+    wait(lambda: named(fixture.name), "monitored desktop file in accessible grid")
+    fixture.unlink()
+    wait(lambda: not named(fixture.name), "removed file disappears")
+    # Click blank space on the first output, outside the panel and grid rows.
+    hx, hy, _, hh = host_box
+    sp.run(["/usr/bin/xdotool", "mousemove", str(hx + 120), str(hy + hh // 2), "click", "3"], check=True, timeout=3)
+    def new_folder():
+        n = named("New Folder")
+        return n and n.queryAction().doAction(0)
+    wait(new_folder, "desktop background context action")
+    wait(lambda: (desktop / "New Folder").is_dir(), "menu created real directory")
+    wait(lambda: named("New Folder"), "created folder announced")
+    (desktop / "New Folder").rmdir()
+    wait(lambda: not named("New Folder"), "removed directory disappears")
+    metrics["desktop_file_monitor_and_context_create"] = True
     wait(lambda: panel_keyboard(False), "panel initially keyboard-inactive")
     key("Super_L+F10")
     wait(
