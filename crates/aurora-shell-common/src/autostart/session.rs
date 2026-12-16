@@ -30,6 +30,8 @@ impl Record {
         !matches!(
             self.state.as_str(),
             "pending"
+                | "dispatching"
+                | "cancelled"
                 | "exited"
                 | "running"
                 | "condition-false"
@@ -81,6 +83,47 @@ pub fn begin_login() -> io::Result<()> {
         glib::monotonic_time()
     )
 }
+const ADMISSION: &str = "startup-admission";
+const SKIP: &str = "skip";
+
+/// This is a one-login decision, independent of any next-login Hidden mask.
+/// create() publishes the full request without replacing a winning admission.
+pub fn skip_pending(id: &str) -> io::Result<()> {
+    if rustix::process::geteuid().is_root() {
+        return Err(invalid());
+    }
+    let report = Report::read()?;
+    match report.entries.get(id).map(|r| r.state.as_str()) {
+        Some("cancelled") => return Ok(()),
+        Some("pending") => (),
+        Some(_) => {
+            return Err(io::Error::other(
+                "Entry is no longer pending; nothing was stopped",
+            ))
+        }
+        None => return Err(io::Error::other("Unknown entry in this login")),
+    }
+    let d = opened(&state_dir()?.join(ADMISSION), true)?;
+    create(&d, id, SKIP)
+        .map_err(|_| io::Error::other("Could not reserve the pending entry; refresh its status"))
+}
+
+// Both sides contend for the same filename. There is no check-then-launch
+// window, PID signalling, service cancellation or durable preference change.
+fn admit(dir: &File, id: &str) -> Result<(), &'static str> {
+    match rfs::openat(
+        dir,
+        id,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        Mode::from_bits_truncate(0o600),
+    ) {
+        Ok(_) => Ok(()),
+        Err(rustix::io::Errno::EXIST) if read_entry(dir, id).is_ok_and(|s| s == SKIP) => {
+            Err("cancelled")
+        }
+        _ => Err("admission-unavailable"),
+    }
+}
 impl Report {
     pub fn read() -> io::Result<Self> {
         let d = opened(&state_dir()?, true)?;
@@ -94,6 +137,25 @@ impl Report {
             return Err(invalid());
         }
         let mut report: Self = serde_json::from_reader(f.take(1024 * 1024))?;
+        if let Ok(dir) = opened(&state_dir()?.join(ADMISSION), true) {
+            for (id, r) in report
+                .entries
+                .iter_mut()
+                .filter(|(_, r)| r.state == "pending")
+            {
+                if Path::new(id).file_name() != Some(id.as_ref()) {
+                    continue;
+                }
+                if let Ok(s) = read_entry(&dir, id) {
+                    r.state = if s == SKIP {
+                        "cancelled"
+                    } else {
+                        "dispatching"
+                    }
+                    .into();
+                }
+            }
+        }
         if let Ok(data) = read_entry(&d, "children.json") {
             if let Ok(states) = serde_json::from_str::<BTreeMap<String, String>>(&data) {
                 for (id, state) in states {
@@ -436,7 +498,10 @@ async fn execute(
                         (_, None) => record("none", "ownership-unknown"),
                         _ if !env_ready => record("none", "activation-environment-failed"),
                         _ if capped => record("aurora", "session-budget"),
-                        (Some(b), Some(m)) => dispatch(b, m, e, children).await,
+                        (Some(b), Some(m)) => match admit(&children.admission, &e.id) {
+                            Ok(()) => dispatch(b, m, e, children).await,
+                            Err(reason) => record("aurora", reason),
+                        },
                     };
                     r.ordering_note = note.map(str::to_owned);
                     r.dispatch_us = start.elapsed().as_micros();
@@ -463,6 +528,8 @@ pub fn run() -> io::Result<()> {
     }
     let dir = state_dir()?;
     File::create_new(dir.join("autostart.claim"))?;
+    fs::create_dir(dir.join(ADMISSION))?;
+    let admission = opened(&dir.join(ADMISSION), true)?;
     let t = Instant::now();
     let entries = discover()?;
     let mut rep = Report {
@@ -494,7 +561,7 @@ pub fn run() -> io::Result<()> {
         );
     }
     rep.save(&dir)?;
-    let children = Children::new(dir.clone());
+    let children = Children::new(dir.clone(), admission);
     glib::MainContext::default().block_on(async {
         let work = async {
             execute(entries, &mut rep, &dir, &children).await?;
@@ -543,6 +610,7 @@ pub fn shell_ready() {
 #[derive(Clone)]
 pub(crate) struct Children {
     dir: PathBuf,
+    admission: std::rc::Rc<File>,
     login_start: Option<u64>,
     target_ready: std::cell::Cell<bool>,
     handles: std::rc::Rc<std::cell::RefCell<BTreeMap<String, rustix::fd::OwnedFd>>>,
@@ -550,7 +618,7 @@ pub(crate) struct Children {
     states: std::rc::Rc<std::cell::RefCell<BTreeMap<String, String>>>,
 }
 impl Children {
-    fn new(dir: PathBuf) -> Self {
+    fn new(dir: PathBuf, admission: File) -> Self {
         let login_start = opened(&dir, true)
             .ok()
             .and_then(|f| read_entry(&f, "login.start").ok())
@@ -558,6 +626,7 @@ impl Children {
             .filter(|t| *t > 0 && *t <= glib::monotonic_time() as u64);
         Self {
             dir,
+            admission: std::rc::Rc::new(admission),
             login_start,
             target_ready: Default::default(),
             handles: Default::default(),

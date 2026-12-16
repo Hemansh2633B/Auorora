@@ -14,6 +14,7 @@ fn command() -> io::Result<()> {
                     .find(|e| e.id == *id)
                     .ok_or_else(|| io::Error::other("unknown ID"))?,
             )?,
+            ["autostart","skip",id]=>{session::skip_pending(id)?;serde_json::json!({"skipped_by_aurora_this_login":true})},
             ["autostart", "add-installed", id] => {
                 aurora_shell_common::autostart::add_installed(id)?;
                 serde_json::json!({"saved":true})
@@ -39,7 +40,7 @@ fn command() -> io::Result<()> {
                     .collect::<std::collections::BTreeMap<_, _>>(),
             )?,
             _ => return Err(io::Error::other(
-                "usage: aurora-sessionctl autostart list|validate|inspect ID|status|show-failures",
+                "usage: aurora-sessionctl autostart list|validate|inspect ID|status|show-failures|skip ID|enable ID|disable ID|add-installed ID|remove ID",
             )),
         };
     println!("{}", serde_json::to_string_pretty(&out)?);

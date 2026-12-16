@@ -176,6 +176,14 @@ impl View {
                 }
             });
             row.append(&btn);
+            if record.is_some_and(|r| r.state == "pending") {
+                let skip = gtk::Button::with_label("Skip this login");
+                let id = e.id.clone();
+                let v = Rc::downgrade(self);
+                skip.set_tooltip_text(Some("Do not dispatch this pending entry from Aurora. Keep next-login preferences unchanged."));
+                skip.connect_clicked(move |_|{if let Some(v)=v.upgrade(){v.note.set_text(if autostart::session::skip_pending(&id).is_ok(){"Skipped by Aurora for this login only."}else{"Too late to skip, or the session changed. No application was stopped."});v.queue()}});
+                row.append(&skip);
+            }
             if e.removable() {
                 let rm = gtk::Button::with_label("Remove");
                 let v = Rc::downgrade(self);
