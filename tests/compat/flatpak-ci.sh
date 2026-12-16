@@ -10,7 +10,7 @@ root=$(mktemp -d)
 cleanup(){ if mountpoint -q "$root/runtime/doc"; then fusermount3 -uz "$root/runtime/doc"; fi; rm -rf --one-file-system -- "$root"; }
 trap cleanup EXIT
 export HOME=$root/home XDG_RUNTIME_DIR=$root/runtime XDG_DATA_HOME=$root/data XDG_CONFIG_HOME=$root/config XDG_CACHE_HOME=$root/cache FLATPAK_USER_DIR=$root/installation
-export XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_DESKTOP_PORTAL_DIR=$root/portals LC_ALL=C GTK_USE_PORTAL=0 GDK_BACKEND=x11 GSETTINGS_BACKEND=memory
+export XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_DESKTOP_PORTAL_DIR=$root/portals LC_ALL=C.UTF-8 GTK_USE_PORTAL=0 GDK_BACKEND=x11 GSETTINGS_BACKEND=memory
 unset DBUS_SESSION_BUS_ADDRESS WAYLAND_DISPLAY WAYLAND_SOCKET FLATPAK_ID LD_PRELOAD
 mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_DATA_HOME/dbus-1/services" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_DESKTOP_PORTAL_DIR"
 cp services/portal/aurora.portal "$XDG_DESKTOP_PORTAL_DIR/"
