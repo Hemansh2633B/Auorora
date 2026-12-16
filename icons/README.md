@@ -1,11 +1,12 @@
-# Aurora application icon set
+# Aurora pixel icon set
 
-The **Polar Light** icon family is the canonical icon set for Aurora-native applications and session components.
+The canonical Aurora icon family uses a hand-built 16 × 16 pixel grid in 64 × 64 SVG viewBoxes.
 
-- Source artwork: SVG, viewBox 512 × 512, no external image or font dependencies.
 - Install destination: `/usr/share/icons/hicolor/scalable/apps/`.
-- Desktop entry names use stable reverse-DNS IDs such as `org.aurora.Files`.
-- The common midnight surface, polar-light gradient and restrained warm highlight identify the suite; each glyph remains distinct at small sizes.
-- Keep icon filenames aligned with the `Icon=` key in the corresponding desktop entry.
+- Stable desktop IDs: `org.aurora.Files`, `org.aurora.Terminal`, etc.
+- Use hard-edged rectangle cells, a limited palette and a common night tile.
+- No gradients or blur; preserve legibility at 16–32 px.
+- The native SCTK launcher reads the hicolor assets and uses nearest-neighbour sampling to preserve pixel edges.
+- Every first-party desktop entry must point at its matching Aurora icon ID.
 
-The native launcher loads these SVG icons from the hicolor scalable app directory and scales them into its SHM surface. If the local GdkPixbuf SVG loader is unavailable, the launcher retains its text fallback and desktop integration continues to use the system icon theme.
+See [the visual identity guide](../docs/BRAND_IDENTITY.md) for the palette, layout rules and icon inventory.
