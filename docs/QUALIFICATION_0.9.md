@@ -14,3 +14,5 @@ Use [draft PR #14](https://github.com/Hemansh2633B/Auorora/pull/14) for the revi
 For the implementation merge `a170ba6`, check the [native workspace run](https://github.com/Hemansh2633B/Auorora/actions/runs/49722217159) and [Fedora run](https://github.com/Hemansh2633B/Auorora/actions/runs/49722217146) directly. Results apply to the revision shown on each run.
 
 Baseline installed evidence: [0.8 Fedora two-output top and large/contrast bottom](https://github.com/Hemansh2633B/Auorora/pull/13#issuecomment-7753700730). These numbers must not be reused as 0.9 results. Keep SCTK default and experimental login optional until the installed and manual gates are satisfied.
+
+Laptop/Fn acceptance requires the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification) on a native seat. No physical PASS is recorded. `tests/nested/function_row.py` targets real wl_keyboard forwarding on two synthetic layouts; `tests/services/hotkey-worker.py` exercises private providers. Neither qualifies firmware or final RPMs.

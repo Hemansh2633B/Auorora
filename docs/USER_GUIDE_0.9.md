@@ -10,3 +10,5 @@ Start in a nested preview before trying the [experimental login](NATIVE_SESSION.
 6. Settings → Session shows power commands when login1 allows them; confirm before acting. A missing service is not a successful action. There is no Aurora screen locker. See [input](INPUT_AND_TOUCHPAD.md) and [backlight](KEYBOARD_BACKLIGHT.md) for hardware limits.
 
 Check [qualification](QUALIFICATION_0.9.md) before relying on any of these paths for a daily login.
+
+For function-row behavior see [laptop keys](LAPTOP_FUNCTION_KEYS.md), [rebinding shortcuts](KEYBOARD_SHORTCUTS.md) and [safe input diagnostics](INPUT_DIAGNOSTICS.md). Start with the focused probe if the printed F-key legend and application behavior differ.
