@@ -40,9 +40,9 @@ cleanup(){
   trap - EXIT TERM INT HUP
   # Give the notification supervisor time to reap its own daemon before
   # considering escalation of that supervisor. Stop the Wayland server last.
-  aurora_stop_children "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
-  if aurora_owns_child "$notify"; then kill -TERM "$notify"; wait "$notify" || :; fi
-  aurora_stop_children "$comp"
+  aurora_stop_children 30 "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
+  aurora_stop_children 100 "$notify"
+  aurora_stop_children 30 "$comp"
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -n ${socket:-} ]]; then
     if [[ ! -e $runtime/$socket && ! -e $runtime/aurora-control-$socket ]]; then
       printf 'owned sockets removed\n' >"$logs/cleanup.log"

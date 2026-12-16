@@ -26,8 +26,8 @@ jobs:
         run: bash tests/services/supervisor-cleanup.sh
       - name: Native libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libvte-2.91-gtk4-dev libgtk-4-dev libdrm-dev libgbm-dev libegl-dev libudev-dev libinput-dev libseat-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev
+          .github/scripts/ubuntu-apt.sh update
+          .github/scripts/ubuntu-apt.sh install -y libvte-2.91-gtk4-dev libgtk-4-dev libdrm-dev libgbm-dev libegl-dev libudev-dev libinput-dev libseat-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev
           for p in libdrm gbm egl libudev libinput libseat wayland-server xkbcommon; do echo "::notice::$p $(pkg-config --modversion "$p")"; done
       - name: Install GTK4 layer-shell development library
         run: .github/scripts/gtk4-layer-shell.sh

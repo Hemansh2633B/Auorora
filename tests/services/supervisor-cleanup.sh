@@ -10,9 +10,9 @@ sleep 60 & survivor=$!
 for ((i=0;i<100;i++)); do [[ -f $work/listening && -f $work/stubborn ]] && break; sleep .01; done
 test -f "$work/listening" && test -f "$work/stubborn"
 # A nested supervisor cannot kill its parent's client. The owner must retain it.
-( aurora_stop_children "$survivor" )
-aurora_stop_children "$normal" "$stubborn" ''
+( aurora_stop_children 30 "$survivor" )
+aurora_stop_children 30 "$normal" "$stubborn" ''
 test -s "$work/graceful" && test ! -e "/proc/$normal" && test ! -e "/proc/$stubborn"
 kill -0 "$survivor"
-aurora_stop_children "$survivor"
+aurora_stop_children 30 "$survivor"
 echo 'Graceful exit, unresponsive child and non-child survival verified'

@@ -30,8 +30,8 @@ jobs:
           git ls-files -z '*.sh' | xargs -0 -n1 bash -n
       - name: Install compositor build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
+          .github/scripts/ubuntu-apt.sh update
+          .github/scripts/ubuntu-apt.sh install --no-install-recommends -y \
             build-essential libvte-2.91-gtk4-dev libgtk-4-dev pkg-config \
             libwayland-dev libxkbcommon-dev \
             libegl-dev libgl-dev \
@@ -121,7 +121,7 @@ jobs:
       - name: GTK4 device controls and session authorization
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
-          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          .github/scripts/ubuntu-apt.sh install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
           cargo build --locked -p aurora-system-services --bin aurora-status --example audio-fixture
           if ! scripts/test-device-pages.sh >/tmp/devices 2>&1; then
             tail -c 3800 /tmp/devices | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
