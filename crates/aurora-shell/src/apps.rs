@@ -151,7 +151,7 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
     }
     let direct = Path::new(name);
     if direct.is_absolute() {
-        return Pixbuf::from_file_at_scale(direct, 36, 36, true).ok();
+        return Pixbuf::from_file_at_scale(direct, 64, 64, true).ok();
     }
     // Desktop-entry Icon values are theme names, never executable paths.
     if name.contains('/')
@@ -175,7 +175,7 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
             .join("icons/hicolor/scalable/apps")
             .join(format!("{name}.svg"));
         if scalable.is_file() {
-            if let Ok(icon) = Pixbuf::from_file_at_scale(&scalable, 36, 36, true) {
+            if let Ok(icon) = Pixbuf::from_file_at_scale(&scalable, 64, 64, true) {
                 return Some(icon);
             }
         }
@@ -187,7 +187,7 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
                     .join("apps")
                     .join(format!("{name}.{ext}"));
                 if candidate.is_file() {
-                    if let Ok(icon) = Pixbuf::from_file_at_scale(&candidate, 36, 36, true) {
+                    if let Ok(icon) = Pixbuf::from_file_at_scale(&candidate, 64, 64, true) {
                         return Some(icon);
                     }
                 }
@@ -195,7 +195,7 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
         }
         let pixmap = root.join("pixmaps").join(format!("{name}.png"));
         if pixmap.is_file() {
-            if let Ok(icon) = Pixbuf::from_file_at_scale(&pixmap, 36, 36, true) {
+            if let Ok(icon) = Pixbuf::from_file_at_scale(&pixmap, 64, 64, true) {
                 return Some(icon);
             }
         }
