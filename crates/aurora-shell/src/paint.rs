@@ -1,6 +1,6 @@
-use gdk_pixbuf::Pixbuf;
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use font8x8::UnicodeFonts;
+use gdk_pixbuf::Pixbuf;
 use std::{fs::File, io::Read};
 pub const BRAND: i32 = 96;
 pub const STEP: i32 = 28;
@@ -108,8 +108,17 @@ impl Canvas<'_> {
                     continue;
                 }
                 let (r, g, b) = (row[at] as u32, row[at + 1] as u32, row[at + 2] as u32);
-                let alpha = if channels >= 4 && at + 3 < row.len() { row[at + 3] as f32 / 255. } else { 1. };
-                self.dot(x * self.scale + dx, y * self.scale + dy, (r << 16) | (g << 8) | b, alpha);
+                let alpha = if channels >= 4 && at + 3 < row.len() {
+                    row[at + 3] as f32 / 255.
+                } else {
+                    1.
+                };
+                self.dot(
+                    x * self.scale + dx,
+                    y * self.scale + dy,
+                    (r << 16) | (g << 8) | b,
+                    alpha,
+                );
             }
         }
     }
