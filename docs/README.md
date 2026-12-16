@@ -10,12 +10,9 @@ This index separates day-to-day instructions from implementation notes and histo
 - [Personalize wallpaper, colors, and desktop icons](PERSONALIZATION.md)
 - [Project overview and nested preview](../README.md)
 - [First run and Welcome](FIRST_RUN.md)
-- [User guide — 0.9 integrated baseline](USER_GUIDE_0.9.md)
 - [Application catalogue](APPLICATIONS.md)
 - [Known limitations](KNOWN_LIMITATIONS.md)
 - [Compatibility matrix](COMPATIBILITY_MATRIX.md)
-
-The 0.9 user guide documents the integrated desktop baseline. Where behavior has changed since that milestone, prefer the implementation and current limitation notes over an old screenshot or command.
 
 ## Use Aurora
 
@@ -120,6 +117,7 @@ The following documents preserve earlier designs, experiments and test evidence.
 - [0.8 qualification](QUALIFICATION_0.8.md)
 - [0.5 source audit](0.5_SOURCE_AUDIT.md)
 - [0.5 qualification](QUALIFICATION_0.5.md)
+- [0.9 user guide (historical)](USER_GUIDE_0.9.md)
 - [0.9 qualification](QUALIFICATION_0.9.md)
 - [0.9 documentation audit](DOCUMENTATION_AUDIT_0.9.md)
 - [0.9 usability audit](USABILITY_AUDIT_0.9.md)

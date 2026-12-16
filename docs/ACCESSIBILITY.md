@@ -1,21 +1,26 @@
-# Accessibility scope
+# Using Aurora with a keyboard or screen reader
 
-Suite applications use GTK header bars, ordinary labelled controls, window actions and toolkit scaling. Files exposes entries as selectable children, Terminal provides VTE text selection and keyboard accelerators, and monitor metrics have a text alternative to graphs. The SHM panel task summary is not an accessible window list. Keyboard-only, high-contrast and screen-reader qualification must be reported separately.
+**Choose the GTK shell if you need controls exposed to assistive technology.** In **Settings → Appearance**, select `gtk` as the desktop shell, save the profile, and use it at your next login. To try it without changing your login, use the [GTK preview](../README.md#try-the-gtk-desktop-without-changing-your-login).
 
-In the launcher, type to filter, use arrows, Home/End or Page Up/Down (five rows), Return/keypad Enter to launch, Escape to dismiss. The current row has both a background and an edge marker. The existing nested test drives keyboard navigation and observes activation of the selected fixture. The custom SHM shell has no AT-SPI object tree; do not infer screen-reader support from keyboard navigation.
+The GTK shell exposes widgets through AT-SPI, the Linux interface used by screen readers such as Orca. The basic SCTK shell supports keyboard navigation but does **not** expose an AT-SPI tree for its panel and launcher. Neither keyboard support nor an automated accessibility-tree check establishes that a screen reader announces each control correctly.
 
-GTK Settings binds visible field labels to widgets and names editable controls. The display editor names connector/mode/scale/position controls; its Preview/Keep/Revert have mnemonics. The notification dismiss icon has an accessible name and tooltip. Toasts do not request keyboard focus. GTK high-contrast styling is not replaced with Aurora's palette. Public chooser tests locate visible widgets via AT-SPI, and the Settings test inspects an editable shortcut field's accessibility object. These are **not** a full Orca, large text, high contrast, multilingual or reduced-motion qualification.
+## Navigate without a mouse
 
-`@` in the keyboard launcher searches running windows by title or app id. Up/Down and Return select a live window; Escape returns without launching anything. Files' **Ctrl+L** and **Ctrl+F** focus its location and filter; Monitor's **Ctrl+F** filters immutable samples even while paused. Monitor chart series differ by dash pattern as well as hue. Shared destructive dialogs default to Cancel.
+| Task | Default keys |
+|---|---|
+| Find an application | Press **Super+D**, type its name, select the result, and press **Enter**. Press **Escape** to dismiss the launcher. |
+| Reach the GTK panel | Press **Super+F10** on the desired output. Use **Tab** and **Shift+Tab** between controls, **F6** and **Shift+F6** between panels, and **Escape** to leave panel navigation. |
+| Return to a window | Press **Alt+Tab** to switch tasks. In the launcher, prefix a window search with `@` rather than searching installed applications. |
+| Navigate Files | **Ctrl+L** focuses the location; **Ctrl+F** focuses the filter. |
 
-## 0.5 development
+**Super** is usually the key with the Windows logo. If a shortcut differs on your system, check [keyboard settings](KEYBOARD_SHORTCUTS.md). System Monitor supplies text values alongside its graphs; color is not the only way to read a measurement.
 
-The [GTK panel and chooser](GTK4_SHELL.md) are staged; the [AT-SPI contract and manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md) specify separate automated, keyboard-only and listening gates.
+## Check a change to the interface
 
-The GTK panel window name includes the connector, e.g. “Aurora panel · aurora-1”. Applications remains the first named interactive control. Automated tests match live shell PID, showing state, output name and keyboard focus rather than counting stale windows after a restart. [Automated versus human qualification](QUALIFICATION_0.5.md).
+1. Using only the keyboard, open the changed control, activate it, cancel it, and return to the previous window. Verify where input actually goes next.
+2. Repeat with larger text and a high-contrast theme. On a narrow output, check that the label, selection, and focus indicator remain distinguishable.
+3. For a screen-reader change, listen with Orca. Record the spoken label, role, state, and focus transition. For example, after dismissing a launcher above Terminal, confirm that typing reaches the terminal rather than the hidden search field.
 
-## 0.9 checks
+The [manual accessibility worksheet](SHELL_ACCESSIBILITY_TESTING.md) covers the panel, launcher, switcher, applications, and failure paths. Report the shell, Aurora revision, GTK and Orca versions, text scale, keys pressed, expected result, and actual result. Use a disposable document or prompt; do not include private terminal output or speech recordings.
 
-Use **Super+F10**, then Tab to visit panel controls, and Escape to leave panel-focus mode. After dismissing a desktop menu, activate a window and confirm keystrokes go to that window. Compare the [automated GTK results](QUALIFICATION_0.9.md) with the [manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md); leave listening results NOT RUN until observed.
-
-For the 0.10 overview, launch two distinct applications, switch to an empty workspace, open **Show all workspaces** in the GTK launcher and navigate with Home/Up/Down. Confirm that the row announces workspace, output, active/minimized state and title, and that Return restores input to the chosen app. Repeat after closing one listed window, with large text and HighContrast. Check Escape and the row context menu by keyboard. Record **what Orca actually spoke**, including failures; the [AT-SPI test](../tests/apps/shell_review.py) observes roles, focus and a real PTY effect, not speech. Manual Orca: NOT RUN.
+**Release boundary:** no manual Orca sign-off for stable 1.0.1 is recorded here. Record keyboard, visual, and listening results separately on the installed release build. An older nested run is not evidence for that build.

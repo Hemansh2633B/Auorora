@@ -68,7 +68,7 @@ Run the relevant tests and CI workflows for the exact commit being reviewed. A s
 ## Documentation
 
 - [Documentation index](docs/README.md) — user, developer, architecture and release material.
-- [User guide](docs/USER_GUIDE_0.9.md) — the integrated 0.9 desktop baseline; check current limitations before relying on a workflow.
+- [First-session guide](docs/USER_GUIDE.md) — open an application, personalize the desktop, and return to your previous session.
 - [Application catalogue](docs/APPLICATIONS.md) — installed applications and their boundaries.
 - [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) — tested interfaces and known gaps.
 - [Known limitations](docs/KNOWN_LIMITATIONS.md) — implementation, provider and validation boundaries.
@@ -82,8 +82,8 @@ The current development version and release history are recorded in [the 1.0.1 p
 
 ## Current limitations
 
-Aurora is still under development. Among the documented limits are experimental native DRM/KMS support, a narrowly qualified hardware scope, incomplete physical laptop-input validation, unavailable haptic actuation, limited portal coverage and incomplete manual assistive-technology qualification. These are not implied to be solved by the nested preview. Review the [limitations register](docs/KNOWN_LIMITATIONS.md) and [Road to 1.0](docs/ROAD_TO_1.0.md) before testing or installing the native session.
+Aurora is still under development. Among the documented limits are experimental native DRM/KMS support, no published stable hardware support matrix, incomplete physical laptop-input validation, unavailable haptic actuation, limited portal coverage and incomplete manual assistive-technology qualification. These are not implied to be solved by the nested preview. Review the [limitations register](docs/KNOWN_LIMITATIONS.md) and [Road to 1.0](docs/ROAD_TO_1.0.md) before testing or installing the native session.
 
 ## License
 
-Aurora is distributed under the **GNU General Public License v3.0 only**. See [LICENSE](LICENSE) for the license text and project copyright notice.
+Copyright © 2026 Himanshu Kant Chourasiya. Aurora is distributed under the **GNU General Public License v3.0 only**. See [LICENSE](LICENSE) for the license text and project copyright notice.
