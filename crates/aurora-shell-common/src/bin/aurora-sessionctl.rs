@@ -13,6 +13,22 @@ fn command() -> io::Result<()> {
                     .find(|e| e.id == *id)
                     .ok_or_else(|| io::Error::other("unknown ID"))?,
             )?,
+            ["autostart", "add-installed", id] => {
+                aurora_shell_common::autostart::add_installed(id)?;
+                serde_json::json!({"saved":true})
+            }
+            ["autostart", op @ ("disable" | "enable" | "remove"), id] => {
+                let e = discover()?
+                    .into_iter()
+                    .find(|e| e.id == *id)
+                    .ok_or_else(|| io::Error::other("unknown ID"))?;
+                if *op == "remove" {
+                    e.remove()?
+                } else if (*op == "enable") == (e.decision == "hidden") {
+                    e.toggle()?
+                }
+                serde_json::json!({"saved":true})
+            }
             ["autostart", "status"] => serde_json::to_value(session::Report::read()?)?,
             ["autostart", "show-failures"] => serde_json::to_value(
                 session::Report::read()?
@@ -21,7 +37,10 @@ fn command() -> io::Result<()> {
                     .filter(|(_, r)| {
                         !matches!(
                             r.state.as_str(),
-                            "submitted"
+                            "exited"
+                                | "running"
+                                | "condition-false"
+                                | "submitted"
                                 | "job-submitted"
                                 | "already-handled"
                                 | "external-target"
