@@ -49,6 +49,7 @@ impl Default for Config {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Privacy {
+    pub remember_launches: bool,
     pub clipboard_entries: u8,
     pub clipboard_max_bytes: u32,
     pub clipboard_persist: bool,
@@ -56,6 +57,7 @@ pub struct Privacy {
 impl Default for Privacy {
     fn default() -> Self {
         Self {
+            remember_launches: true,
             clipboard_entries: 16,
             clipboard_max_bytes: 16384,
             clipboard_persist: false,
@@ -119,6 +121,7 @@ pub enum ShellClient {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
+    pub favorites: String,
     pub client: ShellClient,
     pub desktop_directory: String,
     pub theme: Theme,
@@ -163,6 +166,7 @@ impl ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
+            favorites: String::new(),
             client: Default::default(),
             desktop_directory: String::new(),
             theme: Theme::Dark,
@@ -230,6 +234,21 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        let fav = &self.shell.favorites;
+        if fav.len() > 4096
+            || fav.split_whitespace().count() > 32
+            || fav.split_whitespace().any(|s| {
+                !s.ends_with(".desktop")
+                    || s.len() > 255
+                    || !s
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+            })
+        {
+            return Err(ConfigError::InvalidValue(
+                "Use up to 32 space-separated desktop IDs for favorites",
+            ));
+        }
         let dir = &self.shell.desktop_directory;
         if !dir.is_empty()
             && (!Path::new(dir).is_absolute()

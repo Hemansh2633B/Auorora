@@ -108,6 +108,43 @@ impl Control {
                         state.panel_keyboard = None;
                         continue;
                     }
+                    if let Some(request) = cmd.strip_prefix("3 task ") {
+                        let mut fields = request.split(' ');
+                        let parsed = (
+                            fields
+                                .next()
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .map(OutputId),
+                            fields.next().and_then(|v| v.parse::<u64>().ok()),
+                            fields.next(),
+                            fields.next(),
+                        );
+                        if let (Some(out), Some(raw), Some(op), None) = parsed {
+                            if state.visual_switcher && state.launcher == Some(out) {
+                                if let Some(id) = state.resolve_task(out, raw) {
+                                    let act = match op {
+                                        "focus" => None,
+                                        "minimize" => Some(Action::Minimize),
+                                        "maximize" => Some(Action::Maximize),
+                                        "fullscreen" => Some(Action::Fullscreen),
+                                        "float" => Some(Action::Float),
+                                        "output" if state.topology.iter().count() > 1 => {
+                                            Some(Action::MoveOutput)
+                                        }
+                                        _ => continue,
+                                    };
+                                    state.shortcut(
+                                        Action::Activate(id),
+                                        SERIAL_COUNTER.next_serial(),
+                                    );
+                                    if let Some(act) = act {
+                                        state.shortcut(act, SERIAL_COUNTER.next_serial());
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if let Some((out, raw)) = cmd
                         .strip_prefix("2 focus ")
                         .and_then(|s| s.split_once(' '))

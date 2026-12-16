@@ -11,6 +11,7 @@ use std::{
 #[derive(Debug)]
 pub struct App {
     pub name: String,
+    pub id: String,
     pub description: String,
     pub search: String,
     argv: Vec<String>,
@@ -195,13 +196,14 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         )
         .to_lowercase(),
         name,
+        id: String::new(),
         description: desc,
         argv,
         entry: path.to_owned(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
-pub fn discover() -> Vec<App> {
+pub fn discover(favorites: &str) -> Vec<App> {
     let mut roots = vec![];
     if let Some(home) = env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
@@ -215,7 +217,15 @@ pub fn discover() -> Vec<App> {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
-    scan(roots)
+    let mut apps = scan(roots);
+    let pinned: Vec<_> = favorites.split_whitespace().take(32).collect();
+    apps.sort_by_key(|a| {
+        pinned
+            .iter()
+            .position(|id| *id == a.id)
+            .unwrap_or(usize::MAX)
+    });
+    apps
 }
 fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     let mut seen = HashSet::new();
@@ -248,7 +258,7 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                     .unwrap()
                     .to_string_lossy()
                     .replace('/', "-");
-                if !seen.insert(id) {
+                if !seen.insert(id.clone()) {
                     continue;
                 }
                 let mut text = String::new();
@@ -257,7 +267,8 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                     .is_ok()
                     && text.len() <= 65536
                 {
-                    if let Some(app) = parse(&text, &p) {
+                    if let Some(mut app) = parse(&text, &p) {
+                        app.id = id;
                         apps.push(app);
                     }
                 }
@@ -268,6 +279,9 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     apps
 }
 impl App {
+    pub fn path(&self) -> &Path {
+        &self.entry
+    }
     pub fn matches_entry(&self, name: &str) -> bool {
         self.entry.file_name().and_then(|s| s.to_str()) == Some(name)
     }

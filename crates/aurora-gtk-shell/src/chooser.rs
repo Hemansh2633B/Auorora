@@ -63,20 +63,29 @@ pub(super) fn chooser(
         ));
     }
     if !switch {
-        let mut apps = gio::AppInfo::all();
-        apps.retain(|a| a.should_show());
-        apps.sort_by_cached_key(|a| {
+        let favorites = &shell.config.shell.favorites;
+        let pinned: Vec<_> = favorites.split_whitespace().collect();
+        let mut apps = aurora_shell_common::apps::discover(favorites);
+        apps.sort_by_key(|a| {
             (
+                pinned
+                    .iter()
+                    .position(|id| *id == a.id)
+                    .unwrap_or(usize::MAX),
                 shell
                     .recent
                     .borrow()
                     .iter()
-                    .position(|r| Some(r.as_str()) == a.id().as_deref())
+                    .position(|id| *id == a.id)
                     .unwrap_or(usize::MAX),
-                a.display_name().to_lowercase(),
             )
         });
-        for app in apps {
+        for entry in apps {
+            let Some(app) = gio::DesktopAppInfo::from_filename(entry.path())
+                .map(|a| a.upcast::<gio::AppInfo>())
+            else {
+                continue;
+            };
             let categories = app
                 .downcast_ref::<gio::DesktopAppInfo>()
                 .and_then(|a| a.categories())
@@ -93,6 +102,7 @@ pub(super) fn chooser(
     }
     let actions = Rc::new(RefCell::new(Vec::new()));
     let populate = {
+        let peer = Rc::downgrade(shell);
         let list = list.clone();
         let actions = actions.clone();
         move |text: &str| {
@@ -141,6 +151,26 @@ pub(super) fn chooser(
                     gtk::accessible::Property::Label(name),
                     gtk::accessible::Property::Description(detail),
                 ]);
+                if let Action::Task(id) = action {
+                    let id = *id;
+                    let peer = peer.clone();
+                    aurora_ui::item_menu(
+                        &item,
+                        &[
+                            ("focus", "Raise or restore"),
+                            ("minimize", "Minimize"),
+                            ("maximize", "Toggle maximize"),
+                            ("fullscreen", "Toggle fullscreen"),
+                            ("float", "Tile or float"),
+                            ("output", "Move to other output"),
+                        ],
+                        move |op| {
+                            if let Some(shell) = peer.upgrade() {
+                                shell.send(&format!("3 task {output} {id} {op}"));
+                            }
+                        },
+                    );
+                }
                 list.append(&item);
                 actions.push(action.clone());
                 if actions.len() == 128 {
@@ -165,7 +195,7 @@ pub(super) fn chooser(
             Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
             Some(Action::App(a)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
                 Ok(()) => {
-                    if let Some(id) = a.id() {
+                    if let Some(id) = a.id().filter(|_| shell.config.privacy.remember_launches) {
                         let mut recent = shell.recent.borrow_mut();
                         recent.retain(|r| r != id.as_str());
                         recent.push_front(id.to_string());

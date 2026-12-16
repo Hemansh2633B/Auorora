@@ -16,6 +16,18 @@ use Kind::*;
 const FIELDS: &[Field] = &[
     Field(
         "Appearance",
+        "Favorite apps (space-separated desktop IDs)",
+        "shell.favorites",
+        Text(""),
+    ),
+    Field(
+        "Privacy",
+        "Remember GTK launcher choices until logout",
+        "privacy.remember_launches",
+        Bool(true),
+    ),
+    Field(
+        "Appearance",
         "Desktop shell (next login)",
         "shell.client",
         Choice(&["sctk", "gtk"], "sctk"),
