@@ -60,13 +60,11 @@ fn trusted(f: &File) -> io::Result<()> {
     Ok(())
 }
 fn opened(path: &Path, directory: bool) -> io::Result<File> {
-    let flags = OFlags::RDONLY
-        | OFlags::CLOEXEC
-        | OFlags::NONBLOCK
+    let flags = OFlags::CLOEXEC
         | if directory {
-            OFlags::DIRECTORY
+            OFlags::RDONLY | OFlags::DIRECTORY
         } else {
-            OFlags::empty()
+            OFlags::PATH
         };
     let f = File::from(rfs::openat2(
         rfs::CWD,
@@ -98,8 +96,12 @@ fn local_program(cmd: &str) -> bool {
         let Some(p) = resolved else { return false };
         p
     };
-    rfs::open(resolved, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
-        .is_ok_and(|fd| trusted(&File::from(fd)).is_ok())
+    rfs::open(resolved, OFlags::PATH | OFlags::CLOEXEC, Mode::empty()).is_ok_and(|fd| {
+        let f = File::from(fd);
+        trusted(&f).is_ok()
+            && f.metadata()
+                .is_ok_and(|m| m.is_file() && m.mode() & 0o6000 == 0)
+    })
 }
 fn anchored(dir: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))

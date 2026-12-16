@@ -14,6 +14,12 @@ pub struct Report {
     pub enumeration_us: u128,
     pub shell_ready_ms: Option<u128>,
     pub phase_ms: [u128; 3],
+    #[serde(default)]
+    pub direct_children_spawned: usize,
+    #[serde(default)]
+    pub peak_tracked_children: usize,
+    #[serde(default)]
+    pub worker_peak_rss_kib: Option<u64>,
     pub complete: bool,
 }
 #[derive(Serialize, Deserialize)]
@@ -40,6 +46,7 @@ impl Record {
                 | "job-submitted"
                 | "already-handled"
                 | "external-target"
+                | "other-graphical-session"
                 | "hidden"
                 | "desktop-filtered"
         )
@@ -389,18 +396,27 @@ async fn execute(
     } else {
         None
     };
-    let mut external = false;
+    let mut defer = None;
     if let (Some(b), Some(true)) = (&bus, manager) {
-        for name in ["xdg-desktop-autostart.target", "graphical-session.target"] {
-            external |= match properties(b, name).await {
-                Ok(Some(p)) => value(&p, "ActiveState") != "inactive",
-                Ok(None) => false,
-                Err(()) => true,
-            };
+        for (name, reason) in [
+            ("xdg-desktop-autostart.target", "external-target"),
+            ("graphical-session.target", "other-graphical-session"),
+        ] {
+            match properties(b, name).await {
+                Ok(Some(p)) if value(&p, "ActiveState") != "inactive" => {
+                    defer = Some(reason);
+                    break;
+                }
+                Err(()) => {
+                    defer = Some("ownership-unknown");
+                    break;
+                }
+                _ => (),
+            }
         }
     }
     let env_ready = match (&bus, manager) {
-        (Some(b), Some(m)) if !external => update_environment(b, m).await.is_ok(),
+        (Some(b), Some(m)) if defer.is_none() => update_environment(b, m).await.is_ok(),
         _ => false,
     };
     if let (Some(b), Some(true), true) = (&bus, manager, env_ready) {
@@ -492,16 +508,19 @@ async fn execute(
                 };
                 work.push(async move {
                     let start = Instant::now();
-                    let mut r = match (bus, manager) {
-                        _ if external => record("systemd", "external-target"),
-                        (None, _) => record("none", "bus-unavailable"),
-                        (_, None) => record("none", "ownership-unknown"),
-                        _ if !env_ready => record("none", "activation-environment-failed"),
-                        _ if capped => record("aurora", "session-budget"),
-                        (Some(b), Some(m)) => match admit(&children.admission, &e.id) {
-                            Ok(()) => dispatch(b, m, e, children).await,
-                            Err(reason) => record("aurora", reason),
-                        },
+                    let mut r = if let Some(reason) = defer {
+                        record("systemd", reason)
+                    } else {
+                        match (bus, manager) {
+                            (None, _) => record("none", "bus-unavailable"),
+                            (_, None) => record("none", "ownership-unknown"),
+                            _ if !env_ready => record("none", "activation-environment-failed"),
+                            _ if capped => record("aurora", "session-budget"),
+                            (Some(b), Some(m)) => match admit(&children.admission, &e.id) {
+                                Ok(()) => dispatch(b, m, e, children).await,
+                                Err(reason) => record("aurora", reason),
+                            },
+                        }
                     };
                     r.ordering_note = note.map(str::to_owned);
                     r.dispatch_us = start.elapsed().as_micros();
@@ -510,6 +529,8 @@ async fn execute(
             }
             if let Some((i, r)) = work.next().await {
                 rep.entries.insert(items[i].id.clone(), r);
+                rep.direct_children_spawned = children.spawned.get();
+                rep.peak_tracked_children = children.peak.get();
                 rep.save(dir)?;
                 for &j in &dependents[i] {
                     if waiting.contains(&j) {
@@ -566,6 +587,15 @@ pub fn run() -> io::Result<()> {
         let work = async {
             execute(entries, &mut rep, &dir, &children).await?;
             rep.complete = true;
+            rep.worker_peak_rss_kib = fs::read_to_string("/proc/self/status").ok().and_then(|s| {
+                s.lines().find_map(|l| {
+                    l.strip_prefix("VmHWM:")?
+                        .split_whitespace()
+                        .next()?
+                        .parse()
+                        .ok()
+                })
+            });
             rep.save(&dir)?;
             std::future::pending::<()>().await;
             Ok(())
@@ -576,6 +606,7 @@ pub fn run() -> io::Result<()> {
             futures_util::future::Either::Left((r, _)) => r,
             _ => Ok(()),
         };
+        let shutdown = Instant::now();
         {
             children.signal(rustix::process::Signal::TERM);
             glib::timeout_future(Duration::from_millis(300)).await;
@@ -593,6 +624,7 @@ pub fn run() -> io::Result<()> {
             )
             .await;
         }
+        eprintln!("autostart_shutdown_ms={}", shutdown.elapsed().as_millis());
         rc
     })
 }
@@ -610,6 +642,8 @@ pub fn shell_ready() {
 #[derive(Clone)]
 pub(crate) struct Children {
     dir: PathBuf,
+    spawned: std::cell::Cell<usize>,
+    peak: std::cell::Cell<usize>,
     admission: std::rc::Rc<File>,
     login_start: Option<u64>,
     target_ready: std::cell::Cell<bool>,
@@ -626,6 +660,8 @@ impl Children {
             .filter(|t| *t > 0 && *t <= glib::monotonic_time() as u64);
         Self {
             dir,
+            spawned: Default::default(),
+            peak: Default::default(),
             admission: std::rc::Rc::new(admission),
             login_start,
             target_ready: Default::default(),
@@ -645,9 +681,12 @@ impl Children {
     }
     pub(super) fn track(&self, id: &str, pid: glib::Pid) {
         use rustix::process::{pidfd_open, Pid, PidfdFlags};
+        self.spawned.set(self.spawned.get() + 1);
         if let Some(fd) = Pid::from_raw(pid.0).and_then(|p| pidfd_open(p, PidfdFlags::empty()).ok())
         {
             self.handles.borrow_mut().insert(id.into(), fd);
+            self.peak
+                .set(self.peak.get().max(self.handles.borrow().len()));
             self.set(id, "running")
         }
         let this = self.clone();
@@ -681,6 +720,8 @@ async fn update_environment(bus: &gio::DBusConnection, manager: bool) -> Result<
         "XDG_CONFIG_HOME",
         "XDG_CONFIG_DIRS",
         "XDG_DATA_DIRS",
+        "XDG_STATE_HOME",
+        "XDG_DATA_HOME",
         "PATH",
         "AURORA_SESSION_STATE",
         "DISPLAY",
@@ -690,7 +731,17 @@ async fn update_environment(bus: &gio::DBusConnection, manager: bool) -> Result<
             vars.insert(key.into(), v);
         }
     }
-    for key in ["DISPLAY", "XAUTHORITY"] {
+    // An unset base-dir variable is meaningful. A persistent user manager
+    // must not keep a non-default location imported by a previous login.
+    for key in [
+        "XDG_CONFIG_HOME",
+        "XDG_CONFIG_DIRS",
+        "XDG_DATA_HOME",
+        "XDG_DATA_DIRS",
+        "XDG_STATE_HOME",
+        "DISPLAY",
+        "XAUTHORITY",
+    ] {
         vars.entry(key.into()).or_default();
     }
     call(
