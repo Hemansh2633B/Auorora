@@ -1,7 +1,7 @@
 //! Interoperable URI-list clipboard. Only a still-owned local offer can request
 //! a move; other clients' clipboard bytes are never interpreted as cut flags.
-use super::*;
-use gtk::gdk;
+use gtk::{gdk, gio, glib, prelude::*};
+use std::{cell::RefCell, path::PathBuf};
 const MIME: &str = "text/uri-list";
 const LIMIT: usize = 65536;
 struct Offer {
@@ -10,7 +10,7 @@ struct Offer {
     cut: bool,
 }
 thread_local! {static OFFER:RefCell<Option<Offer>>=const {RefCell::new(None)};}
-pub(super) fn write(board: &gdk::Clipboard, paths: Vec<PathBuf>, cut: bool) -> Result<(), String> {
+pub fn write(board: &gdk::Clipboard, paths: Vec<PathBuf>, cut: bool) -> Result<(), String> {
     if paths.is_empty() {
         return Err("Select files first".into());
     }
@@ -64,7 +64,7 @@ fn parse(data: &[u8]) -> Result<Vec<PathBuf>, String> {
     }
     Ok(out)
 }
-pub(super) async fn read(board: &gdk::Clipboard) -> Result<(bool, Vec<PathBuf>), String> {
+pub async fn read(board: &gdk::Clipboard) -> Result<(bool, Vec<PathBuf>), String> {
     if let Some(v) = OFFER.with_borrow(|o| {
         let offer = o.as_ref()?;
         let provider = offer.provider.upgrade()?;
@@ -92,7 +92,7 @@ pub(super) async fn read(board: &gdk::Clipboard) -> Result<(bool, Vec<PathBuf>),
     }
     Ok((false, parse(&data)?))
 }
-pub(super) fn consume_cut(board: &gdk::Clipboard) {
+pub fn consume_cut(board: &gdk::Clipboard) {
     OFFER.with_borrow_mut(|o| {
         if o.as_ref().is_some_and(|offer| {
             offer.cut
@@ -106,6 +106,45 @@ pub(super) fn consume_cut(board: &gdk::Clipboard) {
         }
     })
 }
+/// Advertise one row as a copy-only file offer (never infer a move from another
+/// process's MIME data). GTK negotiates the standard URI list on Wayland.
+pub fn drag_file(widget: &impl IsA<gtk::Widget>, file: gio::File) {
+    let drag = gtk::DragSource::new();
+    drag.set_actions(gdk::DragAction::COPY);
+    drag.connect_prepare(move |_, _, _| {
+        Some(gdk::ContentProvider::for_value(
+            &gdk::FileList::from_array(std::slice::from_ref(&file)).to_value(),
+        ))
+    });
+    widget.add_controller(drag);
+}
+/// Accept only a bounded list of local paths. The receiving view decides the
+/// destination from its own state, never from the offer.
+pub fn drop_files(widget: &impl IsA<gtk::Widget>, copy: impl Fn(Vec<PathBuf>) -> bool + 'static) {
+    let drop = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    drop.connect_drop(move |_, value, _, _| {
+        let Ok(list) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let files = list.files();
+        if files.is_empty() || files.len() > 32 {
+            return false;
+        }
+        let Some(paths) = files
+            .iter()
+            .map(|f| {
+                f.path()
+                    .filter(|p| p.is_absolute() && p.file_name().is_some())
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        copy(paths)
+    });
+    widget.add_controller(drop);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

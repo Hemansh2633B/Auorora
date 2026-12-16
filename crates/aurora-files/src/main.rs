@@ -1,7 +1,7 @@
-mod clipboard;
+use aurora_ui::file_clipboard as clipboard;
 mod listing;
 mod manager;
-mod transfer;
+use aurora_ui::transfer;
 use gtk::{gio, glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
@@ -244,6 +244,7 @@ impl View {
             let child = gtk::FlowBoxChild::new();
             child.set_child(Some(&row));
             self.grid.insert(&child, -1);
+            clipboard::drag_file(&child, i.file.clone());
             let file = i.file.clone();
             let weak = Rc::downgrade(self);
             let target = child.downgrade();
@@ -884,6 +885,29 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     VIEWS.with_borrow_mut(|views| {
         views.retain(|w| w.strong_count() > 0);
         views.push(Rc::downgrade(&v));
+    });
+    let weak = Rc::downgrade(&v);
+    clipboard::drop_files(&scroller, move |files| {
+        let Some(v) = weak.upgrade() else {
+            return false;
+        };
+        let Some(dest) = v.cwd.borrow().path() else {
+            return false;
+        };
+        if v.queue.borrow().len() + files.len() > 256 {
+            v.status.set_text("Transfer queue full");
+            return false;
+        }
+        for src in files {
+            v.queue.borrow_mut().push_back(Job {
+                src,
+                dest: dest.clone(),
+                cut: false,
+                both: v.both.is_active(),
+            });
+        }
+        v.start_queue();
+        true
     });
     let menu = gio::Menu::new();
     for (key, label, keys) in [

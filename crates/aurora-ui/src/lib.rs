@@ -395,3 +395,6 @@ pub fn item_menu(
     widget.insert_action_group("item", Some(&group));
     context_menu(widget, &model);
 }
+
+pub mod file_clipboard;
+pub mod transfer;

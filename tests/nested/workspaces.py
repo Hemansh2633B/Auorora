@@ -75,6 +75,12 @@ def run(stack, work, binary, runtime, start, until, quiet):
         metrics.append(f"frame{n}_us_median={median(times)}(n={len(times)})")
 
     launch()
+    wait("floating client visible before minimize", lambda: at(33, 33, 0))
+    key("h")
+    wait("minimize removes client pixels", lambda: not at(33, 33, 0))
+    assert clients[0][0].poll() is None, "minimize destroyed the client"
+    mouse("key", "alt+Tab")
+    wait("task cycle restores the same client", lambda: at(33, 33, 0))
     msg(0, "AH")
     wait("hold initial size", lambda: "holding commits" in clients[0][1].read_text())
     key("space")

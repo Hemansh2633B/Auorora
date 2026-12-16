@@ -2,7 +2,13 @@
 //! launcher commands cross the compositor control protocol.
 use super::*;
 use aurora_ui::desktop_dir::Directory;
-use std::cell::Cell;
+use std::{
+    cell::Cell,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+};
 const PAGE: usize = 96;
 const LIMIT: usize = 8192;
 #[derive(Clone, Copy)]
@@ -15,7 +21,10 @@ pub(super) struct Desktop {
     pub widget: gtk::Box,
     grid: gtk::FlowBox,
     note: gtk::Label,
-    folder: Option<Directory>,
+    folder: Option<Arc<Directory>>,
+    copying: Cell<bool>,
+    reading_clip: Cell<bool>,
+    cancel: Arc<AtomicBool>,
     monitor: RefCell<Option<gio::FileMonitor>>,
     busy: Cell<bool>,
     again: Cell<bool>,
@@ -54,7 +63,10 @@ impl Desktop {
             widget,
             grid,
             note,
-            folder: folder.ok(),
+            copying: Cell::new(false),
+            reading_clip: Cell::new(false),
+            cancel: Default::default(),
+            folder: folder.ok().map(Arc::new),
             monitor: Default::default(),
             busy: Cell::new(false),
             again: Cell::new(false),
@@ -70,6 +82,8 @@ impl Desktop {
         for (name, label) in [
             ("folder", "Open desktop in Files"),
             ("new", "New Folder"),
+            ("paste", "Paste copies"),
+            ("cancel-copy", "Cancel copy"),
             ("settings", "Desktop Settings"),
             ("refresh", "Refresh Desktop"),
             ("hidden", "Toggle hidden files"),
@@ -97,6 +111,10 @@ impl Desktop {
             if let Some(d) = weak.upgrade() {
                 d.open(child.index() as usize)
             }
+        });
+        let weak = Rc::downgrade(&d);
+        aurora_ui::file_clipboard::drop_files(&d.widget, move |files| {
+            weak.upgrade().is_some_and(|d| d.copy(files))
         });
         if let Some(f) = &d.folder {
             if let Ok(m) = gio::File::for_path(f.pinned()).monitor_directory(
@@ -143,6 +161,32 @@ impl Desktop {
                 }
                 return;
             }
+            "cancel-copy" => {
+                self.cancel.store(true, Ordering::Relaxed);
+                return;
+            }
+            "paste" => {
+                if self.reading_clip.replace(true) {
+                    return;
+                }
+                let d = self.clone();
+                glib::spawn_future_local(async move {
+                    let board = d.widget.clipboard();
+                    let r = glib::future_with_timeout(
+                        std::time::Duration::from_secs(4),
+                        aurora_ui::file_clipboard::read(&board),
+                    )
+                    .await;
+                    d.reading_clip.set(false);
+                    match r {
+                        Ok(Ok((_, files))) => {
+                            d.copy(files);
+                        }
+                        _ => d.note.set_text("No readable local files on the clipboard"),
+                    }
+                });
+                return;
+            }
             "new" => {
                 if f.new_folder("New Folder").is_err() {
                     self.note
@@ -167,6 +211,40 @@ impl Desktop {
         }
         self.draw();
     }
+    fn copy(self: &Rc<Self>, files: Vec<PathBuf>) -> bool {
+        let Some(folder) = self.folder.clone().filter(|f| f.current()) else {
+            return false;
+        };
+        if files.is_empty() || files.len() > 32 || self.copying.replace(true) {
+            self.note
+                .set_text("Copy busy or selection exceeds 32 items");
+            return false;
+        }
+        let cancel = self.cancel.clone();
+        cancel.store(false, Ordering::Relaxed);
+        let weak = Rc::downgrade(self);
+        self.note.set_text("Copying to desktop…");
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || {
+                let mut count = 0;
+                for p in files {
+                    aurora_ui::transfer::desktop_copy(&p, &folder, &cancel)?;
+                    count += 1;
+                }
+                Ok::<_, std::io::Error>(count)
+            })
+            .await;
+            if let Some(d) = weak.upgrade() {
+                d.copying.set(false);
+                match result {
+                    Ok(Ok(n)) => d.note.set_text(&format!("Copied {n} items")),
+                    Ok(Err(e)) => d.note.set_text(&format!("Copy stopped: {e}")),
+                    Err(_) => d.note.set_text("Copy worker stopped"),
+                }
+            }
+        });
+        true
+    }
     fn reload(self: &Rc<Self>) {
         if self.busy.replace(true) {
             self.again.set(true);
@@ -183,7 +261,7 @@ impl Desktop {
             if let Some(d) = weak.upgrade() {
                 d.busy.set(false);
                 match result {
-                    Ok((v, capped)) if d.folder.as_ref().is_some_and(Directory::current) => {
+                    Ok((v, capped)) if d.folder.as_ref().is_some_and(|f| f.current()) => {
                         d.items.replace(v);
                         d.capped.set(capped);
                         d.draw();
@@ -248,11 +326,18 @@ impl Desktop {
             c.set_child(Some(&item));
             self.grid.insert(&c, -1);
             let weak = Rc::downgrade(self);
+            if let Some(f) = &self.folder {
+                aurora_ui::file_clipboard::drag_file(
+                    &c,
+                    gio::File::for_path(f.path.join(info.name())),
+                );
+            }
             let info = info.clone();
             aurora_ui::item_menu(
                 &c,
                 &[
                     ("open", "Open"),
+                    ("copy", "Copy file"),
                     ("properties", "Properties"),
                     ("folder", "Open containing folder"),
                 ],
@@ -260,6 +345,17 @@ impl Desktop {
                     if let Some(d) = weak.upgrade() {
                         match a {
                             "open" => d.open_info(&info),
+                            "copy" => {
+                                if let Some(f) = d.folder.as_ref().filter(|f| f.current()) {
+                                    if let Err(e) = aurora_ui::file_clipboard::write(
+                                        &d.widget.clipboard(),
+                                        vec![f.path.join(info.name())],
+                                        false,
+                                    ) {
+                                        d.note.set_text(&e);
+                                    }
+                                }
+                            }
                             "properties" => d.note.set_text(&format!(
                                 "{} · {}",
                                 info.display_name(),
@@ -333,5 +429,11 @@ impl Desktop {
                 note.set_text("No available application could open this file")
             }
         });
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }

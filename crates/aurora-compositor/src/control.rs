@@ -130,16 +130,16 @@ impl Control {
                                         "snap-right" => {
                                             Some(Action::Snap(aurora_core::snap::Snap::Right))
                                         }
-                                        "snap-top_left" => {
+                                        "snap-top-left" => {
                                             Some(Action::Snap(aurora_core::snap::Snap::TopLeft))
                                         }
-                                        "snap-top_right" => {
+                                        "snap-top-right" => {
                                             Some(Action::Snap(aurora_core::snap::Snap::TopRight))
                                         }
-                                        "snap-bottom_left" => {
+                                        "snap-bottom-left" => {
                                             Some(Action::Snap(aurora_core::snap::Snap::BottomLeft))
                                         }
-                                        "snap-bottom_right" => {
+                                        "snap-bottom-right" => {
                                             Some(Action::Snap(aurora_core::snap::Snap::BottomRight))
                                         }
                                         "minimize" => Some(Action::Minimize),

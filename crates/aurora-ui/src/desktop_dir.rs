@@ -180,6 +180,15 @@ mod tests {
         std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700)).unwrap();
         let d = Directory::at(data.clone(), &temp).unwrap();
         assert!(d.current());
+        let src = temp.join("document.txt");
+        std::fs::write(&src, b"preserve").unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        crate::transfer::desktop_copy(&src, &d, &cancel).unwrap();
+        assert_eq!(
+            std::fs::read(data.join("document.txt")).unwrap(),
+            b"preserve"
+        );
+        assert!(crate::transfer::desktop_copy(&src, &d, &cancel).is_err());
         d.new_folder("Documents").unwrap();
         assert!(d.new_folder("Documents").is_err());
         assert!(d.new_folder("../bad").is_err());
@@ -187,6 +196,7 @@ mod tests {
         std::fs::rename(&data, &moved).unwrap();
         symlink(&moved, &data).unwrap();
         assert!(!d.current());
+        assert!(crate::transfer::desktop_copy(&src, &d, &cancel).is_err());
         assert!(d.new_folder("stale").is_err());
         assert!(Directory::at(data.clone(), &temp).is_err());
         std::fs::set_permissions(&moved, std::fs::Permissions::from_mode(0o777)).unwrap();

@@ -461,6 +461,7 @@ dependencies = [
  "aurora-core",
  "gtk4",
  "rustix 1.1.6",
+ "tempfile",
 ]
 
 [[package]]
