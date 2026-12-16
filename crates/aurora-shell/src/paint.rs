@@ -1,5 +1,6 @@
 use ab_glyph::{point, Font, FontArc, PxScale, ScaleFont};
 use font8x8::UnicodeFonts;
+use gdk_pixbuf::Pixbuf;
 use std::{fs::File, io::Read};
 pub const BRAND: i32 = 96;
 pub const STEP: i32 = 28;
@@ -58,12 +59,8 @@ impl Canvas<'_> {
         }
     }
     pub fn tile(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
-        let radius = 5.min(w / 2).min(h / 2);
-        for i in 0..h {
-            let edge = (radius - i).max(i + radius + 1 - h).max(0);
-            let pad = radius - ((radius * radius - edge * edge) as f32).sqrt() as i32;
-            self.rect(x + pad, y + i, w - 2 * pad, 1, color);
-        }
+        // Pixel-world surfaces use hard corners rather than rounded antialiasing.
+        self.rect(x, y, w, h, color);
     }
     fn dot(&mut self, x: i32, y: i32, col: u32, a: f32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
@@ -79,6 +76,47 @@ impl Canvas<'_> {
             v |= ((s * a + d * (1. - a)) as u32) << shift;
         }
         p.copy_from_slice(&v.to_ne_bytes());
+    }
+
+    /// Composite a bounded application icon onto the SHM canvas.
+    pub fn pixbuf(&mut self, image: &Pixbuf, x: i32, y: i32, size: i32) {
+        let (width, height, channels, stride) = (
+            image.width(),
+            image.height(),
+            image.n_channels() as usize,
+            image.rowstride() as usize,
+        );
+        if width <= 0 || height <= 0 || channels < 3 || size <= 0 {
+            return;
+        }
+        let bytes = image.read_pixel_bytes();
+        let target = size.saturating_mul(self.scale);
+        if target <= 0 || target > 256 * self.scale {
+            return;
+        }
+        for dy in 0..target {
+            let sy = (dy * height / target).clamp(0, height - 1) as usize;
+            let row = &bytes[sy * stride..];
+            for dx in 0..target {
+                let sx = (dx * width / target).clamp(0, width - 1) as usize;
+                let at = sx * channels;
+                if at + 2 >= row.len() {
+                    continue;
+                }
+                let (r, g, b) = (row[at] as u32, row[at + 1] as u32, row[at + 2] as u32);
+                let alpha = if channels >= 4 && at + 3 < row.len() {
+                    row[at + 3] as f32 / 255.
+                } else {
+                    1.
+                };
+                self.dot(
+                    x * self.scale + dx,
+                    y * self.scale + dy,
+                    (r << 16) | (g << 8) | b,
+                    alpha,
+                );
+            }
+        }
     }
     pub fn text(&mut self, x: i32, y: i32, size: f32, text: &str, color: u32) {
         let (x, y, size) = (x * self.scale, y * self.scale, size * self.scale as f32);

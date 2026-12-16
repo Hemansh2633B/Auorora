@@ -2,7 +2,7 @@
 Type=Application
 Name=Aurora Terminal
 Comment=Open an interactive shell
-Icon=utilities-terminal
+Icon=org.aurora.Terminal
 Exec=aurora-terminal
 Terminal=false
 Categories=System;TerminalEmulator;

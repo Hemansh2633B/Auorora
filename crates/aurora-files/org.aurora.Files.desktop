@@ -2,7 +2,7 @@
 Type=Application
 Name=Aurora Files
 Comment=Browse folders and manage files
-Icon=system-file-manager
+Icon=org.aurora.Files
 Exec=aurora-files %U
 Terminal=false
 Categories=FileManager;System;

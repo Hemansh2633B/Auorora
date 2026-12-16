@@ -1,5 +1,6 @@
 //! Bounded XDG desktop entry discovery. Only the main group is executable;
 //! user entries (including Hidden tombstones) shadow lower-priority IDs.
+use gdk_pixbuf::Pixbuf;
 use std::{
     collections::{HashMap, HashSet},
     env, fs,
@@ -8,11 +9,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
 };
-#[derive(Debug)]
 pub struct App {
     pub name: String,
     pub description: String,
     pub search: String,
+    pub icon: Option<Pixbuf>,
     argv: Vec<String>,
     entry: PathBuf,
     cwd: Option<PathBuf>,
@@ -143,6 +144,65 @@ fn executable(s: &str) -> bool {
                 .any(|p| check(&p.join(s)))
     }
 }
+
+fn load_icon(name: &str) -> Option<Pixbuf> {
+    if name.is_empty() {
+        return None;
+    }
+    let direct = Path::new(name);
+    if direct.is_absolute() {
+        return Pixbuf::from_file_at_scale(direct, 64, 64, true).ok();
+    }
+    // Desktop-entry Icon values are theme names, never executable paths.
+    if name.contains('/')
+        || name.contains("..")
+        || name.contains(char::from(92))
+        || name.contains('%')
+    {
+        return None;
+    }
+    let mut roots = Vec::new();
+    if let Some(home) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        roots.push(PathBuf::from(home));
+    }
+    roots.extend(env::split_paths(
+        &env::var_os("XDG_DATA_DIRS")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
+    ));
+    for root in roots.into_iter().filter(|p| p.is_absolute()).take(32) {
+        let scalable = root
+            .join("icons/hicolor/scalable/apps")
+            .join(format!("{name}.svg"));
+        if scalable.is_file() {
+            if let Ok(icon) = Pixbuf::from_file_at_scale(&scalable, 64, 64, true) {
+                return Some(icon);
+            }
+        }
+        for size in ["256x256", "128x128", "64x64", "48x48", "32x32"] {
+            for ext in ["png", "svg"] {
+                let candidate = root
+                    .join("icons/hicolor")
+                    .join(size)
+                    .join("apps")
+                    .join(format!("{name}.{ext}"));
+                if candidate.is_file() {
+                    if let Ok(icon) = Pixbuf::from_file_at_scale(&candidate, 64, 64, true) {
+                        return Some(icon);
+                    }
+                }
+            }
+        }
+        let pixmap = root.join("pixmaps").join(format!("{name}.png"));
+        if pixmap.is_file() {
+            if let Ok(icon) = Pixbuf::from_file_at_scale(&pixmap, 64, 64, true) {
+                return Some(icon);
+            }
+        }
+    }
+    None
+}
+
 fn parse(s: &str, path: &Path) -> Option<App> {
     let mut main = false;
     let mut fields = HashMap::new();
@@ -184,7 +244,9 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     if name.is_empty() {
         return None;
     }
-    let argv = args(get("Exec"), &name, &unescape(get("Icon"))?, path)?;
+    let icon_name = unescape(get("Icon"))?;
+    let icon = load_icon(&icon_name);
+    let argv = args(get("Exec"), &name, &icon_name, path)?;
     let desc = unescape(localized("Comment"))?;
     let wd = unescape(get("Path"))?;
     Some(App {
@@ -196,6 +258,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         .to_lowercase(),
         name,
         description: desc,
+        icon,
         argv,
         entry: path.to_owned(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),

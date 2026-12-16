@@ -246,6 +246,13 @@ impl Chrome {
                 ".aurora-chrome .accent-mark {{ border-left: 3px solid #{:06x}; }}",
                 p.accent
             ));
+            // Square control edges and crisp focus outlines carry the pixel-world
+            // visual language without replacing GTK's semantic/accessibility colours.
+            css.push_str(&format!(
+                ".aurora-chrome button, .aurora-chrome entry, .aurora-chrome spinbutton, .aurora-chrome dropdown, .aurora-chrome popover, .aurora-chrome menu, .aurora-chrome checkbutton, .aurora-chrome switch {{ border-radius: 0; box-shadow: none; }} .aurora-chrome button:hover {{ background-color: #{:06x}; }} .aurora-chrome button:focus, .aurora-chrome entry:focus {{ outline: 2px solid #{:06x}; outline-offset: 1px; }}",
+                p.accent,
+                p.accent
+            ));
         }
         self.css.load_from_data(&css);
         self.refreshing.set(false);

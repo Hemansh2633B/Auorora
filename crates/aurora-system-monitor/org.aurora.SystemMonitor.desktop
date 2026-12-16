@@ -2,7 +2,7 @@
 Type=Application
 Name=Aurora System Monitor
 Comment=Inspect processes and system resources
-Icon=utilities-system-monitor
+Icon=org.aurora.SystemMonitor
 Exec=aurora-system-monitor
 Terminal=false
 Categories=System;Monitor;
