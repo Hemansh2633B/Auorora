@@ -1,6 +1,22 @@
-# Implementation status
+# Aurora 0.9 implementation status
 
-For the 0.9 candidate, see the [user guide](USER_GUIDE_0.9.md) for implemented behavior and the [qualification matrix](QUALIFICATION_0.9.md) for tested revisions and open gates. The notes below describe earlier milestones.
+Implementation means code exists; the verification column describes its **oracle**, not a standing PASS. Consult the [pinned job results](QUALIFICATION_0.9.md) before reporting a tested revision.
+
+| Component | Implementation | Automated verification | Physical/manual qualification | Remaining work |
+|---|---|---|---|---|
+| Compositor / Winit | Implemented: focus, mapped clients, tiling, minimize/restore and virtual outputs | Real clients, host pixels and workspace transitions | Not native scanout | Broader toolkit and interaction coverage |
+| DRM/KMS | Experimental: single card owns atomic generation and flip barrier | Native build, synthetic submission/rollback and no-seat paths | NOT RUN on a physical card | Driver and resume matrix |
+| SCTK / GTK shell | Default SCTK panel/launcher; optional GTK widgets, file desktop and task chooser | Per-output pixels, GTK actions, focus and restart | Manual Orca NOT RUN | Grouped taskbar, overview, more accessibility evidence |
+| Files / Terminal / System Monitor | Implemented GTK4 clients with bounded file transfers, VTE PTYs and process sampling | Installed actions, rendered workloads and resource samples | Physical usability NOT RUN | Compatibility and sustained real workloads |
+| Settings / Welcome / config | Revision-checked profile edits, provider pages, first-run guide | Config faults, service replacement, installed payload | Real first login NOT RUN | Display-manager and authorization-agent review |
+| Display editor | Experimental complete-layout proposal/Keep/Revert | Virtual outputs and synthetic card events | Real rollback NOT RUN | Test hotplug under load |
+| Keyboard / touchpad | F-key forwarding, configured shortcuts, focused recorder, native libinput modes | Two keymaps, seat transitions, provider mocks and readback | Laptop worksheet NOT RUN | Firmware/device matrix; haptics NOT AVAILABLE |
+| Notifications / clipboard / portals | Notification service and center, explicit history, limited FileChooser/Settings backend | Private bus, cancellation, owner loss, document grant and selection tests | Real sandbox and assistive-technology review incomplete | No capture or remote-desktop portal |
+| Fedora login / suite | Optional package splits; base install not default login | RPM build, installed preview, upgrade and removal fixtures | GDM/VT recovery NOT RUN | Qualify supported hardware |
+
+## Historical records
+
+The following observations belong to their original milestones, not to the 0.9 merge.
 
 ## 0.4 candidate
 

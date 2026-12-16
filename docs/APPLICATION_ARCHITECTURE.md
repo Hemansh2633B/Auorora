@@ -1,5 +1,7 @@
 # Desktop applications (0.4 development)
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 Files, Terminal and System Monitor are independent GTK4/GApplication processes. None is a compositor plugin. `aurora-ui::application` subscribes to the existing Settings1 profile once on primary startup, holds Chrome for the application lifetime and releases the subscription at shutdown. `app_window` supplies a header bar and scalable content box; `action` binds named window actions to accelerators. Controls retain toolkit text scaling, selection and focus styling. A missing configuration service is not an application startup failure.
 
 | Process | Identity | Expensive work | Retained state |

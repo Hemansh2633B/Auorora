@@ -1,5 +1,7 @@
 # 0.5.0 qualification ledger — draft, not a release sign-off
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 A result belongs to the revision and environment listed, not to every later commit in PR #12. `NOT RUN` includes checks for which no completed candidate evidence is available. All hardware rows require a report naming the booted revision, driver and actual scenario.
 
 | Boundary / scenario | Revision | Result | Evidence or limit |

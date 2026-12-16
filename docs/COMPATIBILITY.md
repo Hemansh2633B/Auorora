@@ -1,5 +1,7 @@
 # Aurora Compatibility and Platform Support
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 ## 0.3 application evidence
 
 The automated GTK fixtures exchange text and primary selections on native Wayland. Separate GTK/X11 fixtures target an authenticated rootless Xwayland display. libnotify (`notify-send`) and a GIO portal test client exercise actual desktop services. Tests do not certify general GTK, Qt, Electron, browsers, games, arbitrary MIME types or all X11 INCR transfers. `pactl` tests use a virtual PipeWire sink; NetworkManager/BlueZ/UPower use disposable mock buses, not personal devices. See [integration status](IMPLEMENTATION_STATUS.md).

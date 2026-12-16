@@ -11,3 +11,5 @@ Copies stage in a private directory on the receiving filesystem. Directory desce
 **Ctrl+L** focuses the location, **Ctrl+F** the name filter, **Ctrl+N** opens an independent window. An external request for a directory already open presents that window; ShowItems refreshes and selects the requested entries. Properties includes the content type and local modification time. Removing the mounted root of the current directory cancels its queued work and returns the view to Home.
 
 Copy and cut publish `text/uri-list` on the graphical clipboard. Paste accepts at most 256 local file URIs / 64 KiB, with a four-second async read deadline. Only a still-owned Aurora cut offer authorizes a move; another client's URI list requests **copy**, never deletion. Switching windows within Files keeps the current offer. Copy paths remains a separate plain-text action.
+
+**Try a safe copy:** open two local folders in separate Files windows. Copy a small test file, paste it into the other folder, then try the same copy again. Check the collision result before enabling **Keep both**. A [GTK desktop drop](DESKTOP_ICONS.md) is also a copy; it does not authorize moving the original.

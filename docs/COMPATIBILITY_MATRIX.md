@@ -1,5 +1,7 @@
 # 0.3.1 development compatibility matrix
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 ## Application suite
 
 VTE is GTK4, not the GTK3 VTE widget. Linux pidfds are required for monitor signals; no unsafe fallback on unsupported kernels. Kernel FUSE support is required for **document grants**, not portal appearance. [Evidence tiers and commands](APPLICATION_TESTING.md).

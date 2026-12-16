@@ -1,5 +1,7 @@
 # Managing windows in Aurora
 
+For current controls, use [0.9 window placement and recovery](WINDOW_MANAGER_0.9.md). The earlier layout milestones below explain how the policy developed.
+
 ## Nested desktop preview · 0.1.0-alpha
 
 Nine global workspaces remain the default. Reflow now partitions by owner output and uses its [exclusive work area](LAYER_SHELL.md). Super+O transfers the focused window without moving its workspace; Super+Shift+O toggles the second virtual connector. Super+D toggles the shell launcher. Binding names: `move_output`, `virtual_hotplug`, `launcher`. See [example](../examples/desktop.toml).

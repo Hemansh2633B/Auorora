@@ -4,9 +4,18 @@
 
 <p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
 
-Aurora 0.9 is an **experimental Linux desktop**, not a Fedora distribution or a replacement for your working login. Its Rust/Smithay compositor runs inside an existing desktop with Winit, or on a local seat with the native DRM backend. Two separate shell clients are available: SCTK is the default; GTK4 adds a file desktop, graphical task chooser and accessible panel controls.
+# Aurora 0.9 development desktop
 
-[User guide](docs/USER_GUIDE_0.9.md) · [Fedora installation](docs/FEDORA_INSTALLATION.md) · [Documentation index](docs/README.md) · [Qualification status](docs/QUALIFICATION_0.9.md)
+Aurora is an experimental Wayland desktop for Linux. It combines a Rust/Smithay compositor, a replaceable shell, and small graphical applications. You can try the file desktop in a window without switching logins, or install only Files, Terminal or System Monitor on Fedora.
+
+**Release status:** the [0.9 integration](CHANGELOG.md) is merged. Cargo declares `0.9.0-dev.1`; the Fedora build is `0.9.0~dev.1`. Neither is a stable daily-driver release. [Qualification by revision](docs/QUALIFICATION_0.9.md) distinguishes software checks from physical hardware tests.
+
+| Choose | What runs | What this demonstrates |
+|---|---|---|
+| Nested preview (start here) | Winit hosts the compositor inside your current desktop. SCTK is the default shell; choose GTK for file icons, a calendar, task menus and graphical workspace controls. | Real Wayland app workflows, not DRM scanout or physical laptop-key delivery. |
+| Experimental native session | The same compositor uses libseat, libinput and single-card atomic DRM/KMS on a local seat. The shell and apps remain separate clients. | Requires suitable hardware and authorization. Keep a fallback login; installing the descriptor does not select it by default. |
+
+The compositor owns focus, tiling, snap/restore, outputs and shortcut dispatch. GTK is **not** embedded in it. Settings requests profile changes and service operations; it does not own the seat. See [architecture](docs/ARCHITECTURE.md) for the boundaries and [keyboard diagnostics](docs/INPUT_DIAGNOSTICS.md) for the difference between an F-key, a firmware action and a service shortcut.
 
 ## Try the GTK desktop without changing your login
 
@@ -25,7 +34,7 @@ The preview opens **one host window with two virtual outputs**. Press **Super+D*
 
 If you have a repository containing matching Aurora candidate RPMs, `sudo dnf install aurora-desktop-suite` installs the experimental login and apps. If you have local RPMs instead, use the [local installation command](docs/FEDORA_INSTALLATION.md#install-the-suite). Installing only Files, Terminal or System Monitor does **not** require installing a login session. The `aurora-desktop-session` split, not the base package, adds the login chooser entry. Keep your current desktop available for [recovery](docs/NATIVE_SESSION.md).
 
-## What runs where
+## Everyday components
 
 | Component | Responsibility |
 |---|---|
@@ -59,6 +68,16 @@ The [Pixel World identity guide](docs/BRAND_IDENTITY.md) describes the palette a
 
 ## Development
 
-Start with the [development guide](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [security model](docs/SECURITY.md) and [contribution guidelines](CONTRIBUTING.md). Use [matched workloads](docs/PERFORMANCE.md) for resource comparisons. Earlier candidate results are retained in the [documentation index](docs/README.md#earlier-milestones); they are not results for this branch head.
+From the checkout, after installing the [build prerequisites](docs/FEDORA_INSTALLATION.md#build), run as your normal user:
+
+```sh
+cargo build --locked --no-default-features -p aurora-compositor  # Winit only
+cargo build --locked --workspace                                # full native-enabled workspace
+python3 scripts/check-doc-links.py
+```
+
+[User guide](docs/USER_GUIDE_0.9.md) · [Application catalogue](docs/APPLICATIONS.md) · [Documentation index](docs/README.md) · [Development and tests](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md)
+
+**Limits:** no general multi-GPU, universal Fn-lock, haptic control or Aurora screen locker. A green nested test does not establish suspend recovery, physical output quality or screen-reader usability. See the [limitations register](docs/KNOWN_LIMITATIONS.md) before relying on the native login.
 
 Licensed under [GPL-3.0-only](LICENSE).

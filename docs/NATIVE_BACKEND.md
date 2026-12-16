@@ -1,5 +1,7 @@
 # Native backend (experimental)
 
+For the current optional login and build paths see [native session](NATIVE_SESSION.md) and [architecture](ARCHITECTURE.md). Earlier backend records follow.
+
 **0.8 development:** for the current scanout owner and editor see [architecture](ARCHITECTURE_0.8.md) and [card lifetimes](KMS_CARD_OWNER_DESIGN.md). Descriptions below of `GbmBufferedSurface`, per-head queues, greedy routing or native batch rejection describe the earlier backend, not 0.8.
 
 

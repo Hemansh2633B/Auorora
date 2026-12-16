@@ -14,4 +14,4 @@ A private Unix **datagram** side channel keeps shell UI out of compositor policy
 
 ## 0.5 development
 
-The SCTK description above is the default fallback. The opt-in [GTK4 shell](GTK4_SHELL.md) uses actual widgets and GIO desktop entries, not the SHM panel or its launcher parser.
+The SCTK description above is the default fallback. The opt-in [GTK4 shell](GTK4_SHELL.md) uses widgets rather than the SHM panel. In 0.9 both clients consume the shared `aurora-shell-common` desktop-entry catalogue.
