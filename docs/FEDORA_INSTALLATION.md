@@ -1,77 +1,69 @@
-# Fedora build and experimental installation
+# Fedora 44: build, install and remove Aurora 0.9
 
-In 0.3.3 the native Settings RPM obsoletes the 0.3.2 `-ui-common` split. Install matching-version subpackages in one transaction. See [runtime policy and installed-package checks](PYTHON_RUNTIME_POLICY.md).
+Aurora is a development package, not an official Fedora package. Keep a known-working login. Use administrator privileges for DNF transactions, **not** for building or running Aurora.
 
+## Choose the installation you need
 
-The package is for development/testing, not an official Fedora distribution package. The RPM is built from a committed source revision, locked crates and a deterministically archived vendor source. `rpmbuild` compiles with `--offline --locked`; downloading the vendor source during **preparation** still needs network access. Bit-identical rebuilds across different Rust/Fedora toolchains have not been established.
+| Goal | Package(s) | Effect on the login chooser |
+|---|---|---|
+| Run one application on your existing desktop | `aurora-desktop-files`, `aurora-desktop-terminal` or `aurora-desktop-system-monitor` | None; these apps do not require the Aurora compositor. |
+| Run the basic nested session | `aurora-desktop` | None. With a native build the base includes a staged descriptor under `/usr/share/aurora/staging/`. |
+| Add only the experimental login | `aurora-desktop-session` and its base dependency | Adds **Aurora (experimental DRM session)**. Does not set it as the default. |
+| Try the full desktop | `aurora-desktop-suite` | Pulls in the session plus Settings (including Welcome), config, notifications, portal, Files, Terminal and System Monitor. XWayland is a separate opt-in. |
 
-## 0.9 suite and selectable login
+The session and suite splits require a **native-enabled** build. All RPMs in a transaction should come from the same build. The [RPM spec](../packaging/fedora/aurora.spec) lists the exact dependencies and file ownership.
 
-With a repository containing the matching candidate RPMs: `sudo dnf install aurora-desktop-suite`. With only local unsigned build artifacts, in the directory containing the matching binary RPMs use one transaction:
+## Install the suite
+
+If a repository containing the matching Aurora RPMs is already configured:
+
+```sh
+sudo dnf install aurora-desktop-suite
+```
+
+For **local artifacts**, open Bash in the directory containing the matching binary RPMs for your architecture. DNF must see the local dependency RPMs as well as the metapackage:
 
 ```bash
 sudo dnf install ./aurora-desktop{,-suite,-session,-settings,-config,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm
 ```
 
-The base alone still does not install the Wayland login descriptor. See [native session and recovery](NATIVE_SESSION.md). XWayland is optional. The staged-only statements below describe older versions or the base without `-session`.
+For Terminal alone use `sudo dnf install ./aurora-desktop-terminal-0*.rpm` instead. A successful [Fedora workflow](../.github/workflows/fedora.yml) publishes unsigned binary RPMs in `experimental-fedora-rpm` with seven-day retention. Verify the source and workflow revision before using artifacts; alternatively build your own below.
+
+## Try it and check what was installed
+
+From an ordinary graphical session, a base install can run `aurora-nested-session --config /usr/share/aurora/examples/desktop.toml`. With the suite installed, use the integrated preview to try GTK and the optional services without signing out:
+
+```bash
+preview_files=$(mktemp -d -- "$HOME/aurora-preview-files.XXXXXXXX")
+AURORA_DESKTOP_DIR="$preview_files" AURORA_GTK_SHELL=1 \
+  aurora-integrated-preview --config /usr/share/aurora/examples/desktop.toml
+```
+
+Use Ctrl+C to stop the preview. Files in `$preview_files` remain yours. For a real login use the [native session and recovery guide](NATIVE_SESSION.md). Select the shell for subsequent logins in **Settings → Appearance**; the normal per-user profile is `$XDG_CONFIG_HOME/aurora/config.toml` (by default `~/.config/aurora/config.toml`).
+
+```sh
+rpm -q aurora-desktop aurora-desktop-session aurora-desktop-suite
+rpm -qf /usr/share/wayland-sessions/aurora-experimental.desktop
+```
+
+With the suite, the second command should name `aurora-desktop-session`; absence of the file is expected for base-only installs. Inside Aurora, `aurora-session-info --compositor-only` reports the build revision and whether the active compositor can be reached. `aurora-compositor --backend drm --diagnose` is a diagnostic, not a physical scanout test.
 
 ## Build
 
-On Fedora 44, install the tools below using your normal package administration method. `pkgconfig(...)` names are Fedora RPM capabilities, so DNF resolves the right development subpackage for the release rather than assuming Debian package names.
+On Fedora 44 install the packages in [the workflow's build-dependency list](../.github/scripts/fedora-build-deps.sh). The following shell commands run from a clean, committed checkout:
 
 ```sh
-dnf install git rust cargo gcc gcc-c++ make rpm-build redhat-rpm-config tar gzip findutils diffutils pkgconf-pkg-config \
-  'pkgconfig(vte-2.91-gtk4)' 'pkgconfig(gtk4)' 'pkgconfig(gtk4-layer-shell-0)' 'pkgconfig(wayland-server)' 'pkgconfig(xkbcommon)' 'pkgconfig(x11-xcb)' 'pkgconfig(egl)' 'pkgconfig(gl)' \
-  'pkgconfig(libdrm)' 'pkgconfig(gbm)' 'pkgconfig(libudev)' 'pkgconfig(libinput)' 'pkgconfig(libseat)'
-# As the normal build user, from a clean committed checkout:
+sudo bash .github/scripts/fedora-build-deps.sh
+# As your normal user:
 AURORA_RPM_DIR="$HOME/rpmbuild-aurora" scripts/build-fedora-rpm.sh
-# A separate nested-only build, no native device/session backend in the binary:
-AURORA_RPM_DIR="$HOME/rpmbuild-aurora-winit" scripts/build-fedora-rpm.sh --without native
 ```
 
-The native development families include libdrm, Mesa GBM/EGL, systemd's libudev, libinput and libseat. RPM's ELF dependency generator supplies linked runtime requirements; EGL also needs the appropriate userspace graphics driver for the actual GPU. Other runtime pieces: Bash, xkeyboard-config, libxkbcommon (including libxkbcommon-x11 for winit under X11), Wayland client/server libraries and a valid user session. Install a system UI font for antialiased text (bitmap fallback exists). There is no Vulkan or XWayland runtime requirement. `rpm -qpR path/to/package.rpm` shows the resolved requirements.
+Look under `$HOME/rpmbuild-aurora/RPMS/` for the architecture directory. The helper archives `HEAD` and vendors locked dependencies; this preparation needs network access. `rpmbuild` then compiles offline. Use `scripts/build-fedora-rpm.sh --without native` in a **separate** `AURORA_RPM_DIR` if you only need the Winit build. Bit-identical builds across toolchains are not established.
 
-## Optional native applications (0.4 development)
+If a source build cannot find `libseat.pc`, run `scripts/test-native-session.sh --check-build-deps` and `pkg-config --modversion libseat` **in the build environment**. A packaged binary does not need Cargo or development `.pc` files. A failed seat acquisition at runtime is a different problem: use a local active seat with logind or an already-authorized seatd setup. Do not change device permissions to bypass a denial.
 
-Build from a clean committed revision using the command above. The same build produces three independently installable application RPMs. For example, to install **only Terminal** from your own build on Fedora 44:
+## Upgrade and remove
 
-```sh
-dnf install "$HOME"/rpmbuild-aurora/RPMS/*/aurora-desktop-terminal-0*.rpm
-# In a graphical user session, not as root:
-aurora-terminal
-```
+Upgrade matching subpackages together, outside the Aurora session. Installing a new RPM does not restart a running compositor with the new code. Sign in again and check the printed revision. The [Fedora upgrade fixture](../.github/workflows/fedora.yml) starts with the merged 0.8 build and checks synthetic user config and data across upgrade and removal; see [qualification](QUALIFICATION_0.9.md) for observed runs.
 
-Substitute `files` or `system-monitor` for the other applications. These three RPMs do not require the Aurora compositor or a new login session. Use `rpm -qpR` on the matching files to inspect actual linked dependencies. GTK4 VTE is a Terminal dependency, not a Files, Monitor or base desktop requirement. Removing an app RPM removes its binary and desktop registration, not the user's files or settings. Installing Files does not make it the default handler. For installed compositor/bus diagnostics run `aurora-session-info` **inside** the Aurora session.
-
-## Optional desktop packages (0.3 development)
-
-The base RPM does **not** require the integration packages. The same build produces `aurora-desktop-{config,settings,notifications,portal,xwayland}`. Install desired local RPMs with DNF together with their local `-config` dependency. Settings can show “unavailable” without a Bluetooth adapter, PipeWire or other provider; the Settings split uses `pulseaudio-utils` for its optional PipeWire mixer client. Nothing changes system network or power policy on install. The session file is still staged. CI installs and removes all packages on Fedora 44 and uploads unsigned binary artifacts. Keep `.rpm` and `.service` files for the same revision together.
-
-## Install and remove
-
-```sh
-dnf install "$HOME"/rpmbuild-aurora/RPMS/*/aurora-desktop-0*.rpm
-# As the ordinary session user:
-aurora-compositor --backend drm --diagnose
-aurora-nested-session --config /usr/share/aurora/examples/desktop.toml
-# From an appropriate active VT only, after reading HARDWARE_VALIDATION.md:
-aurora-native-session --config /usr/share/aurora/examples/native.toml
-```
-
-Binaries and supervisors go under `/usr/bin`; samples go under `/usr/share/aurora/examples`. To customize, copy a sample to `$XDG_CONFIG_HOME/aurora/config.toml` (default `~/.config/aurora/config.toml`), or pass `--config`. Installing the package never overwrites user configuration. The experimental Wayland session entry is **staged** under `/usr/share/aurora/staging/`, **not installed** into `/usr/share/wayland-sessions/`. Do not make this your only way to log in. Keep a working VT/desktop for recovery. Uninstall with `dnf remove aurora-desktop`; user-created configurations and evidence directories are yours to retain/remove.
-
-## Troubleshooting a missing libseat prerequisite
-
-The checkout’s hardware recorder builds Aurora from source. Its pkg-config check is for development metadata (`libseat.pc`), not a test of logind, seatd, or DRM permissions. Run `scripts/test-native-session.sh --check-build-deps` from the checkout without taking a seat. On Fedora, `sudo dnf install pkgconf-pkg-config 'pkgconfig(libseat)'` installs the lookup tool and the package providing that module; `pkg-config --modversion libseat` should then print a version. Install build dependencies in the **same environment** that runs Cargo. If using an installed native RPM instead, use `/usr/bin/aurora-compositor --backend drm --diagnose` directly: no Cargo or `.pc` files are required.
-
-## Seat setup
-
-A typical Fedora login uses systemd-logind. Use a local, active graphical-capable seat and an unused VT; the nested session is the correct choice inside a running desktop. libseat selects the available backend; `LIBSEAT_BACKEND=logind` can explicitly select logind for diagnosis. A system **already configured** to authorize the user through seatd may use `LIBSEAT_BACKEND=seatd` from its local VT. A missing daemon, inactive/remote session, occupied seat or unsupported renderer is a failed precondition, not a reason to chmod device nodes, run the compositor as root or grant broad group membership.
-
-Successful Fedora workflow runs publish the **unsigned experimental binary RPM** as `experimental-fedora-rpm` for seven days. Check the exact commit/run before trying it. This is not a signed Fedora repository or a hardware-support certification.
-
-0.3.1 development upgrade evidence: [Fedora 44 CI on `5dd2c71`](https://github.com/Hemansh2633B/Auorora/actions/runs/48824366223) built the predecessor at `7f6cd9a` and the candidate from source, installed core + config then upgraded and added the optional subpackages. Removing optional packages left the compositor installed; uninstall preserved the synthetic profile digest. No display-manager session entry was activated. This is a package transaction, not a running-session upgrade or physical Fedora login test.
-
-## 0.8 development upgrade gate
-
-The Fedora 44 workflow builds the locked vendor archive and candidate RPMs once. `base-install`, `upgrade`, and `installed` consume that run's RPM artifact, not a rebuild in the test root. `upgrade` builds the previous **merged** 0.5 revision `b4991fb`, installs its base and applications, verifies the old installed RPM version, upgrades to `0.8.0~dev.1` and checks the new version and user config/data checksums before and after removal. The base-only transaction runs separately from the upgrade build dependencies. Replaying another revision's RPMs is diagnostic, not candidate qualification. No login-manager entry is enabled.
+To remove the login entry, sign in to your other desktop, run `sudo dnf remove aurora-desktop-session` and **review the proposed transaction**. Removing the required session split can also remove the suite metapackage. Removing only the metapackage need not remove the session split. Verify the entry is gone with `test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop`. Removing RPMs is not a request to erase your profile or desktop files.

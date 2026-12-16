@@ -1,5 +1,7 @@
 # Implementation status
 
+For the 0.9 candidate, see the [user guide](USER_GUIDE_0.9.md) for implemented behavior and the [qualification matrix](QUALIFICATION_0.9.md) for tested revisions and open gates. The notes below describe earlier milestones.
+
 ## 0.4 candidate
 
 Files, VTE Terminal, Linux System Monitor, private task summaries and live session diagnostics are implemented. [Application acceptance](APPLICATION_TESTING.md) tracks what was exercised. The [first suite native build and tests](https://github.com/Hemansh2633B/Auorora/actions/runs/49589492894) do not prove installed graphical parity or physical DRM.
