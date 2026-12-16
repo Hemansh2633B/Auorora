@@ -4,6 +4,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub const API_VERSION: u8 = 1;
+fn current_api() -> u8 {
+    API_VERSION
+}
+/// Static first-party contract. The icon is a symbolic name, never a download.
+pub struct Metadata {
+    pub description: &'static str,
+    pub icon: &'static str,
+    pub minimum: u16,
+    pub preferred: u16,
+    pub update: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct PanelId(pub String);
@@ -63,6 +75,80 @@ impl Kind {
         Self::Tray,
         Self::Clock,
     ];
+    pub fn metadata(self) -> Metadata {
+        let (description, icon, minimum, preferred, update) = match self {
+            Self::Launcher => (
+                "Search installed desktop entries",
+                "view-app-grid-symbolic",
+                32,
+                112,
+                "catalog change",
+            ),
+            Self::Tasks => (
+                "Activate a compositor-owned window",
+                "focus-windows-symbolic",
+                32,
+                160,
+                "task snapshot",
+            ),
+            Self::Pager => (
+                "Switch virtual workspace",
+                "view-grid-symbolic",
+                32,
+                96,
+                "workspace snapshot",
+            ),
+            Self::Clock => (
+                "Display time and open calendar in GTK",
+                "preferences-system-time-symbolic",
+                48,
+                80,
+                "minute",
+            ),
+            Self::Desktop => (
+                "Desktop actions and settings",
+                "preferences-desktop-symbolic",
+                32,
+                84,
+                "on demand",
+            ),
+            Self::Volume => (
+                "Default output volume and Audio settings",
+                "audio-volume-high-symbolic",
+                32,
+                96,
+                "status stream",
+            ),
+            Self::Network => (
+                "Network status and connection settings",
+                "network-wireless-symbolic",
+                32,
+                96,
+                "status stream",
+            ),
+            Self::Notifications => (
+                "Open the notification center",
+                "preferences-system-notifications-symbolic",
+                32,
+                100,
+                "on demand",
+            ),
+            Self::Tray => (
+                "Inspect registered application indicators",
+                "view-more-symbolic",
+                32,
+                90,
+                "on open",
+            ),
+        };
+        Metadata {
+            description,
+            icon,
+            minimum,
+            preferred,
+            update,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Launcher => "Applications",
@@ -80,6 +166,8 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widget {
+    #[serde(default = "current_api")]
+    pub api: u8,
     pub id: String,
     pub kind: Kind,
     #[serde(default)]
@@ -88,6 +176,7 @@ pub struct Widget {
 impl Widget {
     pub fn new(kind: Kind) -> Self {
         Self {
+            api: API_VERSION,
             id: format!("{kind:?}").to_ascii_lowercase(),
             kind,
             hour12: false,
@@ -238,7 +327,11 @@ pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
                 ));
             }
             kinds.push(w.kind);
-            if !valid_id(&w.id) || !wids.insert(&w.id) || w.hour12 && w.kind != Kind::Clock {
+            if w.api != API_VERSION
+                || !valid_id(&w.id)
+                || !wids.insert(&w.id)
+                || w.hour12 && w.kind != Kind::Clock
+            {
                 return Err(bad("invalid widget ID or clock option"));
             }
         }
@@ -273,6 +366,7 @@ mod tests {
     #[test]
     fn reject_bad_manifests() {
         for field in [
+            "widgets=[{api=99,id='x',kind='clock'}]",
             "edge='diagonal'",
             "thickness=1",
             "output='../../home'",

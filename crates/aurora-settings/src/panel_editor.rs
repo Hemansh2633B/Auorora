@@ -26,11 +26,7 @@ impl Editor {
     }
     pub fn apply(&self, doc: &mut DocumentMut) -> Result<(), String> {
         if self.dirty.get() {
-            let text =
-                aurora_core::panels::encode(&self.draft.borrow()).map_err(|e| e.to_string())?;
-            let mut d = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
-            doc["schema_version"] = toml_edit::value(2);
-            doc["shell"]["panels"] = d.remove("panels").ok_or("missing panel layout")?;
+            patch(doc, &self.draft.borrow())?;
         }
         Ok(())
     }
@@ -105,7 +101,7 @@ impl Editor {
         }
         let draft = self.draft.borrow();
         self.host.append(&gtk::Label::new(Some(
-            "Panel layout · Save for next login; Reload discards edits",
+            "Panel layout · Save to apply in GTK (SCTK: next login). Reload discards edits.",
         )));
         self.button(&self.host, "Add panel", draft.len() < 8, |v| {
             let n = (1..)
@@ -267,6 +263,56 @@ impl Editor {
                     v[i].widgets.push(widget);
                 });
             }
+        }
+    }
+}
+
+fn patch(doc: &mut DocumentMut, layout: &[Panel]) -> Result<(), String> {
+    let text = aurora_core::panels::encode(layout).map_err(|e| e.to_string())?;
+    let mut fragment = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
+    let item = fragment.remove("panels").ok_or("missing panel layout")?;
+    // Inline [shell] values cannot contain an array of tables as an Item.
+    if doc.get("shell").is_some_and(|i| i.is_inline_table()) {
+        let shell = doc
+            .remove("shell")
+            .unwrap()
+            .into_table()
+            .map_err(|_| "invalid shell table")?;
+        doc["shell"] = toml_edit::Item::Table(shell);
+    }
+    doc["schema_version"] = toml_edit::value(2);
+    doc["shell"]["panels"] = item;
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aurora_core::config::Config;
+    #[test]
+    fn migrates_only_on_edit_and_round_trips() {
+        for source in [
+            "# keep\nmax_windows=7\n[shell]\npanel_edge='bottom'\npanel_height=43",
+            "# keep\nmax_windows=7\nshell={panel_edge='bottom',panel_height=43}",
+        ] {
+            let config = Config::parse(source).unwrap();
+            let mut layout = config.shell.panel_layout();
+            layout[0].locked = true;
+            let mut d = source.parse().unwrap();
+            patch(&mut d, &layout).unwrap();
+            let text = d.to_string();
+            assert!(text.contains("# keep"));
+            let c = Config::parse(&text).unwrap();
+            assert_eq!(c.schema_version, 2);
+            assert_eq!(c.max_windows, 7);
+            assert_eq!(c.shell.panels.as_ref(), Some(&layout));
+            assert_eq!(layout[0].thickness, 43);
+            assert_eq!(layout[0].edge, Edge::Bottom);
+            patch(&mut d, &[]).unwrap();
+            assert!(Config::parse(&d.to_string())
+                .unwrap()
+                .shell
+                .panel_layout()
+                .is_empty());
         }
     }
 }

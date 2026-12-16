@@ -996,7 +996,9 @@ impl PointerHandler for Shell {
                     Some(WidgetKind::Launcher) => 0,
                     Some(WidgetKind::Tasks) => -2,
                     Some(WidgetKind::Notifications) => -6,
-                    Some(WidgetKind::Desktop | WidgetKind::Volume | WidgetKind::Network) => -1,
+                    Some(WidgetKind::Desktop) => -7,
+                    Some(WidgetKind::Volume) => -8,
+                    Some(WidgetKind::Network) => -9,
                     Some(WidgetKind::Pager) => i32::from(self.workspace % 9 + 1),
                     _ => 10,
                 }
@@ -1039,11 +1041,18 @@ impl PointerHandler for Shell {
                             self.task_picker = true;
                             self.send(format!("1 launcher {i}"));
                         }
-                    } else if hover == Some(-1) {
+                    } else if matches!(hover, Some(-1 | -7 | -8 | -9)) {
                         if self.children.len() < 64 {
-                            if let Ok(child) =
-                                std::process::Command::new(status::settings_program()).spawn()
-                            {
+                            let mut cmd = std::process::Command::new(status::settings_program());
+                            if let Some(section) = match hover {
+                                Some(-7) => Some("Panels"),
+                                Some(-8) => Some("Audio"),
+                                Some(-9) => Some("Network"),
+                                _ => None,
+                            } {
+                                cmd.arg(section);
+                            }
+                            if let Ok(child) = cmd.spawn() {
                                 self.children.push(child);
                             }
                         }

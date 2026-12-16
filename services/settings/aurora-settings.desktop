@@ -6,3 +6,16 @@ Exec=aurora-settings
 Icon=org.aurora.Settings
 OnlyShowIn=X-Aurora;
 Categories=Settings;
+Actions=Audio;Network;Panels;
+
+[Desktop Action Audio]
+Name=Audio
+Exec=aurora-settings Audio
+
+[Desktop Action Network]
+Name=Network
+Exec=aurora-settings Network
+
+[Desktop Action Panels]
+Name=Panels
+Exec=aurora-settings Panels

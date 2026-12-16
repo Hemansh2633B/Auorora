@@ -111,6 +111,8 @@ struct Head {
     panels: Vec<PanelView>,
 }
 struct PanelView {
+    spec: Panel,
+    explicit: bool,
     panel: gtk::Window,
     hour12: bool,
     volume: gtk::Button,
@@ -136,6 +138,7 @@ impl Drop for Head {
 struct Shell {
     ctl: UnixDatagram,
     config: Config,
+    panel_settings: RefCell<aurora_core::config::ShellConfig>,
     monitors: gio::ListModel,
     state: RefCell<State>,
     heads: RefCell<HashMap<u64, Head>>,
@@ -174,8 +177,8 @@ impl Shell {
         }
         bg.present();
         let panels = self
-            .config
-            .shell
+            .panel_settings
+            .borrow()
             .panels_for(&mon.connector().unwrap_or_default())
             .iter()
             .map(|p| self.panel(&mon, id, p))
@@ -186,6 +189,39 @@ impl Shell {
             backdrop,
             panels,
         }
+    }
+    fn update_layout(self: &Rc<Self>, cfg: aurora_core::config::ShellConfig) {
+        {
+            let old = self.panel_settings.borrow();
+            if old.panels == cfg.panels
+                && old.panel_height == cfg.panel_height
+                && old.panel_edge == cfg.panel_edge
+            {
+                return;
+            }
+        }
+        self.panel_settings.replace(cfg);
+        let explicit = self.panel_settings.borrow().panels.is_some();
+        for (id, h) in self.heads.borrow_mut().iter_mut() {
+            let mut prior = std::mem::take(&mut h.panels);
+            h.panels = self
+                .panel_settings
+                .borrow()
+                .panels_for(&h.mon.connector().unwrap_or_default())
+                .iter()
+                .map(|p| {
+                    if let Some(idx) = prior
+                        .iter()
+                        .position(|v| v.spec == *p && v.explicit == explicit)
+                    {
+                        prior.remove(idx)
+                    } else {
+                        self.panel(&h.mon, *id, p)
+                    }
+                })
+                .collect();
+        }
+        self.sync(false);
     }
     fn panel(self: &Rc<Self>, mon: &gdk::Monitor, id: u64, spec: &Panel) -> PanelView {
         let panel = layer(mon, "Aurora panel", Layer::Top, KeyboardMode::None);
@@ -204,7 +240,7 @@ impl Shell {
                 )
             });
         }
-        let explicit = self.config.shell.panels.is_some();
+        let explicit = self.panel_settings.borrow().panels.is_some();
         if explicit {
             panel.set_title(Some(&format!(
                 "Aurora panel · {} · {}",
@@ -297,6 +333,14 @@ impl Shell {
                 }
             });
         }
+        let edit = gtk::Button::with_label("Edit panels");
+        edit.set_sensitive(gio::DesktopAppInfo::new("aurora-settings.desktop").is_some());
+        edit.connect_clicked(|_| {
+            if let Some(a) = gio::DesktopAppInfo::new("aurora-settings.desktop") {
+                a.launch_action("Panels", None::<&gio::AppLaunchContext>);
+            }
+        });
+        links.append(&edit);
         let overview = gtk::Button::with_label("Task overview");
         let weak = Rc::downgrade(self);
         let menu_popup = pop.downgrade();
@@ -328,16 +372,23 @@ impl Shell {
         date.set_child(Some(&gtk::Calendar::new()));
         calendar.set_popover(Some(&date));
         calendar.update_property(&[gtk::accessible::Property::Label("Calendar")]);
+        let net_button = gtk::Button::new();
+        if explicit {
+            net_button.set_child(Some(&network));
+        }
         let volume = gtk::Button::with_label("Volume unavailable");
         let alerts = gtk::Button::with_label("Notifications");
-        for (button, entry) in [
-            (&volume, "aurora-settings.desktop"),
-            (&alerts, "aurora-notifications.desktop"),
+        for (button, entry, action) in [
+            (&volume, "aurora-settings.desktop", Some("Audio")),
+            (&net_button, "aurora-settings.desktop", Some("Network")),
+            (&alerts, "aurora-notifications.desktop", None),
         ] {
             button.set_sensitive(gio::DesktopAppInfo::new(entry).is_some());
             button.connect_clicked(move |_| {
                 if let Some(app) = gio::DesktopAppInfo::new(entry) {
-                    if let Err(e) = app.launch(&[], None::<&gio::AppLaunchContext>) {
+                    if let Some(action) = action {
+                        app.launch_action(action, None::<&gio::AppLaunchContext>)
+                    } else if let Err(e) = app.launch(&[], None::<&gio::AppLaunchContext>) {
                         eprintln!("panel launch: {e}");
                     }
                 }
@@ -368,6 +419,7 @@ impl Shell {
                 WidgetKind::Tasks => tasks.upcast_ref(),
                 WidgetKind::Pager => spaces.upcast_ref(),
                 WidgetKind::Desktop => menu.upcast_ref(),
+                WidgetKind::Network if explicit => net_button.upcast_ref(),
                 WidgetKind::Network => network.upcast_ref(),
                 WidgetKind::Notifications => alerts.upcast_ref(),
                 WidgetKind::Volume => volume.upcast_ref(),
@@ -377,8 +429,11 @@ impl Shell {
                     calendar.upcast_ref()
                 }
             };
-            if first.is_none() && widget.kind != WidgetKind::Network {
+            if first.is_none() && (explicit || widget.kind != WidgetKind::Network) {
                 first = Some(item.clone());
+            }
+            if explicit {
+                item.set_tooltip_text(Some(widget.kind.metadata().description));
             }
             bar.append(item);
         }
@@ -407,6 +462,8 @@ impl Shell {
         panel.add_controller(keys);
         panel.present();
         PanelView {
+            spec: spec.clone(),
+            explicit,
             panel,
             hour12,
             volume,
@@ -607,11 +664,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let chrome = aurora_ui::Chrome::install().ok_or("no GTK display")?;
     chrome.configure(&cfg.shell);
-    let _profile = aurora_ui::watch_profile(move |p| {
-        if let Some(c) = p {
-            chrome.configure(&c.shell)
-        }
-    });
     let name = std::env::var("WAYLAND_DISPLAY")?;
     if name.contains('/') {
         return Err("expected session display basename".into());
@@ -637,6 +689,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let shell = Rc::new(Shell {
         ctl,
         desktop: desktop::Desktop::new(&cfg.shell),
+        panel_settings: RefCell::new(cfg.shell.clone()),
         config: cfg,
         monitors: monitors.clone(),
         state: Default::default(),
@@ -646,6 +699,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wallpaper,
         network: gio::NetworkMonitor::default(),
         service_status: Default::default(),
+    });
+    let weak = Rc::downgrade(&shell);
+    let live_layout = args.is_empty();
+    let _profile = aurora_ui::watch_profile(move |profile| {
+        let Some(c) = profile else { return };
+        chrome.configure(&c.shell);
+        if let Some(s) = weak.upgrade().filter(|_| live_layout) {
+            s.update_layout(c.shell);
+        }
     });
     let s = shell.clone();
     let net = Rc::downgrade(&shell);

@@ -13,6 +13,7 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    sections: HashMap<&'static str, gtk::ToggleButton>,
     panels: Rc<panel_editor::Editor>,
     _audio: aurora_system_services::audio::Mixer,
     _providers: Vec<aurora_system_services::Watch>,
@@ -281,10 +282,32 @@ impl Page {
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
         .application_id("org.aurora.Settings")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     let state = Rc::new(RefCell::new(None::<Rc<Page>>));
     let current = state.clone();
     app.connect_activate(move |app| activate(app, &current));
+    let target = state.clone();
+    app.connect_command_line(move |app, cmd| {
+        let args = cmd.arguments();
+        let section = match args.as_slice() {
+            [_] => None,
+            [_, name] => name
+                .to_str()
+                .filter(|s| matches!(*s, "Audio" | "Network" | "Panels" | "Keyboard")),
+            _ => return 2,
+        };
+        if args.len() > 1 && section.is_none() {
+            return 2;
+        }
+        app.activate();
+        if let Some(page) = target.borrow().as_ref() {
+            if let Some(b) = section.and_then(|s| page.sections.get(s)) {
+                b.set_active(true);
+            }
+        }
+        0
+    });
     let code = app.run();
     state.take();
     code
@@ -346,6 +369,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     body.append(&scroll);
     body.append(&stack);
     let mut pages = HashMap::new();
+    let mut sections = HashMap::new();
     for title in [
         "Appearance",
         "Keyboard",
@@ -385,6 +409,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
             group = Some(item.clone());
         }
         sidebar.append(&item);
+        sections.insert(title, item);
         pages.insert(title, page);
     }
     devices::input(&pages["Mouse"]);
@@ -473,6 +498,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ));
     }
     let p = Rc::new(Page {
+        sections,
         panels: panel_editor::Editor::new(&pages["Panels"]),
         _audio: devices::audio(&pages["Audio"]),
         _providers,
