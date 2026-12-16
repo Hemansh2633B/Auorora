@@ -13,6 +13,7 @@ struct View {
     list: gtk::Box,
     search: gtk::SearchEntry,
     note: gtk::Label,
+    filter: gtk::DropDown,
     queued: Cell<bool>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
@@ -65,11 +66,25 @@ impl View {
             return;
         };
         let query = self.search.text().to_lowercase();
+        let empty = entries.is_empty();
         for e in entries {
             let origin = if e.user { "User" } else { "System" };
-            let current = report
-                .as_ref()
-                .and_then(|r| r.entries.get(&e.id))
+            let record = report.as_ref().and_then(|r| r.entries.get(&e.id));
+            let needs_attention = !matches!(
+                e.decision,
+                "eligible" | "hidden" | "desktop-filtered" | "condition-false"
+            ) || record.is_some_and(|r| r.is_failure());
+            let included = match self.filter.selected() {
+                1 => e.decision == "eligible",
+                2 => e.decision == "hidden",
+                3 => needs_attention,
+                4 => record.is_some_and(|r| r.backend == "systemd"),
+                _ => true,
+            };
+            if !included {
+                continue;
+            }
+            let current = record
                 .map(|r| format!("{} · {}", r.backend, r.state))
                 .unwrap_or_else(|| "No login record".into());
             let detail = format!(
@@ -90,6 +105,22 @@ impl View {
             {
                 continue;
             }
+            let source = format!(
+                "Configuration root {} · {} lower-priority {} shadowed",
+                e.root_priority + 1,
+                e.shadowed,
+                if e.shadowed == 1 { "entry" } else { "entries" }
+            );
+            let mut details = vec![source];
+            if !e.after.is_empty() {
+                details.push(format!("Starts after: {} (same phase)", e.after));
+            }
+            if e.dbus {
+                details.push("Requests D-Bus application activation".to_owned());
+            }
+            if let Some(note) = record.and_then(|r| r.ordering_note.as_ref()) {
+                details.push(note.replace('-', " "));
+            }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             let icon = gtk::Image::from_icon_name(if e.icon.is_empty() {
                 "application-x-executable-symbolic"
@@ -103,7 +134,20 @@ impl View {
                 .wrap(true)
                 .label(format!("{}\n{}\n{}", e.name, e.description, detail))
                 .build();
-            row.append(&label);
+            let text = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            text.set_hexpand(true);
+            text.append(&label);
+            let more = gtk::Expander::new(Some("Startup details"));
+            more.set_child(Some(
+                &gtk::Label::builder()
+                    .label(details.join("\n"))
+                    .xalign(0.)
+                    .wrap(true)
+                    .selectable(true)
+                    .build(),
+            ));
+            text.append(&more);
+            row.append(&text);
             let btn = gtk::Button::with_label(if e.decision == "hidden" {
                 "Enable"
             } else {
@@ -147,6 +191,13 @@ impl View {
             }
             self.list.append(&row)
         }
+        if self.list.first_child().is_none() {
+            self.list.append(&gtk::Label::new(Some(if empty {
+                "No startup applications are configured."
+            } else {
+                "No startup applications match this filter."
+            })));
+        }
     }
 }
 pub fn build(page: &gtk::Box) {
@@ -161,15 +212,33 @@ pub fn build(page: &gtk::Box) {
     let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
     page.append(&note);
     page.append(&search);
+    let filter = gtk::DropDown::from_strings(&[
+        "All applications",
+        "Enabled for next login",
+        "Disabled for next login",
+        "Needs attention",
+        "Managed by systemd this login",
+    ]);
+    filter.update_property(&[gtk::accessible::Property::Label(
+        "Filter startup applications",
+    )]);
+    page.append(&filter);
     let add = gtk::Button::with_label("Add installed application…");
     page.append(&add);
     page.append(&list);
     let v = Rc::new(View {
         list,
         search: search.clone(),
+        filter: filter.clone(),
         note,
         queued: Cell::new(false),
         monitors: Default::default(),
+    });
+    let w = Rc::downgrade(&v);
+    filter.connect_selected_notify(move |_| {
+        if let Some(v) = w.upgrade() {
+            v.queue()
+        }
     });
     let w = Rc::downgrade(&v);
     search.connect_search_changed(move |_| {

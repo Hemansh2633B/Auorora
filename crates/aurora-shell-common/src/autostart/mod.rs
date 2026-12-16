@@ -14,6 +14,10 @@ use std::{
 };
 
 pub mod session;
+// Strip exactly the extension, not repeated components of the application ID.
+fn stem(id: &str) -> &str {
+    id.strip_suffix(".desktop").unwrap_or(id)
+}
 const GROUP: &str = "Desktop Entry";
 const MASK: &str = "[Desktop Entry]\nHidden=true\nX-Aurora-Override=disabled\n";
 const LIMIT: usize = 65536;
@@ -125,6 +129,7 @@ pub struct Entry {
     pub description: String,
     pub icon: String,
     pub user: bool,
+    pub root_priority: usize,
     pub shadowed: usize,
     pub phase: u8,
     pub after: String,
@@ -138,7 +143,7 @@ pub struct Entry {
     path: PathBuf,
 }
 impl Entry {
-    fn load(dir: &File, root: &Path, id: String, user: bool) -> Self {
+    fn load(dir: &File, root: &Path, id: String, user: bool, root_priority: usize) -> Self {
         let path = root.join(&id);
         let mut e = Self {
             name: id.clone(),
@@ -146,6 +151,7 @@ impl Entry {
             description: String::new(),
             icon: String::new(),
             user,
+            root_priority,
             shadowed: 0,
             phase: 2,
             after: String::new(),
@@ -198,6 +204,14 @@ impl Entry {
         if let Ok(s) = k.locale_string(GROUP, "Name", None) {
             self.name = s.to_string()
         }
+        // Keep this winner's presentation metadata even when it is disabled,
+        // desktop-filtered or has a missing executable. Never consult a shadow.
+        self.description = k
+            .locale_string(GROUP, "Comment", None)
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        self.icon = get("Icon").map(|s| s.to_string()).unwrap_or_default();
+        self.dbus = get("DBusActivatable").as_deref() == Some("true");
         self.phase = match get("X-KDE-autostart-phase").as_deref() {
             None | Some("2" | "Applications") => 2,
             Some("0" | "BaseDesktop") => 0,
@@ -243,7 +257,7 @@ impl Entry {
     }
     pub(crate) async fn submit(&self, children: &session::Children) -> Result<(), String> {
         if self.dbus {
-            return launch::activate(self.id.trim_end_matches(".desktop"), None, None).await;
+            return launch::activate(stem(&self.id), None, None).await;
         }
         // Freeze the validated bytes; GIO must never reopen a subsequently replaced entry.
         let k = glib::KeyFile::new();
@@ -471,7 +485,7 @@ pub fn discover() -> io::Result<Vec<Entry>> {
     if roots.len() > 32 {
         return Err(invalid());
     }
-    for root in roots {
+    for (priority, root) in roots.into_iter().enumerate() {
         let dir = match opened(&root, true) {
             Ok(d) => d,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -501,6 +515,7 @@ pub fn discover() -> io::Result<Vec<Entry>> {
                 &root,
                 id.clone(),
                 user_root().as_deref() == root.parent(),
+                priority,
             );
             entries.insert(id, e);
         }

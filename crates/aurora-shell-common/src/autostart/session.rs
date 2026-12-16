@@ -25,6 +25,24 @@ pub struct Record {
     pub dispatch_us: u128,
     pub timestamp_ms: u128,
 }
+impl Record {
+    pub fn is_failure(&self) -> bool {
+        !matches!(
+            self.state.as_str(),
+            "pending"
+                | "exited"
+                | "running"
+                | "condition-false"
+                | "submitted"
+                | "started"
+                | "job-submitted"
+                | "already-handled"
+                | "external-target"
+                | "hidden"
+                | "desktop-filtered"
+        )
+    }
+}
 fn record(backend: &str, state: &str) -> Record {
     Record {
         backend: backend.into(),
@@ -104,7 +122,7 @@ async fn call(
 }
 fn unit_name(id: &str) -> String {
     let mut out = String::from("app-");
-    for (i, b) in id.trim_end_matches(".desktop").bytes().enumerate() {
+    for (i, b) in stem(id).bytes().enumerate() {
         if b.is_ascii_alphanumeric() || b == b'_' || b == b':' || b == b'.' && i != 0 {
             out.push(b as char)
         } else {

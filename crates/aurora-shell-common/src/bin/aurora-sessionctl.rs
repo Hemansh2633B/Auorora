@@ -34,21 +34,7 @@ fn command() -> io::Result<()> {
                 session::Report::read()?
                     .entries
                     .into_iter()
-                    .filter(|(_, r)| {
-                        !matches!(
-                            r.state.as_str(),
-                            "exited"
-                                | "running"
-                                | "condition-false"
-                                | "submitted"
-                                | "started"
-                                | "job-submitted"
-                                | "already-handled"
-                                | "external-target"
-                                | "hidden"
-                                | "desktop-filtered"
-                        )
-                    })
+                    .filter(|(_, r)| r.is_failure())
                     .collect::<std::collections::BTreeMap<_, _>>(),
             )?,
             _ => return Err(io::Error::other(
