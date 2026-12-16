@@ -6,6 +6,7 @@ mod startup;
 mod status;
 use smithay_client_toolkit::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 mod wallpaper;
+mod xstartup;
 use aurora_core::{
     config::{Config, ShellConfig},
     panels::{Kind as WidgetKind, Panel, Style},
@@ -130,8 +131,20 @@ fn main() -> Result<()> {
             .take(257)
             .map(gio::File::for_commandline_arg)
             .collect::<Vec<_>>();
-        gdk_pixbuf::glib::MainContext::default()
-            .block_on(aurora_shell_common::launch::from_worker(&id, &files))?;
+        let sequence = aurora_shell_common::launch::registered(&id)
+            .filter(|app| app.boolean("StartupNotify"))
+            .and_then(|_| xstartup::Sequence::begin());
+        let result = gdk_pixbuf::glib::MainContext::default().block_on(
+            aurora_shell_common::launch::from_worker(
+                &id,
+                &files,
+                sequence.as_ref().map(|s| s.id.as_str()),
+            ),
+        );
+        if let Some(sequence) = sequence {
+            sequence.finish();
+        }
+        result?;
         return Ok(());
     }
     if flag.as_deref() == Some(std::ffi::OsStr::new("--desktop-action")) {

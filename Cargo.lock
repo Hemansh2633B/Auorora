@@ -425,8 +425,10 @@ dependencies = [
  "ctrlc",
  "font8x8",
  "gdk-pixbuf",
+ "rustix 1.1.6",
  "smithay-client-toolkit",
  "wayland-client",
+ "x11rb",
 ]
 
 [[package]]

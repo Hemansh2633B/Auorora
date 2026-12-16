@@ -17,6 +17,8 @@ ab_glyph = "0.2.32"
 font8x8 = "0.3.1"
 gdk-pixbuf = "0.20"
 ctrlc = "3.4"
+x11rb = "0.13"
+rustix = { version="1", features=["event", "fs"] }
 
 [lints]
 workspace = true

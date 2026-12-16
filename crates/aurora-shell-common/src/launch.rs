@@ -21,7 +21,11 @@ pub async fn open(id: &str, files: &[gio::File]) -> Result<(), String> {
 /// an existing or bus-activated application, send the specified platform data
 /// directly. Keep all document/Flatpak export and Exec handling inside GIO.
 /// Never try Exec after an ambiguous Activate result.
-pub async fn from_worker(id: &str, files: &[gio::File]) -> Result<(), String> {
+pub async fn from_worker(
+    id: &str,
+    files: &[gio::File],
+    xstartup: Option<&str>,
+) -> Result<(), String> {
     if files.is_empty() {
         let entry = apps::lookup(id).ok_or("Application is no longer registered")?;
         if entry.dbus_activatable && entry.startup_notify {
@@ -33,7 +37,7 @@ pub async fn from_worker(id: &str, files: &[gio::File]) -> Result<(), String> {
             let grant = std::env::var("XDG_ACTIVATION_TOKEN")
                 .ok()
                 .filter(|s| !s.is_empty() && s.len() <= 4096);
-            if let (Some(name), Some(grant)) = (name, grant) {
+            if let Some(name) = name.filter(|_| grant.is_some() || xstartup.is_some()) {
                 let bus = glib::future_with_timeout(
                     std::time::Duration::from_secs(2),
                     gio::bus_get_future(gio::BusType::Session),
@@ -43,7 +47,12 @@ pub async fn from_worker(id: &str, files: &[gio::File]) -> Result<(), String> {
                 .map_err(|_| "Session bus unavailable")?;
                 let path = format!("/{}", name.replace('.', "/").replace('-', "_"));
                 let data = glib::VariantDict::new(None);
-                data.insert("activation-token", grant.as_str());
+                if let Some(grant) = grant {
+                    data.insert("activation-token", grant.as_str());
+                }
+                if let Some(seq) = xstartup {
+                    data.insert("desktop-startup-id", seq);
+                }
                 bus.call_future(
                     Some(name),
                     &path,
@@ -60,7 +69,13 @@ pub async fn from_worker(id: &str, files: &[gio::File]) -> Result<(), String> {
             }
         }
     }
-    open(id, files).await
+    if let Some(seq) = xstartup {
+        let ctx = gio::AppLaunchContext::new();
+        ctx.setenv("DESKTOP_STARTUP_ID", seq);
+        open_with_context(id, files, Some(&ctx)).await
+    } else {
+        open(id, files).await
+    }
 }
 pub async fn open_with_context(
     id: &str,
