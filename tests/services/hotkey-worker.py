@@ -49,13 +49,13 @@ def registration(stack, path, xml, handler, properties=None, connection=bus):
     stack.callback(connection.unregister_object, token)
 
 
-def own(name):
+def own(name, connection=bus):
     # Synchronous RequestName makes the test's ownership boundary explicit.
-    daemon("RequestName", "(su)", (name, 4))
+    assert daemon("RequestName", "(su)", (name, 4), connection).unpack() == (1,)
 
 
-def daemon(method, sig, args):
-    return bus.call_sync(
+def daemon(method, sig, args, connection=bus):
+    return connection.call_sync(
         "org.freedesktop.DBus",
         "/org/freedesktop/DBus",
         "org.freedesktop.DBus",
@@ -153,6 +153,34 @@ with ExitStack() as stack:
             "CanPause": GLib.Variant("b", True),
         },
     )
+    # Sort by playing/capability before bus name; target the selected unique owner.
+    idle = Gio.DBusConnection.new_for_address_sync(
+        os.environ["DBUS_SESSION_BUS_ADDRESS"],
+        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+        | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+        None,
+        None,
+    )
+    stack.callback(idle.close_sync, None)
+    idle_calls = []
+
+    def idle_play(conn, sender, path, iface, method, args, inv):
+        idle_calls.append(method)
+        inv.return_value(GLib.Variant("()", ()))
+
+    registration(
+        stack,
+        mp,
+        interface(player, [("PlayPause", [], [])]),
+        idle_play,
+        {
+            "PlaybackStatus": GLib.Variant("s", "Paused"),
+            "CanControl": GLib.Variant("b", True),
+            "CanPlay": GLib.Variant("b", True),
+        },
+        idle,
+    )
+    own("org.mpris.MediaPlayer2.aaa", idle)
     own("org.mpris.MediaPlayer2.fixture")
     root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
     dev = root / "panel0"
@@ -235,7 +263,7 @@ with ExitStack() as stack:
     key("keyboard_light_up")
     assert writes == [2, 3] and notices[-1][4] == "50% (2/4)" and notices[-1][1] == 73
     assert notices[-1][6]["x-aurora-output"] == "eDP-1"
-    daemon("ReleaseName", "(s,)", (up,))
+    daemon("ReleaseName", "(s)", (up,))
     key("keyboard_light_down")
     assert notices[-1][4] == "NOT AVAILABLE" and writes == [2, 3]
     own(up)
@@ -249,7 +277,13 @@ with ExitStack() as stack:
     key("keyboard_light_up")
     assert notices[-1][4] == "25% (1/4)"
     key("media_play")
-    assert media_calls == ["PlayPause"]
+    assert media_calls == ["PlayPause"] and not idle_calls
+    daemon("ReleaseName", "(s)", ("org.mpris.MediaPlayer2.fixture",))
+    key("media_play")
+    assert idle_calls == ["PlayPause"]
+    own("org.mpris.MediaPlayer2.fixture")
+    key("media_play")
+    assert media_calls == ["PlayPause", "PlayPause"] and idle_calls == ["PlayPause"]
     key("media_next")
     assert notices[-1][4] == "NOT AVAILABLE"
 print(
