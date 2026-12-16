@@ -251,6 +251,12 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Keyboard",
+        "Minimize window",
+        "keybindings.bindings.minimize",
+        Text("mod+h"),
+    ),
+    Field(
+        "Keyboard",
         "Fullscreen",
         "keybindings.bindings.fullscreen",
         Text("mod+f"),

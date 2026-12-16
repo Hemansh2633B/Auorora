@@ -113,6 +113,11 @@ impl AppState {
                     let _ = self.windows.transfer(id, ws, follow);
                 }
             }
+            Action::Minimize => {
+                if let Some(id) = old {
+                    let _ = self.windows.minimize(id);
+                }
+            }
             Action::Layout => self.windows.cycle_layout(),
             Action::Activate(id) => {
                 self.launcher = None;

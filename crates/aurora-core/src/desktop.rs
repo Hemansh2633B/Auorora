@@ -104,6 +104,7 @@ struct Window {
     slot: Option<Rect>,
     floating: Option<Rect>,
     hidden: bool,
+    minimized: bool,
 }
 
 /// Bounded role registry in back-to-front stacking order. Workspace order is separate.
@@ -159,6 +160,7 @@ impl WindowManager {
             workspace: self.active,
             exception: false,
             hidden: false,
+            minimized: false,
             slot: None,
             floating: None,
             id,
@@ -204,7 +206,19 @@ impl WindowManager {
         if self.windows[index].workspace != self.active {
             return Err(WindowError::InvalidTransition);
         }
+        self.windows[index].minimized = false;
         self.raise(id)
+    }
+    pub fn minimized(&self, id: WindowId) -> bool {
+        self.index(id).is_ok_and(|i| self.windows[i].minimized)
+    }
+    pub fn minimize(&mut self, id: WindowId) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        if self.windows[i].state != WindowState::Mapped {
+            return Err(WindowError::InvalidTransition);
+        }
+        self.windows[i].minimized = true;
+        Ok(())
     }
     fn raise(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
@@ -224,6 +238,7 @@ impl WindowManager {
         self.windows[index].placement = Placement::default();
         self.windows[index].slot = None;
         self.windows[index].hidden = false;
+        self.windows[index].minimized = false;
         if let Some(r) = self.windows[index].floating.take() {
             self.windows[index].geometry = r;
         }
@@ -252,6 +267,7 @@ impl WindowManager {
                     && w.workspace == self.active
                     && w.output.is_some()
                     && !w.hidden
+                    && !w.minimized
             })
             .map(|w| (w.id, w.geometry))
     }
@@ -295,7 +311,10 @@ impl WindowManager {
             .iter()
             .rev()
             .find(|w| {
-                w.output.is_some() && w.workspace == self.active && w.state == WindowState::Mapped
+                !w.minimized
+                    && w.output.is_some()
+                    && w.workspace == self.active
+                    && w.state == WindowState::Mapped
             })
             .map(|w| w.id)
     }
@@ -521,7 +540,8 @@ impl WindowManager {
             .iter()
             .rev()
             .find(|w| {
-                w.output == Some(output)
+                !w.minimized
+                    && w.output == Some(output)
                     && w.workspace == self.active
                     && w.state == WindowState::Mapped
             })
@@ -581,7 +601,10 @@ impl WindowManager {
             .copied()
             .filter(|id| {
                 let w = &self.windows[self.index(*id).unwrap()];
-                w.output == Some(output) && !w.exception && w.state == WindowState::Mapped
+                w.output == Some(output)
+                    && !w.exception
+                    && w.state == WindowState::Mapped
+                    && !w.minimized
             })
             .collect();
         let mono = layout == Layout::Monocle
@@ -597,11 +620,15 @@ impl WindowManager {
                     && w.output == Some(output)
                     && !w.exception
                     && w.state == WindowState::Mapped
+                    && !w.minimized
             })
             .map(|w| w.id);
         let mut changes = Vec::new();
         for w in self.windows.iter_mut().filter(|w| {
-            w.workspace == self.active && w.output == Some(output) && w.state == WindowState::Mapped
+            w.workspace == self.active
+                && w.output == Some(output)
+                && w.state == WindowState::Mapped
+                && !w.minimized
         }) {
             let slot = if layout == Layout::Floating || w.exception {
                 None
@@ -690,6 +717,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn minimized_content_remains_mapped_and_restorable() {
+        let mut m = WindowManager::new(2);
+        let id = m.create(Rect::default()).unwrap();
+        m.configure(id).unwrap();
+        m.map(id).unwrap();
+        m.minimize(id).unwrap();
+        m.map(id).unwrap();
+        m.reflow((640, 480));
+        assert_eq!(m.get(id).unwrap().0, WindowState::Mapped);
+        assert!(m.visible().next().is_none());
+        assert_eq!(m.focused(), None);
+        assert_eq!(m.tasks_on(OutputId(1)).next(), Some(id));
+        m.cycle_task(OutputId(1), true);
+        assert!(!m.minimized(id));
+        assert_eq!(m.focused(), Some(id));
+        m.minimize(id).unwrap();
+        m.unmap(id).unwrap();
+        assert!(!m.minimized(id));
+    }
     #[test]
     fn map_focus_unmap_and_close_preserve_single_focus() {
         let mut manager = WindowManager::new(2);

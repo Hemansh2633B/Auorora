@@ -168,7 +168,15 @@ impl AppState {
     ) -> impl Iterator<Item = (u64, String, String)> + '_ {
         self.windows.tasks_on(out).take(24).map(|id| {
             let (title, app) = self.task_text(id);
-            (id.get(), title, app)
+            (
+                id.get(),
+                if self.windows.minimized(id) {
+                    format!("Minimized: {title}")
+                } else {
+                    title
+                },
+                app,
+            )
         })
     }
     pub(crate) fn resolve_task(&self, out: OutputId, raw: u64) -> Option<WindowId> {
@@ -247,6 +255,7 @@ impl AppState {
         let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
             &display_handle,
             [
+                xdg_toplevel::WmCapabilities::Minimize,
                 xdg_toplevel::WmCapabilities::Maximize,
                 xdg_toplevel::WmCapabilities::Fullscreen,
             ],
@@ -1083,6 +1092,14 @@ impl XdgShellHandler for AppState {
 
     fn maximize_request(&mut self, top: ToplevelSurface) {
         self.request_mode(&top, None, Some(true));
+    }
+    fn minimize_request(&mut self, top: ToplevelSurface) {
+        if self
+            .id_for(top.wl_surface())
+            .is_some_and(|id| self.windows.focused() == Some(id))
+        {
+            self.shortcut(Action::Minimize, SERIAL_COUNTER.next_serial());
+        }
     }
     fn unmaximize_request(&mut self, top: ToplevelSurface) {
         self.request_mode(&top, None, Some(false));
