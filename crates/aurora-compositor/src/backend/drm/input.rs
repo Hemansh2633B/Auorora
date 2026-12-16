@@ -14,6 +14,25 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
             if d.register(id) {
                 use smithay::reexports::input::DeviceCapability;
                 let fingers = device.config_tap_finger_count();
+                let caps = [
+                    (
+                        "keyboard",
+                        device.has_capability(DeviceCapability::Keyboard),
+                    ),
+                    ("pointer", device.has_capability(DeviceCapability::Pointer)),
+                    ("touch", device.has_capability(DeviceCapability::Touch)),
+                    ("swipe", device.has_capability(DeviceCapability::Gesture)),
+                    ("tap", fingers > 0),
+                    ("pointer-speed", device.config_accel_is_available()),
+                    ("left-handed", device.config_left_handed_is_available()),
+                    ("natural-scroll", device.config_scroll_has_natural_scroll()),
+                ]
+                .into_iter()
+                .filter(|(_, v)| *v)
+                .map(|(n, _)| n)
+                .collect::<Vec<_>>()
+                .join(", ");
+                s.input_caps.insert(id.to_string(), caps);
                 tracing::info!(
                     id,
                     keyboard = device.has_capability(DeviceCapability::Keyboard),
@@ -60,6 +79,7 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
         }
         InputEvent::DeviceRemoved { device } => {
             let id = device.sysname();
+            s.input_caps.remove(id);
             for press in d.remove(id) {
                 match press {
                     Press::Key(k) => s.seat_key(k.into(), KeyState::Released, 0),

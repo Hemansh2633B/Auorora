@@ -15,3 +15,5 @@ pub mod native;
 pub mod card;
 
 pub mod snap;
+
+pub mod session_query;

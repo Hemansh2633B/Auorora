@@ -373,6 +373,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         sidebar.append(&item);
         pages.insert(title, page);
     }
+    devices::input(&pages["Mouse"]);
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);

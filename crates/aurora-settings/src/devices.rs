@@ -187,3 +187,52 @@ pub fn audio(page: &gtk::Box) -> aurora_system_services::audio::Mixer {
         }
     })
 }
+
+/// Query only while this page is mapped. No device nodes, elevated helper,
+/// session subscription or durable input identifiers in the settings client.
+pub fn input(page: &gtk::Box) {
+    let label = gtk::Label::builder()
+        .wrap(true)
+        .xalign(0.)
+        .label("Native devices: checking…")
+        .build();
+    page.prepend(&label);
+    page.append(&gtk::Label::new(Some("Haptic control: NOT AVAILABLE")));
+    let busy = Rc::new(std::cell::Cell::new(false));
+    let weak = label.downgrade();
+    let update = Rc::new(move || {
+        let Some(label) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if label.is_mapped() && !busy.replace(true) {
+            let weak = label.downgrade();
+            let busy = busy.clone();
+            glib::spawn_future_local(async move {
+                let text = gtk::gio::spawn_blocking(|| {
+                    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+                    let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+                    aurora_core::session_query::query(
+                        std::path::Path::new(&dir),
+                        &display,
+                        aurora_core::session_query::Request::Input,
+                    )
+                    .ok()
+                })
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "Native devices: NOT AVAILABLE".into());
+                busy.set(false);
+                if let Some(label) = weak.upgrade() {
+                    label.set_text(&text);
+                }
+            });
+        }
+        glib::ControlFlow::Continue
+    });
+    let immediate = update.clone();
+    label.connect_map(move |_| {
+        let _ = immediate();
+    });
+    glib::timeout_add_seconds_local(4, move || update());
+}
