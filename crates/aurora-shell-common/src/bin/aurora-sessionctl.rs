@@ -8,13 +8,17 @@ fn command() -> io::Result<()> {
             ["autostart", "begin-login"] => return session::begin_login(),
             ["autostart", "supervise"] => return session::run(),
             ["autostart", "list" | "validate"] => serde_json::to_value(discover()?)?,
-            ["autostart", "inspect", id] => serde_json::to_value(
-                discover()?
-                    .into_iter()
-                    .find(|e| e.id == *id)
-                    .ok_or_else(|| io::Error::other("unknown ID"))?,
-            )?,
-            ["autostart","skip",id]=>{session::skip_pending(id)?;serde_json::json!({"skipped_by_aurora_this_login":true})},
+            ["autostart", "inspect", id] => {
+                let entry = discover()?.into_iter().find(|e| e.id == *id).ok_or_else(|| io::Error::other("unknown ID"))?;
+                let mut value=serde_json::to_value(entry)?;
+                let current=session::Report::read().ok().and_then(|mut rep|rep.entries.remove(*id));
+                value["this_login"] = serde_json::to_value(current)?;
+                value
+            }
+            ["autostart", "skip", id] => {
+                session::skip_pending(id)?;
+                serde_json::json!({"skipped_by_aurora_this_login": true})
+            }
             ["autostart", "add-installed", id] => {
                 aurora_shell_common::autostart::add_installed(id)?;
                 serde_json::json!({"saved":true})

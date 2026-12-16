@@ -214,6 +214,9 @@ impl Entry {
             .unwrap_or_default();
         self.icon = get("Icon").map(|s| s.to_string()).unwrap_or_default();
         self.dbus = get("DBusActivatable").as_deref() == Some("true");
+        if get("Hidden").as_deref() == Some("true") {
+            return Err("hidden");
+        }
         self.phase = match get("X-KDE-autostart-phase").as_deref() {
             None | Some("2" | "Applications") => 2,
             Some("0" | "BaseDesktop") => 0,
