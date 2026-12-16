@@ -38,6 +38,7 @@ pub(super) struct Apps {
     pub(super) offer: Offer,
     updates: Receiver<()>,
     caller: String,
+    content_type: String,
     parent: String,
     last: String,
     modal: bool,
@@ -69,7 +70,13 @@ impl Apps {
             .transpose()
             .ok()?
             .unwrap_or(true);
-        for k in ["content_type", "uri", "filename", "activation_token"] {
+        let content_type = options
+            .remove("content_type")
+            .map(String::try_from)
+            .transpose()
+            .ok()?
+            .unwrap_or_default();
+        for k in ["uri", "filename", "activation_token"] {
             if let Some(v) = options.remove(k) {
                 String::try_from(v).ok()?;
             }
@@ -88,6 +95,11 @@ impl Apps {
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(180)
+                .collect(),
+            content_type: content_type
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(120)
                 .collect(),
             parent: parent.into(),
             last,
@@ -112,9 +124,21 @@ impl Apps {
         dialog.content_area().append(&gtk::Label::new(Some(&format!(
             "{caller} requests an application to open a resource"
         ))));
+        if !self.content_type.is_empty() {
+            dialog.content_area().append(&gtk::Label::new(Some(&format!(
+                "Resource type: {}",
+                self.content_type
+            ))));
+        }
         let list = gtk::ComboBoxText::new();
+        let weak = dialog.downgrade();
+        list.connect_changed(move |combo| {
+            if let Some(d) = weak.upgrade() {
+                d.set_response_sensitive(gtk::ResponseType::Accept, combo.active_id().is_some());
+            }
+        });
         dialog.content_area().append(&list);
-        let fill = || {
+        let fill = |initial: bool| {
             let active = list.active_id();
             list.remove_all();
             let mut seen = HashSet::new();
@@ -131,13 +155,14 @@ impl Apps {
                 }
             }
             if !active.is_some_and(|id| list.set_active_id(Some(&id)))
+                && initial
                 && !list.set_active_id(Some(&self.last))
             {
                 list.set_active(Some(0));
             }
             dialog.set_response_sensitive(gtk::ResponseType::Accept, list.active_id().is_some());
         };
-        fill();
+        fill(true);
         if !self.parent.is_empty() {
             gtk::prelude::WidgetExt::realize(&dialog);
             if !dialog
@@ -151,7 +176,7 @@ impl Apps {
         }
         let update = async {
             while self.updates.recv().await.is_ok() {
-                fill();
+                fill(false);
             }
             gtk::ResponseType::Cancel
         };
@@ -242,5 +267,23 @@ impl AppBackend {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn updated_offers_revoke_removed_ids_and_coalesce_notifications() {
+        let apps = Apps::parse("caller", "", vec!["org.example.A".into()], Options::new()).unwrap();
+        assert!(apps.offer.contains("org.example.A"));
+        assert!(apps.offer.replace(vec!["org.example.B".into()]));
+        assert!(!apps.offer.contains("org.example.A"));
+        assert!(!apps.offer.replace(vec!["../C".into()]));
+        assert!(apps.offer.contains("org.example.B"));
+        assert!(apps.offer.replace(vec![]));
+        assert!(!apps.offer.contains("org.example.B"));
+        assert!(apps.updates.try_recv().is_ok());
+        assert!(apps.updates.try_recv().is_err());
     }
 }
