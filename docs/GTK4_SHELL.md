@@ -8,7 +8,7 @@ There is one background window and one GTK top-layer panel for each matched pair
 
 [Qualification](SHELL_ACCESSIBILITY_TESTING.md). Do not remove the fallback based on a screenshot: protocol reconnects, panel lifecycle, installed launch actions, hotplug, accessible focus and high-contrast/large-text still require independent checks.
 
-`Super+F10` (`focus_panel` in keybindings) explicitly requests panel keyboard navigation on the selected output. Tab moves among GTK controls; Escape releases the request. Outside this mode the panel uses `KeyboardMode::None`. `Super+D` can enter the launcher directly without first focusing a panel.
+`Super+F10` (`focus_panel` in keybindings) explicitly requests panel keyboard navigation on the selected output. F6 / Shift+F6 wraps to the next / previous panel on that output, in profile order. Tab moves among its GTK controls; Escape releases the request. Outside this mode the panel uses `KeyboardMode::None`. `Super+D` can enter the launcher directly without first focusing a panel.
 
 Both clients now consume the same bounded `aurora-status` feed when available (NetworkManager, battery and volume summaries). The GTK shell uses GIO connectivity when the optional helper provides no data. Neither client opens input or display devices.
 

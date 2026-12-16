@@ -45,7 +45,7 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
             w, h, x, y, ww, wh, wx, wy = map(int, (w, h, x, y, ww, wh, wx, wy))
             top = h - wh
             side = w - ww
-            if conn == "aurora-0":
+            if conn == "aurora-1":
                 if (
                     top < 40
                     or wy != top
@@ -70,6 +70,14 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
                     rects.append((x + ww, y + wy, side, wh))
             elif (ww, wh, wx, wy) != (w, h, 0, 0):
                 return None
+        if heads == 1:
+            # The assigned connector was withdrawn: no top role, not even an
+            # unsubmitted remnant, may survive or transfer to the primary.
+            return (
+                rows[0][1] == "aurora-0"
+                and not re.search(r"^layer=\S+ output=\d+ kind=Top ", text, re.M)
+                and " panel_keyboard=0 " in text
+            )
         return rects or None
 
     pid = wait(owner, "shell owner")
@@ -90,7 +98,14 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
     frame.save(out / f"{name}-{count}-panels.png")
     # The first panel contains just the launcher. Hit it in physical canvas coordinates.
     sp.run(
-        ["xdotool", "mousemove", str(host[0] + 25), str(host[1] + 20), "click", "1"],
+        [
+            "xdotool",
+            "mousemove",
+            str(host[0] + rects[0][0] + 25),
+            str(host[1] + rects[0][1] + 20),
+            "click",
+            "1",
+        ],
         check=True,
         timeout=4,
     )
@@ -110,10 +125,43 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
     )
     key("Escape")
     wait(lambda: " chooser_output=0" in info(), "keyboard dismissal")
+    if name == "aurora-gtk-shell" and count == 2:
+
+        def focused_panel(anchors):
+            text = info()
+            row = re.search(r"^output=(\d+) aurora-1 ", text, re.M)
+            focused = [
+                line
+                for line in text.splitlines()
+                if line.startswith("layer=panel ") and "keyboard=Exclusive" in line
+            ]
+            return (
+                row
+                and len(focused) == 1
+                and f"output={row[1]} " in focused[0]
+                and f"anchors={anchors} " in focused[0]
+                and "focused=true" in focused[0]
+            )
+
+        key("Super_L+F10")
+        wait(lambda: focused_panel(13), "top panel owns keyboard")
+        key("F6")
+        wait(lambda: focused_panel(11), "clock rail owns keyboard")
+        key("shift+F6")
+        wait(lambda: focused_panel(13), "reverse traversal to launcher")
+        key("Escape")
+        wait(
+            lambda: (
+                " panel_keyboard=0 " in info()
+                and not re.search(r"^layer=panel .*focused=true$", info(), re.M)
+            ),
+            "release all panel focus",
+        )
     key("Super_L+Shift_L+o")
     wait(lambda: areas(1), "output withdrawn")
     key("Super_L+Shift_L+o")
-    wait(areas, "output reannounced")
+    rects = wait(areas, "assigned panels returned to reannounced connector")
+    wait(rendered, "both assigned panel views rendered after reconnect")
     os.kill(pid, signal.SIGKILL)
     pid = wait(lambda: n if (n := owner()) and n != pid else None, "replacement shell")
     wait(areas, "no stale/duplicate panel after shell crash")

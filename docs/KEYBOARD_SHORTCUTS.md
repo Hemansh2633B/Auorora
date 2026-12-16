@@ -1,6 +1,6 @@
 # Function keys and shortcuts
 
-F1 through F24 are ordinary keys. With the default profile, F10 belongs to the application and **Super+F10** focuses the panel in the GTK session. A laptop's printed F10 legend is not the event: in action-key mode the same position may send a speaker key instead. See [laptop keys](LAPTOP_FUNCTION_KEYS.md).
+F1 through F24 are ordinary keys. With the default profile, F10 belongs to the application and **Super+F10** focuses the panel in the GTK session. While navigating the panel, **F6 / Shift+F6** switches panels on that output; Tab traverses widgets and Escape releases focus. Outside panel navigation, F6 is not reserved. A laptop's printed F10 legend is not the event: in action-key mode the same position may send a speaker key instead. See [laptop keys](LAPTOP_FUNCTION_KEYS.md).
 
 In **Settings → Keyboard**, choose **Record shortcut…**, focus the dialog and wait for **Ready**. Press the key and modifiers, review the detected chord, then choose **Use shortcut**. Cancel leaves the field alone. **Reset shortcut** restores that action's default. Save validates the entire profile; a duplicate chord must be cleared or reassigned before saving. Start a new session to use the saved bindings. Recording doesn't execute the action and isn't a background keyboard listener.
 

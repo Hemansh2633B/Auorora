@@ -134,7 +134,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             config.write_text(text)
         command.extend(["--config", str(config)])
     if args.panel_count:
-        text = Path("examples/panels.toml").read_text()
+        text = (
+            Path("examples/panels.toml")
+            .read_text()
+            .replace('output = "aurora-0"', 'output = "aurora-1"')
+        )
         if args.panel_count == 1:
             text = text.rsplit("[[shell.panels]]", 1)[0]
         config = root / "panels.toml"

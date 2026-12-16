@@ -4,7 +4,7 @@ mod desktop;
 mod tray;
 use aurora_core::{
     config::Config,
-    panels::{Kind as WidgetKind, Panel, Style},
+    panels::{Kind as WidgetKind, Panel, PanelId, Style},
 };
 use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -109,6 +109,7 @@ struct Head {
     bg: gtk::Window,
     backdrop: gtk::Overlay,
     panels: Vec<PanelView>,
+    keyboard_panel: Option<PanelId>,
 }
 struct PanelView {
     spec: Panel,
@@ -188,6 +189,7 @@ impl Shell {
             bg,
             backdrop,
             panels,
+            keyboard_panel: None,
         }
     }
     fn update_layout(self: &Rc<Self>, cfg: aurora_core::config::ShellConfig) {
@@ -429,7 +431,10 @@ impl Shell {
                     calendar.upcast_ref()
                 }
             };
-            if first.is_none() && (explicit || widget.kind != WidgetKind::Network) {
+            if first.is_none()
+                && item.is_sensitive()
+                && (explicit || !matches!(widget.kind, WidgetKind::Tasks | WidgetKind::Network))
+            {
                 first = Some(item.clone());
             }
             if explicit {
@@ -439,15 +444,32 @@ impl Shell {
         }
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                if let Some(s) = weak.upgrade() {
-                    s.send("3 dismiss-panel")
-                }
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let source = spec.id.clone();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let Some(shell) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            if key == gdk::Key::F6
+                && (mods & !(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK))
+                    .is_empty()
+                && shell.cycle_panel(id, &source, mods.contains(gdk::ModifierType::SHIFT_MASK))
+            {
+                return glib::Propagation::Stop;
             }
+            glib::Propagation::Proceed
+        });
+        // Let a popover consume Escape before relinquishing panel navigation.
+        let dismiss = gtk::EventControllerKey::new();
+        let weak = Rc::downgrade(self);
+        dismiss.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                if let Some(shell) = weak.upgrade() {
+                    shell.send("3 dismiss-panel");
+                }
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
         });
         let listening = Rc::new(std::cell::Cell::new(false));
         let requested = listening.clone();
@@ -459,6 +481,7 @@ impl Shell {
                 }
             }
         });
+        panel.add_controller(dismiss);
         panel.add_controller(keys);
         panel.present();
         PanelView {
@@ -476,6 +499,31 @@ impl Shell {
             clock,
             network,
         }
+    }
+    // The compositor grants navigation on one output. Only the shell knows
+    // the profile order and stable panel IDs; no new compositor command needed.
+    fn cycle_panel(self: &Rc<Self>, output: u64, source: &PanelId, reverse: bool) -> bool {
+        if self.state.borrow().panel_keyboard != Some(output) {
+            return false;
+        }
+        {
+            let mut heads = self.heads.borrow_mut();
+            let Some(h) = heads.get_mut(&output) else {
+                return false;
+            };
+            let Some(i) = h
+                .panels
+                .iter()
+                .position(|v| &v.spec.id == source && v.listening.get())
+            else {
+                return false;
+            };
+            let n = h.panels.len();
+            let next = (i + if reverse { n - 1 } else { 1 }) % n;
+            h.keyboard_panel = Some(h.panels[next].spec.id.clone());
+        }
+        self.sync(false);
+        true
     }
     fn network(&self) {
         let service = self.service_status.borrow();
@@ -531,8 +579,21 @@ impl Shell {
                 );
                 self.head(mon, id)
             });
-            for (index, h) in h.panels.iter_mut().enumerate() {
-                let focus = index == 0 && state.panel_keyboard == Some(id);
+            if state.panel_keyboard != Some(id) {
+                h.keyboard_panel = None;
+            } else if !h
+                .panels
+                .iter()
+                .any(|p| Some(&p.spec.id) == h.keyboard_panel.as_ref())
+            {
+                h.keyboard_panel = h.panels.first().map(|p| p.spec.id.clone());
+                if h.keyboard_panel.is_none() {
+                    self.send("3 dismiss-panel");
+                }
+            }
+            let selected = h.keyboard_panel.as_ref();
+            for h in &mut h.panels {
+                let focus = selected == Some(&h.spec.id);
                 if h.listening.replace(focus) != focus {
                     eprintln!(
                         "GTK panel keyboard mode {} for output {id}",
