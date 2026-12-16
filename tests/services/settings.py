@@ -73,6 +73,18 @@ call('Reset', '(s)', rev)
 rejected('RestoreBackup', '(s)', call('Read')[0])
 assert path.with_suffix('.toml.bak').read_bytes() == b'!corrupt\xff'
 assert call('Read')[2]
+# Explicit v2 write, stale edit, invalid widget, restore the previous bytes.
+previous = path.read_bytes()
+rev = call('Read')[0]
+panel_text = "schema_version=2\n[[shell.panels]]\nid='side'\nedge='right'\nwidgets=[{id='time',kind='clock',hour12=true}]\n"
+call('Apply', '(ss)', rev, panel_text)
+assert path.read_text() == panel_text and path.with_suffix('.toml.bak').read_bytes() == previous
+rejected('Apply','(ss)',rev,panel_text)
+revision = call('Read')[0]
+rejected('Apply','(ss)',revision,panel_text.replace("'clock'","'unknown'"))
+assert path.read_text() == panel_text
+call('RestoreBackup','(s)',revision)
+assert path.read_bytes() == previous
 # Latency includes validation/worker dispatch. No profile contents in measurements.
 latencies = []
 for _ in range(100):

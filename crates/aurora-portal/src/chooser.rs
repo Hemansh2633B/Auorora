@@ -188,12 +188,29 @@ impl Spec {
     ) -> Reply {
         // Close/owner loss can arrive after admission but before this GTK task
         // first runs. A cancelled request must never flash a fresh chooser.
-        if cancel.try_recv().is_ok() {
+        if !matches!(cancel.try_recv(), Err(async_channel::TryRecvError::Empty)) {
             return (1, Options::new());
         }
         let Some((dialog, filters)) = self.dialog() else {
             return super::reject();
         };
+        // The cancel gesture belongs to this dialog, not to the focused file
+        // list or an editable path. Use the same response as the Cancel button;
+        // the owning request remains solely responsible for sending its reply.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let chooser = dialog.downgrade();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            if key == gtk::gdk::Key::Escape && mods.is_empty() {
+                if let Some(d) = chooser.upgrade() {
+                    d.response(gtk::ResponseType::Cancel);
+                }
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(keys);
         let outcome = gtk::glib::future_with_timeout(
             timeout,
             futures_lite::future::or(
@@ -247,6 +264,16 @@ mod tests {
         let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
         let (tx, rx) = async_channel::bounded(1);
         tx.try_send(()).unwrap();
+        let (code, fields) =
+            futures_lite::future::block_on(spec.show(rx, std::time::Duration::ZERO));
+        assert_eq!(code, 1);
+        assert!(fields.is_empty());
+    }
+    #[test]
+    fn missing_request_owner_never_maps() {
+        let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
+        let (tx, rx) = async_channel::bounded(1);
+        drop(tx);
         let (code, fields) =
             futures_lite::future::block_on(spec.show(rx, std::time::Duration::ZERO));
         assert_eq!(code, 1);
