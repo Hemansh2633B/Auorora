@@ -58,6 +58,29 @@ try:
                                                          'Profile changed. Reload before editing.')), 'external change warning')
     click('Reload profile')
     wait(lambda:height() and height().queryValue().currentValue==38,'explicit reload')
+    if sys.argv[1].endswith('/debug/aurora-settings'):
+        # A second invocation must navigate the existing window, not create
+        # another writer. Structural edits stay local until explicitly saved.
+        import tomllib
+        subprocess.run([sys.argv[1], 'Panels'], check=True, timeout=4)
+        rev, text, _ = call('Read')
+        for count, label in enumerate(('Add panel','Add empty panel','Add floating dock'), 2):
+            click(label)
+            wait(lambda:node(f'Panels in draft: {count}',pyatspi.ROLE_LABEL), f'draft after {label}')
+        assert call('Read')[:2] == (rev, text)
+        click('Save for next login')
+        def migrated():
+            new_rev, new_text, valid = call('Read')
+            if rev == new_rev: return False
+            assert valid and '# keep this comment' in new_text
+            doc = tomllib.loads(new_text)
+            assert doc['schema_version'] == 2
+            main, extra, empty, dock = doc['shell']['panels']
+            assert empty['widgets'] == [] and dock['inset'] == 12 and dock['visibility'] == 'overlay'
+            assert len({p['id'] for p in (main, extra, empty, dock)}) == 4
+            assert main['thickness'] == 38 and extra['edge'] == 'bottom'
+            return True
+        wait(migrated, 'saved distinct panel presets via accessible actions')
 finally:
     child.terminate();child.wait(timeout=5)
 print('AT-SPI revision-aware Settings profile contract passed')

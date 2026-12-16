@@ -401,6 +401,12 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Keyboard",
+        "Minimize or restore all on workspace",
+        "keybindings.bindings.minimize_all",
+        Text(""),
+    ),
+    Field(
+        "Keyboard",
         "Minimize window",
         "keybindings.bindings.minimize",
         Text("mod+h"),
@@ -520,6 +526,13 @@ impl Input {
         }
     }
     pub fn put(&self, doc: &DocumentMut) {
+        let legacy = doc.get("shell").and_then(|s| s.get("panels")).is_none();
+        match (&self.control, self.spec.2) {
+            (Control::Int(w), "shell.panel_height") => w.set_sensitive(legacy),
+            (Control::Choice(w), "shell.panel_edge") => w.set_sensitive(legacy),
+            _ => (),
+        }
+
         let v = self
             .spec
             .2

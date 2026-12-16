@@ -23,13 +23,17 @@ def run(stack, work, binary, runtime, start, until, quiet):
     env.update(XDG_DATA_HOME=str(appdir.parent), XDG_DATA_DIRS=str(work / "no-apps"))
     marker = work / "launched"
     marker.unlink(missing_ok=True)
+    probe = work / "startup-recipient"
+    probe.write_text("#!/usr/bin/python3\nimport os,sys\nfrom pathlib import Path\nif os.environ.get('XDG_ACTIVATION_TOKEN'): Path(sys.argv[1]).touch()\n")
+    probe.chmod(0o700)
+    env.pop("XDG_ACTIVATION_TOKEN", None)
     for id, name, cmd in [
         ("a", "Test Amber", "/usr/bin/false"),
-        ("b", "Test Blue", f"/usr/bin/touch {marker}"),
+        ("b", "Test Blue", f"{probe} {marker}"),
         ("c", "Test Invalid", f"/usr/bin/touch {marker}-bad %Z"),
     ]:
         (appdir / f"{id}.desktop").write_text(
-            f"[Desktop Entry]\nType=Application\nName={name}\nKeywords=preview;\nExec={cmd}\n"
+            f"[Desktop Entry]\nType=Application\nName={name}\nKeywords=preview;\nStartupNotify=true\nExec={cmd}\n"
         )
     env["AURORA_RESOURCE_TRACE"] = "1"
     tstart = time.monotonic()
@@ -212,7 +216,23 @@ def run(stack, work, binary, runtime, start, until, quiet):
     if dest:
         Path(dest).mkdir(parents=True, exist_ok=True)
         ImageGrab.grab().save(Path(dest) / "launcher.png")
+    # Change installation twice without reopening, typing again or touching
+    # the panel. The selected result paints a tall accent stripe; compare the
+    # result area only (not the search text, cursor, clock or desktop).
+    def result_selected():
+        region = ImageGrab.grab().convert("RGB").crop((726, 330, 729, 405))
+        return any(n >= 90 and color == accent for n, color in region.getcolors(225))
+
     mouse("type", "no-results")
+    wait("initial query has no selected application", lambda: not result_selected())
+    live = appdir / "live.desktop"
+    for _ in range(2):
+        temp = live.with_suffix(".tmp")
+        temp.write_text("[Desktop Entry]\nType=Application\nName=no-results fixture\nExec=/usr/bin/false\n")
+        temp.replace(live)
+        wait("installed result painted without further input", result_selected)
+        live.unlink()
+        wait("uninstalled result erased without further input", lambda: not result_selected())
     mouse("key", "Return")
     assert not marker.exists()
     mouse("key", "Escape")
@@ -344,19 +364,6 @@ def run(stack, work, binary, runtime, start, until, quiet):
     )
     # Unlike the directly launched shell above, the public entry point picks
     # real artwork. Observe the artwork on both outputs, not the fixture RGB.
-    def session_art():
-        frame = ImageGrab.grab().convert("RGB")
-        if not has_panels(frame):
-            return None
-        # Same relative patch on two equal-sized outputs, outside panel/cursor.
-        left = frame.crop((64, 300, 320, 500))
-        right = frame.crop((704, 300, 960, 500))
-        if left.getbbox() and left.getcolors(1) is None and left.tobytes() == right.tobytes():
-            return left.tobytes()
-        return None
-
-    chosen_art = until("session wallpaper on both outputs", session_art, session)
-
     def session_shell():
         children = (
             Path(f"/proc/{session.pid}/task/{session.pid}/children").read_text().split()
@@ -366,6 +373,37 @@ def run(stack, work, binary, runtime, start, until, quiet):
             if comm.exists() and comm.read_text().strip() == "aurora-shell":
                 return int(child)
         return None
+
+    # Keep the pointer off the wallpaper; compare both complete interiors, not
+    # a single patch which can legitimately be all black in bundled artwork.
+    until("session has separate shell child", session_shell, session)
+    mouse("mousemove", 1270, 12)
+    observation = {}
+
+    def session_art():
+        frame = ImageGrab.grab().convert("RGB")
+        left = frame.crop((24, 70, 616, 788))
+        right = frame.crop((664, 70, 1256, 788))
+        pixels = left.tobytes()
+        observation.update(panels=has_panels(frame), nonuniform=left.getcolors(1) is None,
+                           same=pixels == right.tobytes(), panel_samples=[frame.getpixel((x,4)) for x in (3,643)])
+        if observation["panels"] and observation["nonuniform"] and observation["same"]:
+            return pixels
+        return None
+
+    try:
+        chosen_art = until("session wallpaper on both outputs", session_art, session)
+    except TimeoutError as error:
+        # Only expose the public, repo-owned image basename from this fixture.
+        child_pid = session_shell()
+        chosen = 'unknown'
+        if child_pid:
+            for item in Path(f"/proc/{child_pid}/environ").read_bytes().split(b"\0"):
+                if item.startswith(b"AURORA_WALLPAPER="):
+                    image = Path(os.fsdecode(item.partition(b"=")[2]))
+                    if image.resolve().parent == Path('wallpapers').resolve():
+                        chosen = image.name
+        raise AssertionError(f"session artwork {chosen}: {observation}") from error
 
     child = until("session has separate shell child", session_shell, session)
     os.kill(child, signal.SIGTERM)

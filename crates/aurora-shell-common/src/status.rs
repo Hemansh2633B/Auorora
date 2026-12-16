@@ -45,6 +45,12 @@ fn summary(v: [u8; 4]) -> String {
         parts.join(" · ")
     }
 }
+pub fn battery_label(summary: &str) -> &str {
+    summary
+        .split(" · ")
+        .find(|s| s.starts_with("Charging ") || s.starts_with("Bat "))
+        .unwrap_or("Battery unavailable")
+}
 pub fn checkout_helpers() -> bool {
     cfg!(debug_assertions)
         && ["AURORA_NATIVE_CHECKOUT", "AURORA_ISOLATED_PREVIEW"]

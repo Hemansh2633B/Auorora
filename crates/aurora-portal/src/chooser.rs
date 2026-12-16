@@ -4,7 +4,34 @@ use gtk::{gio, prelude::*};
 use std::{ffi::OsString, os::unix::ffi::OsStringExt, path::PathBuf};
 use zbus::zvariant::{OwnedValue, Value};
 type Filter = (String, Vec<(u32, String)>);
-type Dialog = (gtk::FileChooserDialog, Vec<(gtk::FileFilter, Filter)>);
+type Choice = (String, String, Vec<(String, String)>, String);
+type Dialog = (
+    gtk::FileChooserDialog,
+    Vec<(gtk::FileFilter, Filter)>,
+    Vec<Choice>,
+    Option<gtk::CheckButton>,
+);
+fn valid_choices(choices: &[Choice]) -> bool {
+    let valid = |s: &str| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
+    let mut ids = std::collections::HashSet::new();
+    choices.len() <= 16
+        && choices.iter().all(|(id, title, options, initial)| {
+            let mut values = std::collections::HashSet::new();
+            valid(id)
+                && valid(title)
+                && ids.insert(id)
+                && options.len() <= 32
+                && options
+                    .iter()
+                    .all(|(v, text)| valid(v) && valid(text) && values.insert(v))
+                && (initial.is_empty()
+                    || if options.is_empty() {
+                        matches!(initial.as_str(), "true" | "false")
+                    } else {
+                        values.contains(initial)
+                    })
+        })
+}
 fn take<T: TryFrom<OwnedValue>>(map: &mut Options, k: &str) -> Option<Option<T>> {
     map.remove(k).map(T::try_from).transpose().ok()
 }
@@ -39,6 +66,7 @@ pub(crate) struct Spec {
     file: Option<PathBuf>,
     name: Option<String>,
     accept: Option<String>,
+    choices: Vec<Choice>,
     filters: Vec<Filter>,
     current: Option<Filter>,
 }
@@ -73,10 +101,9 @@ impl Spec {
         let filters: Vec<Filter> = take(&mut opts, "filters")?.unwrap_or_default();
         let current: Option<Filter> = take(&mut opts, "current_filter")?;
         let accept = take(&mut opts, "accept_label")?;
-        type Choice = (String, String, Vec<(String, String)>, String);
         let choices: Vec<Choice> = take(&mut opts, "choices")?.unwrap_or_default();
         if !opts.is_empty()
-            || !choices.is_empty()
+            || !valid_choices(&choices)
             || filters.len() > 128
             || filters
                 .iter()
@@ -101,6 +128,7 @@ impl Spec {
             name,
             accept,
             filters,
+            choices,
             current,
         })
     }
@@ -112,19 +140,31 @@ impl Spec {
         } else {
             (gtk::FileChooserAction::Open, "Open file")
         };
+        let accept = self
+            .accept
+            .as_deref()
+            .map(|s| label(s, 80))
+            .filter(|s| !s.is_empty());
         let dialog = gtk::FileChooserDialog::new(
             Some(format!("Aurora — {verb}")),
             None::<&gtk::Window>,
             action,
             &[
                 ("_Cancel", gtk::ResponseType::Cancel),
-                (verb, gtk::ResponseType::Accept),
+                (accept.as_deref().unwrap_or(verb), gtk::ResponseType::Accept),
             ],
         );
         dialog.add_css_class("aurora-chrome");
         dialog.set_default_response(gtk::ResponseType::Accept);
         dialog.set_modal(self.modal);
         dialog.set_select_multiple(self.multiple);
+        // FileChooser frontends may export writable documents when the backend
+        // omits `writable`. Keep this consent separate from app-supplied choices.
+        let edit = (!self.save && !self.app.is_empty()).then(|| {
+            let b = gtk::CheckButton::with_label("Allow this application to edit the selection");
+            dialog.content_area().prepend(&b);
+            b
+        });
         let app = if self.app.is_empty() {
             "Local application"
         } else {
@@ -179,7 +219,17 @@ impl Spec {
                 return None;
             }
         }
-        Some((dialog, filters))
+        for (id, title, options, initial) in &self.choices {
+            let options = options
+                .iter()
+                .map(|(v, n)| (v.as_str(), n.as_str()))
+                .collect::<Vec<_>>();
+            dialog.add_choice(id.as_str(), title.as_str(), &options);
+            if !initial.is_empty() {
+                dialog.set_choice(id, initial);
+            }
+        }
+        Some((dialog, filters, self.choices, edit))
     }
     pub async fn show(
         self,
@@ -188,12 +238,30 @@ impl Spec {
     ) -> Reply {
         // Close/owner loss can arrive after admission but before this GTK task
         // first runs. A cancelled request must never flash a fresh chooser.
-        if cancel.try_recv().is_ok() {
+        if !matches!(cancel.try_recv(), Err(async_channel::TryRecvError::Empty)) {
             return (1, Options::new());
         }
-        let Some((dialog, filters)) = self.dialog() else {
+        let save = self.save;
+        let Some((dialog, filters, choices, edit)) = self.dialog() else {
             return super::reject();
         };
+        // The cancel gesture belongs to this dialog, not to the focused file
+        // list or an editable path. Use the same response as the Cancel button;
+        // the owning request remains solely responsible for sending its reply.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let chooser = dialog.downgrade();
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            if key == gtk::gdk::Key::Escape && mods.is_empty() {
+                if let Some(d) = chooser.upgrade() {
+                    d.response(gtk::ResponseType::Cancel);
+                }
+                gtk::glib::Propagation::Stop
+            } else {
+                gtk::glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(keys);
         let outcome = gtk::glib::future_with_timeout(
             timeout,
             futures_lite::future::or(
@@ -222,6 +290,10 @@ impl Spec {
                     uris.push(f.uri().to_string())
                 }
                 let mut opts = Options::new();
+                opts.insert(
+                    "writable".into(),
+                    (save || edit.as_ref().is_some_and(|b| b.is_active())).into(),
+                );
                 opts.insert("uris".into(), Value::from(uris).try_to_owned().ok()?);
                 if let Some(f) = dialog.filter() {
                     if let Some((_, spec)) = filters.into_iter().find(|(v, _)| *v == f) {
@@ -230,6 +302,21 @@ impl Spec {
                             Value::from(spec).try_to_owned().ok()?,
                         );
                     }
+                }
+                if !choices.is_empty() {
+                    let mut values = Vec::new();
+                    for (id, _, allowed, _) in choices {
+                        let value = dialog.choice(&id)?.to_string();
+                        if !(if allowed.is_empty() {
+                            matches!(value.as_str(), "true" | "false")
+                        } else {
+                            allowed.iter().any(|(v, _)| v == &value)
+                        }) {
+                            return None;
+                        }
+                        values.push((id, value));
+                    }
+                    opts.insert("choices".into(), Value::from(values).try_to_owned().ok()?);
                 }
                 Some(opts)
             })();
@@ -243,10 +330,49 @@ impl Spec {
 mod tests {
     use super::*;
     #[test]
+    fn choices_require_unique_ids_and_declared_initial_values() {
+        fn flag(id: &str, value: &str) -> Choice {
+            (id.into(), "Include extras".into(), vec![], value.into())
+        }
+        let menu = (
+            "mode".into(),
+            "Encoding".into(),
+            vec![("utf8".into(), "Unicode".into())],
+            "utf8".into(),
+        );
+        assert!(valid_choices(&[flag("extra", "false"), menu.clone()]));
+        assert!(!valid_choices(&[
+            flag("extra", "true"),
+            flag("extra", "false")
+        ]));
+        assert!(!valid_choices(&[flag("extra", "on")]));
+        let mut missing = menu.clone();
+        missing.3 = "other".into();
+        assert!(!valid_choices(&[missing]));
+        let mut duplicate = menu;
+        duplicate.2.push(duplicate.2[0].clone());
+        assert!(!valid_choices(&[duplicate]));
+        assert!(!valid_choices(
+            &(0..17)
+                .map(|n| flag(&n.to_string(), "true"))
+                .collect::<Vec<_>>()
+        ));
+    }
+    #[test]
     fn cancellation_before_dispatch_needs_no_display() {
         let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
         let (tx, rx) = async_channel::bounded(1);
         tx.try_send(()).unwrap();
+        let (code, fields) =
+            futures_lite::future::block_on(spec.show(rx, std::time::Duration::ZERO));
+        assert_eq!(code, 1);
+        assert!(fields.is_empty());
+    }
+    #[test]
+    fn missing_request_owner_never_maps() {
+        let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
+        let (tx, rx) = async_channel::bounded(1);
+        drop(tx);
         let (code, fields) =
             futures_lite::future::block_on(spec.show(rx, std::time::Duration::ZERO));
         assert_eq!(code, 1);

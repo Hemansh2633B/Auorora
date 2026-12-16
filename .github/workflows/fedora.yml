@@ -48,21 +48,12 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+      - name: Identify the exact Fedora candidate and lockfile
+        run: python3 scripts/fedora-candidate.py stage /tmp/package-artifact --rpms /tmp/rpms/RPMS
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-fedora-rpm
-          path: |
-            /tmp/rpms/RPMS/*/aurora-desktop-suite-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-session-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
+          path: /tmp/package-artifact/
           if-no-files-found: error
           retention-days: 7
   base-install:
@@ -80,8 +71,10 @@ jobs:
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
-      - name: Collect this run's candidate payload
-        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - name: Verify this checkout and all candidate packages before installation
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
+      - name: Use only the verified top-level RPMs
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - name: Clean base payload, independent app installs and removals
         shell: bash
         run: |
@@ -143,15 +136,17 @@ jobs:
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
-      - name: Collect this run's candidate payload
-        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - name: Verify this checkout and all candidate packages before installation
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
+      - name: Use only the verified top-level RPMs
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - uses: actions/checkout@v4
         with:
-          ref: 0ce4d54b6033aa8a107c205d9688822d450ab32c
+          ref: 6811d7bc0740b614ebe910f905b463eac78b5e16
           path: .previous
       - name: Previous release build requirements
         run: bash .github/scripts/fedora-build-deps.sh
-      - name: Upgrade the merged 0.9 desktop and verify optional removals
+      - name: Upgrade the merged 0.10 desktop and verify optional removals
         shell: bash
         run: |
           trap 'echo "::error::Upgrade transaction failed at line $LINENO: $BASH_COMMAND"' ERR
@@ -165,13 +160,13 @@ jobs:
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.9.0~dev.1'
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.10.0~dev.1'
           export XDG_DATA_HOME=$(mktemp -d)
           mkdir -p "$XDG_DATA_HOME/aurora"
           printf 'installed upgrade fixture\n' > "$XDG_DATA_HOME/aurora/example.txt"
           sha256sum "$XDG_DATA_HOME/aurora/example.txt" >>/tmp/profile.sha256
           dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.10.0~dev.1'
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.11.0~dev.1'
           sha256sum --check /tmp/profile.sha256
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
@@ -210,7 +205,14 @@ jobs:
           path: /tmp/download
           github-token: ${{ github.token }}
           run-id: ${{ inputs.replay_run || github.run_id }}
+      - name: Verify this checkout and all candidate packages before installation
+        if: ${{ !inputs.replay_run }}
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
       - name: Collect this run's candidate payload
+        if: ${{ !inputs.replay_run }}
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
+      - name: Collect historical replay payload (not release evidence)
+        if: ${{ inputs.replay_run }}
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
         env:
@@ -219,7 +221,7 @@ jobs:
         run: |
           dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           if [[ -n $EXPECTED_REVISION ]]; then
-            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.10.0-dev.1 build $EXPECTED_REVISION"
+            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.11.0-dev.1 build $EXPECTED_REVISION"
           fi
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
@@ -234,6 +236,13 @@ jobs:
             detail=$(tail -c 3500 /tmp/preview.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           cat /tmp/preview.log
+      - name: Installed desktop entry activation on a private user bus
+        if: ${{ !inputs.replay_run }}
+        shell: bash
+        run: |
+          install -m644 tests/compat/desktop-launch.py /tmp/desktop-launch.py
+          runuser -u aurora-test -- /usr/bin/python3 /tmp/desktop-launch.py /usr/bin/aurora-shell
+          runuser -u aurora-test -- dbus-run-session -- aurora-compat-info
       - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
         if: ${{ inputs.replay_run && !inputs.full_review }}
         shell: bash

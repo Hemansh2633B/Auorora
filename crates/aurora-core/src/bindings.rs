@@ -36,6 +36,7 @@ pub enum Action {
     Fullscreen,
     Maximize,
     Minimize,
+    MinimizeAll,
     Snap(crate::snap::Snap),
     Close,
     Cancel,
@@ -171,6 +172,7 @@ impl Keybindings {
                 "",
                 Action::Snap(crate::snap::Snap::BottomRight),
             ),
+            ("minimize_all", "", Action::MinimizeAll),
             ("minimize", "mod+h", Action::Minimize),
             ("maximize", "mod+m", Action::Maximize),
             ("close", "ctrl+q", Action::Close),
@@ -194,6 +196,23 @@ impl Keybindings {
         Ok(table)
     }
 }
+/// Desktop-scoped launcher commands. This is deliberately not a generic way
+/// for a shell client to synthesize key presses or invoke privileged hotkeys.
+pub const DESKTOP_ACTIONS: &[(&str, &str, Action)] = &[
+    ("layout", "Cycle workspace layout", Action::Layout),
+    ("back", "Return to previous workspace", Action::Previous),
+    (
+        "populated",
+        "Next workspace with windows",
+        Action::Populated,
+    ),
+    (
+        "minimize_all",
+        "Minimize or restore workspace windows",
+        Action::MinimizeAll,
+    ),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

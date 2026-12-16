@@ -17,6 +17,7 @@ enum Order {
     Name,
     Type,
     Modified,
+    Size,
 }
 pub(super) struct Desktop {
     pub widget: gtk::Overlay,
@@ -32,6 +33,7 @@ pub(super) struct Desktop {
     hidden: Cell<bool>,
     page: Cell<usize>,
     order: Cell<Order>,
+    filter: Cell<&'static str>,
     output: RefCell<String>,
     saved: RefCell<Vec<PathBuf>>,
     layout_busy: Cell<bool>,
@@ -80,6 +82,7 @@ impl Desktop {
             hidden: Cell::new(false),
             page: Cell::new(0),
             order: Cell::new(Order::Name),
+            filter: Cell::new("All items"),
             output: Default::default(),
             saved: Default::default(),
             layout_busy: Default::default(),
@@ -141,6 +144,10 @@ impl Desktop {
                 ("name", "Sort by name"),
                 ("type", "Sort by type"),
                 ("modified", "Sort by modification time"),
+                ("file-size", "Sort by file size"),
+                ("all-items", "Show all item types"),
+                ("folders", "Show folders only"),
+                ("images", "Show images only"),
                 ("size", "Change icon size"),
                 ("prev", "Previous page"),
                 ("next", "Next page"),
@@ -247,6 +254,15 @@ impl Desktop {
             "saved" => self.order.set(Order::Saved),
             "name" => self.order.set(Order::Name),
             "type" => self.order.set(Order::Type),
+            "file-size" => self.order.set(Order::Size),
+            "all-items" | "folders" | "images" => {
+                self.filter.set(match name {
+                    "folders" => "Folders",
+                    "images" => "Images",
+                    _ => "All items",
+                });
+                self.page.set(0);
+            }
             "modified" => self.order.set(Order::Modified),
             _ => return,
         }
@@ -348,6 +364,11 @@ impl Desktop {
         });
     }
     fn reposition(self: &Rc<Self>, info: &gio::FileInfo, forward: bool) {
+        if self.filter.get() != "All items" {
+            self.note
+                .set_text("Show all item types before changing saved icon order");
+            return;
+        }
         if self.layout_busy.get() {
             self.note
                 .set_text("Wait for the icon arrangement to finish saving or loading");
@@ -403,6 +424,11 @@ impl Desktop {
             .borrow()
             .iter()
             .filter(|i| self.hidden.get() || !i.is_hidden())
+            .filter(|i| match self.filter.get() {
+                "Folders" => i.file_type() == gio::FileType::Directory,
+                "Images" => i.content_type().is_some_and(|v| v.starts_with("image/")),
+                _ => true,
+            })
             .cloned()
             .collect();
         let saved = self.saved.borrow();
@@ -420,6 +446,8 @@ impl Desktop {
                 },
                 if matches!(self.order.get(), Order::Modified) {
                     u64::MAX - i.attribute_uint64("time::modified")
+                } else if matches!(self.order.get(), Order::Size) {
+                    u64::MAX - i.size().max(0) as u64
                 } else {
                     0
                 },
@@ -502,10 +530,11 @@ impl Desktop {
             );
         }
         self.note.set_text(&if items.is_empty() {
-            String::new()
+            format!("{} · no matching items", self.filter.get())
         } else {
             format!(
-                "{} items · page {} of {}{}",
+                "{} · {} items · page {} of {}{}",
+                self.filter.get(),
                 items.len(),
                 page + 1,
                 items.len().div_ceil(PAGE),

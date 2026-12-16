@@ -50,7 +50,34 @@ jobs:
       - id: build
         name: Build the suite and compositor
         run: cargo build --workspace --no-default-features --locked
+      - name: Configured panel pixels, input, work areas and restart (both shells)
+        if: matrix.seconds == 0 && success()
+        run: |
+          for shell in 0 1; do for count in 1 2; do
+            if ! AURORA_GTK_SHELL=$shell xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --panel-count "$count" --output "$RUNNER_TEMP/suite/panels" >/tmp/panels 2>&1; then
+              tail -c 3600 /tmp/panels | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+            fi
+            grep '^::notice::Panel observation' /tmp/panels
+          done; done
+      - name: Live layout migration and work-area release on both shells
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: |
+          for shell in 0 1; do
+            if ! AURORA_GTK_SHELL=$shell xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --live-panels --output "$RUNNER_TEMP/suite/panels" >/tmp/live-panels 2>&1; then
+              tail -c 3600 /tmp/live-panels | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+            fi
+            grep '^Live panel transactions' /tmp/live-panels
+          done
+      - name: Source-tree Wayland portal frontend (same four-request driver as RPM)
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: |
+          if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --portal-review --output "$RUNNER_TEMP/suite/portal" >/tmp/source-portal 2>&1; then
+            tail -c 3800 /tmp/source-portal | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          grep '^Frontend OpenFile' /tmp/source-portal
       - name: Exercise applications and capture rendered windows
+        id: applications
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           AURORA_GTK_SHELL: ${{ matrix.gtk_soak && '1' || '0' }}
         run: |
@@ -65,13 +92,13 @@ jobs:
         if: matrix.seconds == 0
         run: /usr/bin/python3 tests/apps/test_review.py
       - name: Publish files visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"
       - name: Publish terminal visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/terminal.png"
       - name: Publish system-monitor visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
       - name: GTK panel, launcher and window chooser via AT-SPI
         id: shell_review

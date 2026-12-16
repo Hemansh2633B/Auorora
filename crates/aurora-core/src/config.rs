@@ -129,6 +129,7 @@ pub struct ShellConfig {
     pub gtk_theme: String,
     pub icon_theme: String,
     pub font_family: String,
+    pub panels: Option<Vec<crate::panels::Panel>>,
     pub panel_edge: PanelEdge,
     pub panel_height: u16,
     pub background: u32,
@@ -175,6 +176,7 @@ impl Default for ShellConfig {
             gtk_theme: String::new(),
             icon_theme: String::new(),
             font_family: "monospace".into(),
+            panels: None,
             panel_edge: PanelEdge::Top,
             panel_height: 36,
             background: 0x0b0d1f,
@@ -277,7 +279,9 @@ impl Config {
                 "desktop directory must be an absolute local path without parent traversal",
             ));
         }
-        if self.schema_version != 1 {
+        if !matches!(self.schema_version, 1 | 2)
+            || (self.schema_version == 1 && self.shell.panels.is_some())
+        {
             return Err(ConfigError::InvalidValue(
                 "unsupported configuration schema",
             ));
@@ -314,6 +318,9 @@ impl Config {
                 .all(|c| c.is_alphanumeric() || " -_".contains(c))
         {
             return Err(ConfigError::InvalidValue("invalid font family"));
+        }
+        if let Some(p) = &self.shell.panels {
+            crate::panels::validate(p)?;
         }
         self.native.validate()?;
         if !(1..=4).contains(&self.outputs.scale)

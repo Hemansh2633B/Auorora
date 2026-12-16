@@ -148,6 +148,91 @@ def scenario(stack, restart):
             assert qt.wait(timeout=5)==0 and b'Qt received close' in trace.read_bytes()
             samples.append(interaction.pss(aurora.pid))
         interaction.record(f'Qt widget launch/close compositor PSS KiB {samples}')
+    if not restart and os.getenv('AURORA_ACTIVATION_PROBE'):
+        env = dict(client, AURORA_ACTIVATION_FILE=str(work/'gesture-token'))
+        dest, dest_log = start(stack, 'activation-dest', [work/'pattern'], env)
+        until('activation destination mapped', lambda: b'frame\n' in dest_log.read_bytes(), dest)
+        src, src_log = start(stack, 'activation-source', [work/'pattern'], env)
+        until('activation origin has input', lambda: b'keyboard enter' in src_log.read_bytes(), src)
+        token = Path(env['AURORA_ACTIVATION_FILE'])
+
+        def completed(proc, log, cmd, message):
+            pos = log.stat().st_size
+            proc.stdin.write(cmd)
+            proc.stdin.flush()
+            until(message.decode(), lambda: message in log.read_bytes()[pos:], proc)
+
+        def real_token():
+            completed(src, src_log, b'T', b'armed activation')
+            pos = src_log.stat().st_size
+            sp.run(['xdotool', 'key', 'a'], check=True, timeout=4)
+            until('real input dispatched token', lambda: b'gesture token delivered' in src_log.read_bytes()[pos:], src)
+
+        def assert_receiver(proc, log):
+            pos = log.stat().st_size
+            sp.run(['xdotool', 'key', 'b'], check=True, timeout=4)
+            until('activation policy routes keyboard input', lambda: b'key 48 1' in log.read_bytes()[pos:], proc)
+
+        import socket as ipc
+        report = runtime / f'{socket.name}.shell.{os.getpid()}'
+        def accepted():
+            with ipc.socket(ipc.AF_UNIX, ipc.SOCK_DGRAM) as query:
+                query.settimeout(2)
+                query.bind(str(report))
+                try:
+                    query.sendto(b'2 info', str(runtime / ('aurora-control-' + socket.name)))
+                    return int(re.search(rb'xdg_activations=(\d+)', query.recv(65536))[1])
+                finally:
+                    report.unlink()
+
+        baseline = accepted()
+        # The protocol returns an opaque string even when issuance was denied.
+        # Test keyboard delivery after a server roundtrip, not string content.
+        completed(src, src_log, b'N', b'gesture token delivered')
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert_receiver(src, src_log)
+        token.unlink()
+        real_token()
+        time.sleep(5.1)  # exceeds the server's five-second grant lifetime
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert_receiver(src, src_log)
+        token.unlink()
+        real_token()
+        before = dest_log.stat().st_size
+        completed(dest, dest_log, b'B', b'activation processed')
+        until('transferred token focused destination', lambda: b'keyboard enter' in dest_log.read_bytes()[before:], dest)
+        # Replay to the original client before sending any fresh input. A new
+        # keypress would invalidate the grant and hide a one-shot policy bug.
+        completed(src, src_log, b'B', b'activation processed')
+        assert_receiver(dest, dest_log)
+        token.unlink()
+        # A toolkit may redeem before first buffer commit. Distinguish startup
+        # correlation from ordinary new-window map focus via the passive count.
+        assert accepted() == baseline + 1
+        pos = src_log.stat().st_size
+        completed(dest, dest_log, b'u', b'unmapped')
+        until('unmap returned keyboard to source', lambda: b'keyboard enter' in src_log.read_bytes()[pos:], src)
+        real_token()
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert accepted() == baseline + 1
+        completed(dest, dest_log, b'm', b'frame\n')
+        until('startup correlated to exact mapped surface', lambda: accepted() == baseline + 2, dest)
+        assert_receiver(dest, dest_log)
+        token.unlink()
+        for p in (src,dest):
+            p.stdin.write(b'q'); p.stdin.flush(); assert p.wait(timeout=5)==0
+    if not restart and os.getenv('AURORA_TEST_KDE'):
+        # A distribution KF application, not another toolkit demo. No X11
+        # fallback or host bus. Exercise a real map and compositor-initiated close.
+        env = dict(client, QT_QPA_PLATFORM='wayland', WAYLAND_DEBUG='client',
+                   HOME=str(work), XDG_CURRENT_DESKTOP='Aurora:X-Aurora')
+        env.pop('DISPLAY', None)
+        proc, trace = start(stack, 'kcalc', ['dbus-run-session', '--', 'kcalc'], env)
+        until('KCalc native frame and app identity', lambda: acknowledged_frame(trace) and
+              re.search(rb'set_app_id\("[^"\n]*kcalc[^"\n]*"\)', trace.read_bytes(), re.I), proc)
+        sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=4)
+        assert proc.wait(timeout=8) == 0 and b'.close()' in trace.read_bytes()
+        interaction.record('packaged KCalc native Wayland frame, identity and close')
     if not restart:
         env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
         probe = Path(__file__).with_name('gtk_selection.py')

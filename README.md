@@ -4,11 +4,11 @@
 
 <p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
 
-# Aurora 0.10 development desktop
+# Aurora 0.11 development desktop
 
 Aurora is an experimental Wayland desktop for Linux. It combines a Rust/Smithay compositor, a replaceable shell, and small graphical applications. You can try the file desktop in a window without switching logins, or install only Files, Terminal or System Monitor on Fedora.
 
-**Release status:** the [0.9 integration](CHANGELOG.md) is merged. The reliability branch is `0.10.0-dev.1` (Fedora `0.10.0~dev.1`). Neither is a stable daily-driver release. [Qualification by revision](docs/QUALIFICATION_0.9.md) distinguishes software checks from physical hardware tests.
+**Development status:** 0.10 is merged; `0.11.0-dev.1` starts the [Rust-native desktop foundation](docs/PLASMA_PARITY_ROADMAP.md). Try [configurable panels](docs/PANEL_SYSTEM.md); consult the [capability matrix](docs/PLASMA_FEATURE_PARITY.md) for gaps. Neither the parity programme nor a green nested run qualifies a production laptop.
 
 | Choose | What runs | What this demonstrates |
 |---|---|---|

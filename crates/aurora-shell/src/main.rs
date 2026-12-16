@@ -1,9 +1,16 @@
 //! Separate SCTK client; no compositor or renderer internals are linked here.
 use aurora_shell_common::apps;
 mod paint;
+mod profile;
+mod startup;
 mod status;
+use smithay_client_toolkit::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 mod wallpaper;
-use aurora_core::config::{Config, ShellConfig};
+mod xstartup;
+use aurora_core::{
+    config::{Config, ShellConfig},
+    panels::{Kind as WidgetKind, Panel, Style},
+};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
     calloop_wayland_source::WaylandSource,
@@ -62,6 +69,7 @@ enum Kind {
     Launcher,
 }
 struct Pane {
+    panel: Option<Panel>,
     role: LayerSurface,
     out: wl_output::WlOutput,
     kind: Kind,
@@ -71,6 +79,9 @@ struct Pane {
     pressed: bool,
 }
 struct Shell {
+    activation: Option<XdgActivationV1>,
+    keyboard_seat: Option<wl_seat::WlSeat>,
+    pending: Option<startup::Pending>,
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
@@ -87,6 +98,7 @@ struct Shell {
     font: Option<ab_glyph::FontArc>,
     wallpaper: Option<gdk_pixbuf::Pixbuf>,
     workspace: u8,
+    spaces: Vec<(u8, String)>,
     tasks: HashMap<u64, String>,
     running_tasks: Vec<(u64, String, String)>,
     task_picker: bool,
@@ -108,7 +120,51 @@ impl Drop for SocketPath {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let config = match args.next() {
+    let flag = args.next();
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--launch-id")) {
+        use gdk_pixbuf::gio;
+        let id = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop ID")?;
+        let files = args
+            .take(257)
+            .map(gio::File::for_commandline_arg)
+            .collect::<Vec<_>>();
+        let sequence = aurora_shell_common::launch::registered(&id)
+            .filter(|app| app.boolean("StartupNotify"))
+            .and_then(|_| xstartup::Sequence::begin());
+        let result = gdk_pixbuf::glib::MainContext::default().block_on(
+            aurora_shell_common::launch::from_worker(
+                &id,
+                &files,
+                sequence.as_ref().map(|s| s.id.as_str()),
+            ),
+        );
+        if let Some(sequence) = sequence {
+            sequence.finish();
+        }
+        result?;
+        return Ok(());
+    }
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--desktop-action")) {
+        let id = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop ID")?;
+        let key = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop action")?;
+        if args.next().is_some() {
+            return Err("unexpected desktop action argument".into());
+        }
+        gdk_pixbuf::glib::MainContext::default()
+            .block_on(aurora_shell_common::launch::desktop_action(&id, &key, None))?;
+        return Ok(());
+    }
+    let live = flag.is_none();
+    let config = match flag {
         Some(flag) if flag == "--config" => {
             Config::read(&PathBuf::from(args.next().ok_or("missing config path")?))?
         }
@@ -129,7 +185,7 @@ fn main() -> Result<()> {
         }
     })?;
     while running.load(Ordering::Relaxed) {
-        if let Err(e) = session(config.shell.clone(), &running, &wake) {
+        if let Err(e) = session(config.shell.clone(), live, &running, &wake) {
             eprintln!("aurora-shell: {e}");
         }
         *wake.lock().unwrap() = None;
@@ -141,6 +197,7 @@ fn main() -> Result<()> {
 }
 fn session(
     settings: ShellConfig,
+    live: bool,
     running: &AtomicBool,
     wake: &Mutex<Option<LoopSignal>>,
 ) -> Result<()> {
@@ -182,8 +239,11 @@ fn session(
         },
     )?;
     let shm = Shm::bind(&globals, &qh)?;
-    let apps = apps::discover_with_icons(&settings.favorites);
+    let apps = apps::discover_with_icons(&settings.favorites, &settings.icon_theme);
     let mut app = Shell {
+        activation: globals.bind(&qh, 1..=1, ()).ok(),
+        keyboard_seat: None,
+        pending: None,
         pool: SlotPool::new(4096, &shm)?,
         shm,
         registry_state: RegistryState::new(&globals),
@@ -200,6 +260,7 @@ fn session(
         wallpaper: wallpaper::load(),
         settings,
         workspace: 1,
+        spaces: Vec::new(),
         tasks: HashMap::new(),
         running_tasks: Vec::new(),
         task_picker: false,
@@ -213,16 +274,48 @@ fn session(
         status: String::new(),
         children: vec![],
     };
+    let profile = if live {
+        profile::Watch::start(ev.get_signal())
+    } else {
+        None
+    };
+    let mut registry_generation = 0;
+    let mut registry_source = None;
     while running.load(Ordering::Relaxed) {
+        if let Some(cfg) = profile.as_ref().and_then(profile::Watch::take) {
+            app.update_layout(cfg, &qh);
+        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if app.minute != now / 60 {
             app.minute = now / 60;
             app.invalidate(Kind::Panel);
         }
         app.sync_launcher(&qh);
+        if let Some((generation, fd)) = apps::changes_since(registry_generation) {
+            if let Some(token) = registry_source.take() {
+                ev.handle().remove(token);
+            }
+            registry_generation = generation;
+            if let Some(fd) = fd {
+                registry_source = Some(ev.handle().insert_source(
+                    Generic::new(fd, Interest::READ, Mode::Level),
+                    |_, _, s| {
+                        s.apps = apps::discover_with_icons(
+                            &s.settings.favorites,
+                            &s.settings.icon_theme,
+                        );
+                        s.selected = 0;
+                        s.invalidate(Kind::Launcher);
+                        s.invalidate(Kind::Panel);
+                        Ok(PostAction::Continue)
+                    },
+                )?);
+            }
+        }
         app.render()?;
         conn.flush()?;
-        ev.dispatch(Some(Duration::from_secs(60 - now % 60)), &mut app)?;
+        let wait = app.launch_wait(Duration::from_secs(60 - now % 60));
+        ev.dispatch(Some(wait), &mut app)?;
         if let Some(e) = conn.backend().last_error() {
             return Err(e.into());
         }
@@ -232,12 +325,66 @@ fn session(
     Ok(())
 }
 impl Shell {
+    fn update_layout(&mut self, cfg: ShellConfig, qh: &QueueHandle<Self>) {
+        if self.settings.favorites != cfg.favorites || self.settings.icon_theme != cfg.icon_theme {
+            self.settings.favorites.clone_from(&cfg.favorites);
+            self.settings.icon_theme.clone_from(&cfg.icon_theme);
+            self.apps = apps::discover_with_icons(&cfg.favorites, &cfg.icon_theme);
+            self.selected = 0;
+            self.invalidate(Kind::Launcher);
+            self.invalidate(Kind::Panel);
+        }
+        let explicit_changed = self.settings.panels.is_some() != cfg.panels.is_some();
+        if !explicit_changed && self.settings.panel_layout() == cfg.panel_layout() {
+            return;
+        }
+        self.settings.panels = cfg.panels;
+        self.settings.panel_edge = cfg.panel_edge;
+        self.settings.panel_height = cfg.panel_height;
+        for out in self.output_state.outputs().collect::<Vec<_>>() {
+            let name = self
+                .output_state
+                .info(&out)
+                .and_then(|i| i.name)
+                .unwrap_or_default();
+            let desired = self.settings.panels_for(&name);
+            // Creation order is also exclusive-zone arrangement order. Preserve
+            // the identical prefix; rebuild the rest, including reorders.
+            let mut kept = 0;
+            let mut changed = explicit_changed;
+            self.panes.retain(|p| {
+                if p.out != out || p.kind != Kind::Panel {
+                    return true;
+                }
+                changed |= p.panel.as_ref() != desired.get(kept);
+                if changed {
+                    false
+                } else {
+                    kept += 1;
+                    true
+                }
+            });
+            for panel in desired.into_iter().skip(kept) {
+                self.create(qh, out.clone(), Kind::Panel, Some(panel));
+            }
+        }
+    }
     fn receive(&mut self, msg: &str) {
         let mut lines = msg.lines();
         let mut f = lines.next().unwrap_or("").split_whitespace();
         let mut tasks = HashMap::new();
         let mut running_tasks = Vec::new();
-        for line in lines.take(32) {
+        let mut spaces = Vec::new();
+        for line in lines.take(64) {
+            if let Some(row) = line.strip_prefix("space\t") {
+                let mut f = row.splitn(3, '\t');
+                if let (Some(id @ 1..=9), Some(name)) =
+                    (f.next().and_then(|s| s.parse::<u8>().ok()), f.next())
+                {
+                    spaces.push((id, name.to_owned()));
+                }
+                continue;
+            }
             if let Some(row) = line.strip_prefix("task\t") {
                 let mut p = row.splitn(3, '\t');
                 if let (Some(id), Some(title), Some(app)) =
@@ -289,6 +436,10 @@ impl Shell {
                 self.outputs.insert(name.into(), id);
             }
         }
+        if self.spaces != spaces {
+            self.spaces = spaces;
+            self.invalidate(Kind::Panel);
+        }
         if self.workspace != ws {
             self.workspace = ws;
             self.invalidate(Kind::Panel);
@@ -305,8 +456,14 @@ impl Shell {
             p.dirty |= p.kind == kind;
         }
     }
-    fn create(&mut self, qh: &QueueHandle<Self>, out: wl_output::WlOutput, kind: Kind) {
-        if self.panes.len() >= 24 {
+    fn create(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        out: wl_output::WlOutput,
+        kind: Kind,
+        panel: Option<Panel>,
+    ) {
+        if self.panes.len() >= 80 {
             return;
         }
         let (l, anchor, size, key, zone) = match kind {
@@ -317,18 +474,19 @@ impl Shell {
                 KeyboardInteractivity::None,
                 -1,
             ),
-            Kind::Panel => (
-                Layer::Top,
-                (if self.settings.panel_edge == aurora_core::config::PanelEdge::Top {
-                    Anchor::TOP
-                } else {
-                    Anchor::BOTTOM
-                }) | Anchor::LEFT
-                    | Anchor::RIGHT,
-                (0, self.settings.panel_height as u32),
-                KeyboardInteractivity::None,
-                self.settings.panel_height as i32,
-            ),
+            Kind::Panel => {
+                let (a, size, zone) = panel
+                    .as_ref()
+                    .expect("panel role needs definition")
+                    .geometry();
+                (
+                    Layer::Top,
+                    Anchor::from_bits_truncate(a),
+                    size,
+                    KeyboardInteractivity::None,
+                    zone,
+                )
+            }
             Kind::Launcher => (
                 Layer::Overlay,
                 Anchor::empty(),
@@ -345,11 +503,16 @@ impl Shell {
             Some(&out),
         );
         role.set_anchor(anchor);
+        if let Some(spec) = &panel {
+            let [top, right, bottom, left] = spec.margins();
+            role.set_margin(top, right, bottom, left);
+        }
         role.set_size(size.0, size.1);
         role.set_exclusive_zone(zone);
         role.set_keyboard_interactivity(key);
         role.commit();
         self.panes.push(Pane {
+            panel,
             role,
             out,
             kind,
@@ -379,13 +542,37 @@ impl Shell {
                     self.query.push('@')
                 }
                 self.selected = 0;
-                self.apps = apps::discover_with_icons(&self.settings.favorites);
-                self.create(qh, out, Kind::Launcher);
+                self.apps =
+                    apps::discover_with_icons(&self.settings.favorites, &self.settings.icon_theme);
+                self.create(qh, out, Kind::Launcher, None);
             }
         }
     }
     fn filtered(&self) -> Vec<usize> {
         let q = self.query.to_lowercase();
+        if q.starts_with('=') {
+            return Vec::new();
+        }
+        if let Some(query) = q.strip_prefix("actions:") {
+            return aurora_core::bindings::DESKTOP_ACTIONS
+                .iter()
+                .enumerate()
+                .filter(|(_, (id, title, _))| {
+                    aurora_core::settings_catalog::matches(title, id, query)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
+        if let Some(query) = q.strip_prefix("settings:") {
+            return aurora_core::settings_catalog::SECTIONS
+                .iter()
+                .enumerate()
+                .filter(|(_, (name, hint))| {
+                    aurora_core::settings_catalog::matches(name, hint, query)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
         if let Some(q) = q.strip_prefix('@') {
             let q = q.trim();
             return self
@@ -401,7 +588,16 @@ impl Shell {
         self.apps
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.search.contains(&q))
+            .filter(|(_, a)| {
+                q.strip_prefix("category:").map_or_else(
+                    || a.search.contains(&q),
+                    |cat| {
+                        a.categories
+                            .iter()
+                            .any(|v| v.eq_ignore_ascii_case(cat.trim()))
+                    },
+                )
+            })
             .map(|(i, _)| i)
             .collect()
     }
@@ -453,6 +649,89 @@ impl Shell {
                         .is_some_and(|p| wallpaper::draw(p, &mut c, self.settings.background))
                     {
                         c.fill(self.settings.background);
+                    }
+                }
+                Kind::Panel if self.settings.panels.is_some() => {
+                    let spec = pane.panel.as_ref().expect("panel");
+                    let vertical = spec.vertical();
+                    c.fill(if spec.style == Style::Accent {
+                        accent
+                    } else {
+                        panel
+                    });
+                    let extent = if vertical { h } else { w };
+                    let n = spec.widgets.len() as i32;
+                    for (i, widget) in spec.widgets.iter().enumerate() {
+                        let start = i as i32 * extent / n;
+                        let end = (i as i32 + 1) * extent / n;
+                        let (x, y, width) = if vertical {
+                            (0, start, w)
+                        } else {
+                            (start, 0, end - start)
+                        };
+                        let caption = match widget.kind {
+                            WidgetKind::Pager => self
+                                .spaces
+                                .iter()
+                                .find(|(id, _)| *id == self.workspace)
+                                .map_or_else(
+                                    || format!("WS {}", self.workspace),
+                                    |(_, name)| format!("WS {name}"),
+                                ),
+                            WidgetKind::Battery => {
+                                aurora_shell_common::status::battery_label(&self.status).into()
+                            }
+                            WidgetKind::Clock => {
+                                let hour = self.minute / 60 % 24;
+                                if widget.hour12 {
+                                    format!(
+                                        "{}:{:02}{}",
+                                        (hour + 11) % 12 + 1,
+                                        self.minute % 60,
+                                        if hour < 12 { "a" } else { "p" }
+                                    )
+                                } else {
+                                    format!("{hour:02}:{:02}", self.minute % 60)
+                                }
+                            }
+                            WidgetKind::Tasks => self
+                                .output_state
+                                .info(&pane.out)
+                                .and_then(|i| i.name)
+                                .and_then(|name| self.outputs.get(&name))
+                                .and_then(|id| self.tasks.get(id))
+                                .cloned()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "Tasks".into()),
+                            WidgetKind::Volume => self
+                                .status
+                                .split(" · ")
+                                .find(|s| s.starts_with("Vol ") || *s == "Muted")
+                                .unwrap_or("Vol —")
+                                .into(),
+                            WidgetKind::Network => self
+                                .status
+                                .split(" · ")
+                                .find(|s| matches!(*s, "Online" | "Connecting" | "Offline"))
+                                .unwrap_or("Net —")
+                                .into(),
+                            WidgetKind::Tray => "Tray: GTK only".into(),
+                            k => k.label().to_owned(),
+                        };
+                        c.text(
+                            x + 2,
+                            if vertical {
+                                y + (end - start - 16) / 2
+                            } else {
+                                (h - 16) / 2
+                            },
+                            14.,
+                            &caption
+                                .chars()
+                                .take((width / 11).max(1) as usize)
+                                .collect::<String>(),
+                            fg,
+                        );
                     }
                 }
                 Kind::Panel => {
@@ -561,13 +840,23 @@ impl Shell {
                             .unwrap_or(if self.query.starts_with('@') {
                                 "Running windows"
                             } else {
-                                "Applications · @ for windows"
+                                "Apps · @ · settings: · actions: · =math"
                             }),
                         fg,
                     );
                     c.tile(16, 47, w - 32, 34, hover);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
-                    if results.is_empty() {
+                    if let Some(expr) = self.query.strip_prefix('=') {
+                        c.text(
+                            24,
+                            105,
+                            16.,
+                            &aurora_shell_common::calculator::answer(expr).unwrap_or_else(|| {
+                                "Enter arithmetic or a compatible conversion".into()
+                            }),
+                            fg,
+                        );
+                    } else if results.is_empty() {
                         c.text(24, 105, 16., "No matches", muted);
                     }
                     let start = self.selected.saturating_sub(4);
@@ -577,17 +866,33 @@ impl Shell {
                             c.tile(16, y, w - 32, 38, hover);
                             c.rect(16, y, 3, 38, accent);
                         }
-                        if self.query.starts_with('@') {
+                        if self.query.to_lowercase().starts_with("actions:") {
+                            let (id, title, _) = aurora_core::bindings::DESKTOP_ACTIONS[idx];
+                            c.text(26, y + 1, 17., title, fg);
+                            c.text(26, y + 20, 13., id, muted);
+                        } else if self.query.to_lowercase().starts_with("settings:") {
+                            let (title, hint) = aurora_core::settings_catalog::SECTIONS[idx];
+                            c.text(26, y + 1, 17., title, fg);
+                            c.text(26, y + 20, 13., hint, muted);
+                        } else if self.query.starts_with('@') {
                             let (id, title, app) = &self.running_tasks[idx];
+                            let x = if let Some(icon) =
+                                apps::identify(&self.apps, app).and_then(|a| a.icon.as_ref())
+                            {
+                                c.pixbuf(icon, 24, y + 4, 32);
+                                68
+                            } else {
+                                26
+                            };
                             c.text(
-                                26,
+                                x,
                                 y + 1,
                                 17.,
                                 if title.is_empty() { app } else { title },
                                 fg,
                             );
                             c.text(
-                                26,
+                                x,
                                 y + 20,
                                 13.,
                                 &format!(
@@ -672,8 +977,15 @@ impl OutputHandler for Shell {
     }
 
     fn new_output(&mut self, _conn: &Connection, qh: &QueueHandle<Self>, out: wl_output::WlOutput) {
-        self.create(qh, out.clone(), Kind::Background);
-        self.create(qh, out, Kind::Panel);
+        self.create(qh, out.clone(), Kind::Background, None);
+        let name = self
+            .output_state
+            .info(&out)
+            .and_then(|i| i.name)
+            .unwrap_or_default();
+        for spec in self.settings.panels_for(&name) {
+            self.create(qh, out.clone(), Kind::Panel, Some(spec));
+        }
     }
 
     fn update_output(
@@ -734,6 +1046,7 @@ impl SeatHandler for Shell {
                 .seat_state
                 .get_keyboard(qh, &seat, None)
                 .expect("Failed to create keyboard");
+            self.keyboard_seat = Some(seat.clone());
             self.keyboard = Some(keyboard);
         }
 
@@ -754,6 +1067,8 @@ impl SeatHandler for Shell {
         capability: Capability,
     ) {
         if capability == Capability::Keyboard && self.keyboard.is_some() {
+            self.keyboard_seat = None;
+            self.pending.take();
             self.keyboard.take().unwrap().release();
         }
 
@@ -789,9 +1104,9 @@ impl KeyboardHandler for Shell {
     fn press_key(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         e: KeyEvent,
     ) {
         if self.launcher == 0 {
@@ -799,7 +1114,10 @@ impl KeyboardHandler for Shell {
         }
         self.error = None;
         match e.keysym {
-            Keysym::Escape => self.send("1 launcher 0".into()),
+            Keysym::Escape => {
+                self.pending.take();
+                self.send("1 launcher 0".into());
+            }
             Keysym::Down => {
                 self.selected = (self.selected + 1).min(self.filtered().len().saturating_sub(1))
             }
@@ -815,7 +1133,33 @@ impl KeyboardHandler for Shell {
                 self.selected = 0;
             }
             Keysym::Return | Keysym::KP_Enter => {
-                if self.query.starts_with('@') {
+                if self.query.to_lowercase().starts_with("actions:") {
+                    if let Some(&idx) = self.filtered().get(self.selected) {
+                        self.send(format!(
+                            "2 action {} {}",
+                            self.launcher,
+                            aurora_core::bindings::DESKTOP_ACTIONS[idx].0
+                        ));
+                    }
+                } else if self.query.to_lowercase().starts_with("settings:") {
+                    if let Some(&idx) = self
+                        .filtered()
+                        .get(self.selected)
+                        .filter(|_| self.children.len() < 64)
+                    {
+                        let name = aurora_core::settings_catalog::SECTIONS[idx].0;
+                        match std::process::Command::new(status::settings_program())
+                            .arg(name)
+                            .spawn()
+                        {
+                            Ok(c) => {
+                                self.children.push(c);
+                                self.send("1 launcher 0".into())
+                            }
+                            Err(_) => self.error = Some("Cannot open Settings".into()),
+                        }
+                    }
+                } else if self.query.starts_with('@') {
                     if let Some(&i) = self.filtered().get(self.selected) {
                         self.send(format!(
                             "2 focus {} {}",
@@ -824,16 +1168,7 @@ impl KeyboardHandler for Shell {
                     }
                 } else if self.children.len() < 64 {
                     if let Some(&i) = self.filtered().get(self.selected) {
-                        match self.apps[i].launch() {
-                            Ok(c) => {
-                                self.children.push(c);
-                                self.send("1 launcher 0".into());
-                            }
-                            Err(e) => {
-                                self.error = Some(format!("Cannot start {}", self.apps[i].name));
-                                eprintln!("cannot start {}: {e}", self.apps[i].name);
-                            }
-                        }
+                        self.request_launch(i, serial, qh);
                     }
                 }
             }
@@ -891,7 +1226,38 @@ impl PointerHandler for Shell {
                 && x >= width - if width >= 800 { 355 } else { 182 }
                 && x < width - 90;
             let start = paint::BRAND + 9 * paint::STEP;
-            let target = if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
+            let target = if self.settings.panels.is_some() {
+                let spec = p.panel.as_ref().expect("panel");
+                let (pos, extent) = if spec.vertical() {
+                    (e.position.1, p.size.1)
+                } else {
+                    (e.position.0, p.size.0)
+                };
+                let index =
+                    ((pos.max(0.) as usize) * spec.widgets.len()) / (extent.max(1) as usize);
+                match spec.widgets.get(index).map(|w| w.kind) {
+                    Some(WidgetKind::Launcher) => 0,
+                    Some(WidgetKind::Tasks) => -2,
+                    Some(WidgetKind::Notifications) => -6,
+                    Some(WidgetKind::Desktop) => -7,
+                    Some(WidgetKind::Volume) => -8,
+                    Some(WidgetKind::Network) => -9,
+                    Some(WidgetKind::Pager) => self
+                        .spaces
+                        .iter()
+                        .find(|(n, _)| *n > self.workspace)
+                        .or_else(|| self.spaces.first())
+                        .map_or(10, |(n, _)| i32::from(*n)),
+                    Some(WidgetKind::Files) => -3,
+                    Some(WidgetKind::Terminal) => -4,
+                    Some(WidgetKind::Monitor) => -5,
+                    Some(WidgetKind::Trash) => -13,
+                    Some(WidgetKind::Clipboard) => -10,
+                    Some(WidgetKind::Battery) => -11,
+                    Some(WidgetKind::MinimizeAll) => -12,
+                    _ => 10,
+                }
+            } else if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
                 -3 - (x - start) / SHORTCUT_WIDTH
             } else if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
                 -2
@@ -915,11 +1281,23 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if let Some(code @ -6..=-3) = hover {
-                        let entry = SHORTCUTS[(-3 - code) as usize].1;
+                    if hover == Some(-12) {
+                        self.send("2 minimize-all".into());
+                    } else if let Some(code @ (-6..=-3 | -10 | -13)) = hover {
+                        let entry = if code == -13 {
+                            "org.aurora.Files.desktop"
+                        } else if code == -10 {
+                            "aurora-clipboard.desktop"
+                        } else {
+                            SHORTCUTS[(-3 - code) as usize].1
+                        };
                         if self.children.len() < 64 {
                             if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
-                                match app.launch() {
+                                match if code == -13 {
+                                    app.open_trash()
+                                } else {
+                                    app.launch()
+                                } {
                                     Ok(c) => self.children.push(c),
                                     Err(e) => eprintln!("Aurora panel: cannot launch {entry}: {e}"),
                                 }
@@ -930,11 +1308,19 @@ impl PointerHandler for Shell {
                             self.task_picker = true;
                             self.send(format!("1 launcher {i}"));
                         }
-                    } else if hover == Some(-1) {
+                    } else if matches!(hover, Some(-1 | -7 | -8 | -9 | -11)) {
                         if self.children.len() < 64 {
-                            if let Ok(child) =
-                                std::process::Command::new(status::settings_program()).spawn()
-                            {
+                            let mut cmd = std::process::Command::new(status::settings_program());
+                            if let Some(section) = match hover {
+                                Some(-7) => Some("Panels"),
+                                Some(-8) => Some("Audio"),
+                                Some(-9) => Some("Network"),
+                                Some(-11) => Some("Power"),
+                                _ => None,
+                            } {
+                                cmd.arg(section);
+                            }
+                            if let Ok(child) = cmd.spawn() {
                                 self.children.push(child);
                             }
                         }

@@ -1,6 +1,8 @@
 use aurora_ui::file_clipboard as clipboard;
 mod listing;
 mod manager;
+mod resources;
+mod trash;
 use aurora_ui::transfer;
 use gtk::{gio, glib, prelude::*};
 use std::{
@@ -99,8 +101,10 @@ async fn enumerate(
 impl View {
     fn go(self: &Rc<Self>, file: gio::File, remember: bool) {
         if !file.is_native() {
-            self.status
-                .set_text("Only local files and locally mounted volumes are supported");
+            if let Some(app) = self.win.upgrade().and_then(|w| w.application()) {
+                resources::open(&app, file, true);
+                self.location.set_text(&self.cwd.borrow().parse_name());
+            }
             return;
         }
         if remember && !self.cwd.borrow().equal(&file) {
@@ -253,6 +257,7 @@ impl View {
                 &[
                     ("copy", "Copy"),
                     ("cut", "Cut"),
+                    ("open-with", "Open With…"),
                     ("rename", "Rename…"),
                     ("trash", "Move to trash…"),
                     ("properties", "Properties"),
@@ -273,6 +278,7 @@ impl View {
                         match action {
                             "copy" => v.cmd("copy"),
                             "cut" => v.cmd("cut"),
+                            "open-with" => v.cmd("open-with"),
                             "rename" => v.cmd("rename"),
                             "trash" => v.cmd("trash"),
                             _ => v.cmd("properties"),
@@ -336,6 +342,14 @@ impl View {
             self.places.append(&b)
         };
         add("Home", gio::File::for_path(glib::home_dir()));
+        let trash = gtk::Button::with_label("Trash");
+        let window = self.win.clone();
+        trash.connect_clicked(move |_| {
+            if let Some(app) = window.upgrade().and_then(|w| w.application()) {
+                trash::open(&app);
+            }
+        });
+        self.places.append(&trash);
         for d in [
             glib::UserDirectory::Documents,
             glib::UserDirectory::Downloads,
@@ -583,6 +597,66 @@ impl View {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            "open-with" => {
+                let Some(item) = sel.first().filter(|i| !i.link && !i.dir) else {
+                    v.status.set_text("Select a regular file");
+                    return;
+                };
+                let candidates = aurora_shell_common::launch::handlers(&item.mime);
+                if candidates.is_empty() {
+                    v.status
+                        .set_text("No registered application handles this type");
+                    return;
+                }
+                let Some(w) = v.win.upgrade() else {
+                    return;
+                };
+                let dialog = gtk::Dialog::builder()
+                    .transient_for(&w)
+                    .destroy_with_parent(true)
+                    .modal(true)
+                    .title("Open With")
+                    .build();
+                let combo = gtk::ComboBoxText::new();
+                for app in &candidates {
+                    combo.append_text(&app.display_name());
+                }
+                combo.set_active(Some(0));
+                dialog.content_area().append(&combo);
+                let remember = gtk::CheckButton::with_label("Set as default for this file type");
+                dialog.content_area().append(&remember);
+                dialog.add_buttons(&[
+                    ("Cancel", gtk::ResponseType::Cancel),
+                    ("Open", gtk::ResponseType::Ok),
+                ]);
+                let item = item.clone();
+                glib::spawn_future_local(async move {
+                    let accepted = dialog.run_future().await == gtk::ResponseType::Ok;
+                    dialog.destroy();
+                    if !accepted {
+                        return;
+                    }
+                    let Some(id) = combo
+                        .active()
+                        .and_then(|n| candidates.get(n as usize))
+                        .and_then(|a| a.id())
+                    else {
+                        return;
+                    };
+                    match aurora_shell_common::launch::open(&id, &[item.file]).await {
+                        Err(e) => v.status.set_text(&e),
+                        Ok(()) if remember.is_active() => {
+                            if !aurora_shell_common::launch::registered(&id)
+                                .is_some_and(|a| a.set_as_default_for_type(&item.mime).is_ok())
+                            {
+                                v.status
+                                    .set_text("Opened file but could not set the default");
+                            }
+                        }
+                        Ok(()) => (),
+                    }
+                });
+            }
             "properties" => {
                 if let Some(i) = sel.first() {
                     v.status.set_text(&format!(
@@ -799,7 +873,7 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     let (w, body, header) = aurora_ui::app_window(app, "Aurora Files");
     let loc = gtk::Entry::builder()
         .hexpand(true)
-        .placeholder_text("Local folder")
+        .placeholder_text("Local folder or provider URI")
         .build();
     body.append(&loc);
     let search = gtk::SearchEntry::new();
@@ -1071,6 +1145,14 @@ fn main() -> glib::ExitCode {
     });
     app.connect_open(|a, files, _| {
         for f in files.iter().take(8) {
+            if f.equal(&gio::File::for_uri("trash:///")) {
+                trash::open(a);
+                continue;
+            }
+            if !f.is_native() {
+                resources::open(a, f.clone(), false);
+                continue;
+            }
             if !reuse(f, &[]) {
                 open_at(a, f.clone(), vec![])
             }

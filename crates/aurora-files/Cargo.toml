@@ -5,6 +5,7 @@ license.workspace=true
 edition.workspace=true
 rust-version.workspace=true
 [dependencies]
+aurora-shell-common={path="../aurora-shell-common"}
 aurora-ui={path="../aurora-ui"}
 gtk={package="gtk4",version="0.9"}
 

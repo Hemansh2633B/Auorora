@@ -112,6 +112,31 @@ impl Control {
                     if sub.peer.as_deref() != Some(peer) {
                         continue;
                     }
+                    if let Some((out, id)) = cmd
+                        .strip_prefix("2 action ")
+                        .and_then(|s| s.split_once(' '))
+                    {
+                        if sub.v2
+                            && out.parse::<u64>().ok().map(OutputId).is_some_and(|o| {
+                                state.launcher == Some(o) && state.topology.get(o).is_ok()
+                            })
+                            && sub.overview.is_none()
+                            && state.switch_direction.is_none()
+                        {
+                            if let Some((_, _, action)) = aurora_core::bindings::DESKTOP_ACTIONS
+                                .iter()
+                                .find(|(key, _, _)| *key == id)
+                            {
+                                state.launcher = None;
+                                state.shortcut(*action, SERIAL_COUNTER.next_serial());
+                            }
+                        }
+                        continue;
+                    }
+                    if cmd == "2 minimize-all" && sub.v2 {
+                        state.shortcut(Action::MinimizeAll, SERIAL_COUNTER.next_serial());
+                        continue;
+                    }
                     if cmd == "3 dismiss-panel" && state.visual_switcher {
                         state.panel_keyboard = None;
                         continue;
@@ -307,10 +332,8 @@ impl Control {
         }
         if sub.v2 {
             use std::fmt::Write;
-            if state.visual_switcher {
-                for (n, name, empty) in state.space_rows() {
-                    let _ = write!(msg, "\nspace\t{n}\t{name}\t{}", u8::from(empty));
-                }
+            for (n, name, empty) in state.space_rows() {
+                let _ = write!(msg, "\nspace\t{n}\t{name}\t{}", u8::from(empty));
             }
             if let Some(out) = state.panel_keyboard {
                 let _ = write!(msg, "\npanel-focus\t{}", out.0);

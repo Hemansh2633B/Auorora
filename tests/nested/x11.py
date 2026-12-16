@@ -18,6 +18,10 @@ def run(stack, work, binary, runtime, start, until):
     assert sp.run(['xdpyinfo'], env=dict(env, XAUTHORITY='/dev/null'), stdout=sp.DEVNULL,
                   stderr=sp.DEVNULL, timeout=3).returncode != 0
     sp.run(['xdotool','search','--onlyvisible','--name','^Smithay$','windowfocus','--sync'], check=True, timeout=3)
+    startup = sp.run([sys.executable, Path(__file__).with_name('x11_startup.py'),
+                      Path(binary).resolve().with_name('aurora-shell')], env=env,
+                     timeout=10, capture_output=True, text=True)
+    assert startup.returncode == 0, 'X11 startup probe: ' + startup.stderr[-1400:]
     probe = Path(__file__).with_name('gtk_selection.py')
     source, output = start(stack, 'x11-owner', [sys.executable, probe, 'owner'], env)
     until('rootless GTK3 X11 window mapped and activated', lambda: 'owner focused' in output.read_text(), source)

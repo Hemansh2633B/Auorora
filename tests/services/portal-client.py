@@ -51,11 +51,11 @@ def wait(message, check):
 wayland = os.environ.get('AURORA_TEST_NESTED_PORTAL') == '1'
 xdotool = '/usr/bin/xdotool'
 
-def accessibles(max_depth=None):
+def accessibles(max_depth=None, subtree=None):
     # Fedora's pyatspi.findAllDescendants recursively iterates a NULL child
     # when GTK destroys a dialog between GetChildCount and GetChildAtIndex.
     # Examine the live tree, not a stale child array; bound work per poll.
-    pending = [(pyatspi.Registry.getDesktop(0), 0)]
+    pending = [(subtree if subtree is not None else pyatspi.Registry.getDesktop(0), 0)]
     visited = 0
     while pending:
         node, depth = pending.pop()
@@ -197,17 +197,46 @@ for cycle in range(2):
         assert all(registered(sibling) and sibling not in responses for sibling in live)
         assert handle not in responses or responses[handle][0] != 0
 assert not duplicates, duplicates
-unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'false')]))
-assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
+# Some frontend versions reject malformed values before allocating a Request.
+# Require that specific protocol error, not just any D-Bus failure.
+try:
+    malformed = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'not-a-boolean')]))
+except GLib.Error as err:
+    assert Gio.DBusError.get_remote_error(err) == 'org.freedesktop.portal.Error.InvalidArgument', err
+else:
+    code, fields = wait('invalid boolean selection rejected', lambda: responses.get(malformed))
+    assert code != 0 and not fields.get('uris') and not fields.get('choices') and not registered(malformed)
 assert not window()
+# These values are individually valid to the frontend. The Aurora backend's
+# independent per-request bound must reject them without presenting a dialog.
+excess = begin(choices=GLib.Variant('a(ssa(ss)s)', [
+    (f'option{i}', 'Option', [], 'false') for i in range(17)]))
+code, fields = wait('backend choice bound', lambda: responses.get(excess))
+assert code != 0 and not fields.get('uris') and not fields.get('choices') and not window() and not registered(excess), (code,fields)
 handle = request()
+if wayland:
+    # STATE_SHOWING is published before the compositor necessarily delivers
+    # wl_keyboard.enter. An XTEST Escape at that point goes to the old client.
+    def chooser_focus():
+        for dialog in window():
+            try:
+                if any(n.getState().contains(pyatspi.STATE_FOCUSED) for n in accessibles(subtree=dialog)):
+                    return True
+            except (LookupError, RuntimeError):
+                pass
+    wait('mapped chooser has keyboard focus before Escape', chooser_focus)
 subprocess.run([xdotool, 'key', 'Escape'], check=True)
-assert wait('user cancelled', lambda: responses.get(handle))[0] == 1
+code, fields = wait('user cancelled', lambda: responses.get(handle))
+assert code == 1 and not fields.get('uris') and handle not in duplicates
+wait('cancelled chooser retired', lambda: not window() and not registered(handle))
 handle = request()
 outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())
 assert handle not in responses or responses[handle][0] == 1  # Never return a grant on Close.
-handle = request()
+rust_choices = '/services/portal/' not in os.environ['AURORA_PORTAL_TEST_BACKEND']
+choices = GLib.Variant('a(ssa(ss)s)', [('extra', 'Include extras', [], 'false'),
+    ('encoding', 'Encoding', [('ascii','ASCII'), ('unicode','Unicode')], 'unicode')])
+handle = request(**({'choices': choices} if rust_choices else {}))
 # Drive keyboard location entry, then the chooser's affirmative action. Do not
 # assume GTK3 and GTK4 export identical screen coordinates for row labels.
 def visible_node(check):
@@ -216,6 +245,19 @@ def visible_node(check):
             if n.getState().contains(pyatspi.STATE_SHOWING) and check(n):return n
         except (RuntimeError, LookupError, NotImplementedError): pass
 wait('file row visible', lambda:visible_node(lambda n:n.name==path.name))
+if rust_choices:
+    check = wait('boolean application choice', lambda:visible_node(lambda n:n.name=='Include extras' and n.getRole()==pyatspi.ROLE_CHECK_BOX))
+    # GTK4 exposes this checkbox's role/state but not an AT-SPI Action.
+    # Exercise actual keyboard navigation in the focused host/Wayland chooser.
+    assert not check.getState().contains(pyatspi.STATE_CHECKED)
+    for _ in range(48):
+        if check.getState().contains(pyatspi.STATE_FOCUSED):
+            break
+        subprocess.run([xdotool, 'key', 'Tab'], check=True, timeout=2)
+        time.sleep(.04)
+    assert check.getState().contains(pyatspi.STATE_FOCUSED), 'choice unreachable using Tab'
+    subprocess.run([xdotool, 'key', 'space'], check=True, timeout=2)
+    wait('choice visibly enabled', lambda:check.getState().contains(pyatspi.STATE_CHECKED))
 subprocess.run([xdotool,'key','ctrl+l'],check=True)
 entry=wait('location entry',lambda:visible_node(lambda n:n.getState().contains(pyatspi.STATE_FOCUSED) and
                                                n.getState().contains(pyatspi.STATE_EDITABLE)))
@@ -223,6 +265,7 @@ assert entry.queryEditableText().setTextContents(str(path))
 subprocess.run([xdotool,'key','Return'],check=True)
 code, values = wait('user-authorized local file', lambda: responses.get(handle))
 assert code == 0 and values.get('uris') == [path.as_uri()], (code, values, path.as_uri())
+if rust_choices: assert dict(values['choices']) == {'extra':'true', 'encoding':'unicode'}
 # Accept the prefilled save name in the synthetic folder. Selection is not a write.
 target = path.with_name('new-file.txt')
 handle = request('SaveFile', 'Save file', current_name=GLib.Variant('s', target.name))
@@ -239,3 +282,25 @@ except GLib.Error as err:
 else:
     raise AssertionError('backend accepted an application as portal frontend')
 print('Frontend OpenFile and SaveFile, user cancel, Request.Close and direct call rejection passed')
+
+if os.environ.get('AURORA_TEST_OPEN_URI') == '1':
+    uri = 'aurora-fixture://sample/resource'
+    marker = Path.home() / 'received-uri'
+    for accept in (False, True):
+        options = {'ask': GLib.Variant('b', True),
+                   'handle_token': GLib.Variant('s', 'app' + str(next(tokens)))}
+        handle, = outward(front, root, 'org.freedesktop.portal.OpenURI', 'OpenURI',
+                          GLib.Variant('(ssa{sv})', ('', uri, options))).unpack()
+        wait('OpenURI application chooser', lambda: window('Open with'))
+        label = 'Open' if accept else 'Cancel'
+        button = wait('application decision', lambda: visible_node(
+            lambda n: n.name == label and n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+            and n.getState().contains(pyatspi.STATE_SENSITIVE)))
+        assert button.queryAction().doAction(0)
+        code, _ = wait('OpenURI response', lambda: responses.get(handle))
+        assert code == (0 if accept else 1), code
+        wait('retired application chooser', lambda: not window('Open with'))
+        if accept:
+            wait('frontend dispatched selected handler', lambda: marker.exists() and marker.read_text().splitlines() == [uri])
+        else:
+            assert not marker.exists()

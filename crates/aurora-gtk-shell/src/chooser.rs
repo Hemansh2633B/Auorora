@@ -2,10 +2,53 @@ use super::*;
 
 #[derive(Clone)]
 enum Action {
-    App(gio::AppInfo),
+    App(gio::AppInfo, Rc<aurora_shell_common::apps::App>),
+    Place(PathBuf),
     Task(u64),
+    Settings(&'static str),
+    Answer(String),
+    Desktop(&'static str),
 }
 
+type Entry = (String, String, Option<gio::Icon>, Action);
+fn application_rows(shell: &Shell, mut catalog: Vec<aurora_shell_common::apps::App>) -> Vec<Entry> {
+    let mut rows = vec![];
+    let favorites = &shell.config.shell.favorites;
+    let pinned: Vec<_> = favorites.split_whitespace().collect();
+
+    catalog.sort_by_key(|a| {
+        (
+            pinned
+                .iter()
+                .position(|id| *id == a.id)
+                .unwrap_or(usize::MAX),
+            shell
+                .recent
+                .borrow()
+                .iter()
+                .position(|id| *id == a.id)
+                .unwrap_or(usize::MAX),
+        )
+    });
+    for entry in catalog {
+        let Some(app) = entry.desktop_info().map(|a| a.upcast::<gio::AppInfo>()) else {
+            continue;
+        };
+        let categories = app
+            .downcast_ref::<gio::DesktopAppInfo>()
+            .and_then(|a| a.categories())
+            .map(|c| c.replace(';', " "))
+            .unwrap_or_default();
+        let detail = format!("{} {}", app.description().unwrap_or_default(), categories);
+        rows.push((
+            app.display_name().to_string(),
+            detail,
+            app.icon(),
+            Action::App(app, Rc::new(entry)),
+        ));
+    }
+    rows
+}
 pub(super) fn chooser(
     shell: &Rc<Shell>,
     mon: &gdk::Monitor,
@@ -37,7 +80,9 @@ pub(super) fn chooser(
     search.update_property(&[gtk::accessible::Property::Label(
         "Search applications and windows",
     )]);
-    search.set_placeholder_text(Some("Search applications or @windows"));
+    search.set_placeholder_text(Some(
+        "Apps, @windows, places:, settings:, actions: or =math",
+    ));
     body.append(&search);
     search.set_visible(!switch);
     let list = gtk::ListBox::new();
@@ -52,6 +97,16 @@ pub(super) fn chooser(
     note.set_wrap(true);
     body.append(&note);
     if !switch {
+        let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let emojis = gtk::MenuButton::builder().label("Copy emoji…").build();
+        let picker = gtk::EmojiChooser::new();
+        let feedback = note.clone();
+        picker.connect_emoji_picked(move |widget, value| {
+            widget.clipboard().set_text(value);
+            feedback.set_text("Emoji copied");
+        });
+        emojis.set_popover(Some(&picker));
+        tools.append(&emojis);
         let button = gtk::Button::with_label("Show all workspaces");
         let peer = Rc::downgrade(shell);
         button.connect_clicked(move |_| {
@@ -59,12 +114,16 @@ pub(super) fn chooser(
                 s.send(&format!("3 overview {output}"));
             }
         });
-        body.append(&button);
+        tools.append(&button);
+        body.append(&tools);
     }
     w.set_child(Some(&body));
     let mut entries = vec![];
+    let catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
     for (id, title, app) in tasks {
-        let icon = gio::DesktopAppInfo::new(&format!("{app}.desktop")).and_then(|a| a.icon());
+        let icon = aurora_shell_common::apps::identify(&catalog, app)
+            .and_then(aurora_shell_common::apps::App::desktop_info)
+            .and_then(|a| a.icon());
         entries.push((
             format!("{title} · {app}"),
             String::new(),
@@ -73,59 +132,147 @@ pub(super) fn chooser(
         ));
     }
     if !switch {
-        let favorites = &shell.config.shell.favorites;
-        let pinned: Vec<_> = favorites.split_whitespace().collect();
-        let mut apps = aurora_shell_common::apps::discover(favorites);
-        apps.sort_by_key(|a| {
-            (
-                pinned
-                    .iter()
-                    .position(|id| *id == a.id)
-                    .unwrap_or(usize::MAX),
-                shell
-                    .recent
-                    .borrow()
-                    .iter()
-                    .position(|id| *id == a.id)
-                    .unwrap_or(usize::MAX),
-            )
-        });
-        for entry in apps {
-            let Some(app) = gio::DesktopAppInfo::from_filename(entry.path())
-                .map(|a| a.upcast::<gio::AppInfo>())
-            else {
-                continue;
-            };
-            let categories = app
-                .downcast_ref::<gio::DesktopAppInfo>()
-                .and_then(|a| a.categories())
-                .map(|c| c.replace(';', " "))
-                .unwrap_or_default();
-            let detail = format!("{} {}", app.description().unwrap_or_default(), categories);
+        if gio::DesktopAppInfo::new("aurora-settings.desktop").is_some() {
+            for &(section, description) in aurora_core::settings_catalog::SECTIONS {
+                entries.push((
+                    section.to_owned(),
+                    description.to_owned(),
+                    None,
+                    Action::Settings(section),
+                ));
+            }
+        }
+        let mut places = vec![("Home", glib::home_dir())];
+        for (name, dir) in [
+            ("Desktop", glib::UserDirectory::Desktop),
+            ("Documents", glib::UserDirectory::Documents),
+            ("Downloads", glib::UserDirectory::Downloads),
+            ("Pictures", glib::UserDirectory::Pictures),
+            ("Music", glib::UserDirectory::Music),
+            ("Videos", glib::UserDirectory::Videos),
+        ] {
+            if let Some(path) =
+                glib::user_special_dir(dir).filter(|p| !places.iter().any(|(_, q)| p == q))
+            {
+                places.push((name, path));
+            }
+        }
+        for (name, path) in places {
             entries.push((
-                app.display_name().to_string(),
-                detail,
-                app.icon(),
-                Action::App(app),
+                name.to_owned(),
+                path.to_string_lossy().into_owned(),
+                None,
+                Action::Place(path),
             ));
         }
+        for &(id, title, _) in aurora_core::bindings::DESKTOP_ACTIONS {
+            entries.push((
+                title.to_owned(),
+                id.replace('_', " "),
+                None,
+                Action::Desktop(id),
+            ));
+        }
+        let categories = gtk::ComboBoxText::new();
+        categories.append_text("All categories");
+        for name in catalog
+            .iter()
+            .flat_map(|a| a.categories.iter())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .take(128)
+        {
+            categories.append_text(name);
+        }
+        categories.set_active(Some(0));
+        categories.update_property(&[gtk::accessible::Property::Label("Application categories")]);
+        let input = search.clone();
+        categories.connect_changed(move |c| {
+            if c.active() == Some(0) {
+                input.set_text("");
+            } else if let Some(cat) = c.active_text() {
+                input.set_text(&format!("category:{cat}"));
+            }
+            input.grab_focus();
+        });
+        body.append(&categories);
+        entries.extend(application_rows(shell, catalog));
     }
+    let entries = Rc::new(RefCell::new(entries));
     let actions = Rc::new(RefCell::new(Vec::new()));
     let populate = {
         let peer = Rc::downgrade(shell);
         let list = list.clone();
         let actions = actions.clone();
+        let entries = entries.clone();
         move |text: &str| {
             while let Some(r) = list.row_at_index(0) {
                 list.remove(&r)
             }
             let mut actions = actions.borrow_mut();
             actions.clear();
-            let query = text.trim_start_matches('@').trim().to_lowercase();
-            for (name, detail, icon, action) in &entries {
-                if matches!(action, Action::Task(_)) != (switch || text.starts_with('@'))
-                    || !format!("{name} {detail}").to_lowercase().contains(&query)
-                {
+            let calc = text.strip_prefix('=').filter(|_| !switch);
+            let result = calc.map(|expression| {
+                let value = aurora_shell_common::calculator::answer(expression);
+                (
+                    value
+                        .clone()
+                        .unwrap_or_else(|| "Enter arithmetic or a compatible conversion".into()),
+                    "Calculator".to_owned(),
+                    None,
+                    Action::Answer(value.unwrap_or_default()),
+                )
+            });
+            let section = text.strip_prefix("settings:");
+            let place = text.strip_prefix("places:");
+            let desktop = text.strip_prefix("actions:");
+            let query = section
+                .or(desktop)
+                .or(place)
+                .unwrap_or_else(|| text.trim_start_matches('@'))
+                .trim()
+                .to_lowercase();
+            let entries = entries.borrow();
+            for (name, detail, icon, action) in result.iter().chain(entries.iter()) {
+                let include = match action {
+                    Action::Place(_) => {
+                        place.is_some()
+                            && aurora_core::settings_catalog::matches(name, detail, &query)
+                    }
+                    Action::Answer(_) => true,
+                    Action::Desktop(_) => {
+                        desktop.is_some()
+                            && aurora_core::settings_catalog::matches(name, detail, &query)
+                    }
+                    Action::Settings(_) => {
+                        !switch
+                            && calc.is_none()
+                            && section.is_some()
+                            && aurora_core::settings_catalog::matches(name, detail, &query)
+                    }
+                    Action::Task(_) => {
+                        (switch || text.starts_with('@'))
+                            && format!("{name} {detail}").to_lowercase().contains(&query)
+                    }
+                    Action::App(_, entry) => {
+                        !switch
+                            && calc.is_none()
+                            && section.is_none()
+                            && desktop.is_none()
+                            && place.is_none()
+                            && !text.starts_with('@')
+                            && query.strip_prefix("category:").map_or_else(
+                                || entry.search.contains(&query),
+                                |cat| {
+                                    entry
+                                        .categories
+                                        .iter()
+                                        .any(|v| v.eq_ignore_ascii_case(cat.trim()))
+                                },
+                            )
+                    }
+                };
+                if !include {
                     continue;
                 }
                 let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -171,6 +318,30 @@ pub(super) fn chooser(
                         );
                     }
                 }
+                if let Action::App(app, entry) = action {
+                    if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
+                        app_menu(&item, desktop, entry, peer.clone());
+                        if app.supports_files() || app.supports_uris() {
+                            let id = entry.id.clone();
+                            let weak = peer.clone();
+                            aurora_ui::file_clipboard::drop_files(&item, move |paths| {
+                                let files =
+                                    paths.iter().map(gio::File::for_path).collect::<Vec<_>>();
+                                let id = id.clone();
+                                let weak = weak.clone();
+                                glib::spawn_future_local(async move {
+                                    if aurora_shell_common::launch::open(&id, &files).await.is_ok()
+                                    {
+                                        if let Some(s) = weak.upgrade() {
+                                            s.send("1 launcher 0");
+                                        }
+                                    }
+                                });
+                                true
+                            });
+                        }
+                    }
+                }
                 list.append(&item);
                 actions.push(action.clone());
                 if actions.len() == 128 {
@@ -180,7 +351,32 @@ pub(super) fn chooser(
             list.select_row(list.row_at_index(0).as_ref());
         }
     };
+    let populate = Rc::new(populate);
     populate("");
+    if !switch {
+        // Keep the visible result set current. Do not replace the focused
+        // SearchEntry or let a disposed popup retain a global observer.
+        let monitor = gio::AppInfoMonitor::get();
+        let input = search.downgrade();
+        let weak = Rc::downgrade(shell);
+        let refill = populate.clone();
+        let handler = monitor.connect_changed(move |_| {
+            if let (Some(s), Some(input)) = (weak.upgrade(), input.upgrade()) {
+                let catalog = aurora_shell_common::apps::discover(&s.config.shell.favorites);
+                let mut rows = entries.borrow_mut();
+                rows.retain(|r| !matches!(&r.3, Action::App(..)));
+                rows.extend(application_rows(&s, catalog));
+                drop(rows);
+                refill(&input.text());
+            }
+        });
+        let handler = RefCell::new(Some(handler));
+        w.connect_unmap(move |_| {
+            if let Some(id) = handler.take() {
+                monitor.disconnect(id);
+            }
+        });
+    }
     search.connect_changed(move |s| populate(&s.text()));
     if switch {
         let n = actions.borrow().len() as i32;
@@ -192,19 +388,60 @@ pub(super) fn chooser(
     let activate = Rc::new(move |index: i32| {
         let Some(shell) = weak.upgrade() else { return };
         match actions.borrow().get(index as usize) {
-            Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
-            Some(Action::App(a)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
-                Ok(()) => {
-                    if let Some(id) = a.id().filter(|_| shell.config.privacy.remember_launches) {
-                        let mut recent = shell.recent.borrow_mut();
-                        recent.retain(|r| r != id.as_str());
-                        recent.push_front(id.to_string());
-                        recent.truncate(12);
+            Some(Action::Place(path)) => {
+                if let Some(files) = gio::DesktopAppInfo::new("org.aurora.Files.desktop") {
+                    match files.launch(&[gio::File::for_path(path)], None::<&gio::AppLaunchContext>)
+                    {
+                        Ok(()) => shell.send("1 launcher 0"),
+                        Err(e) => note.set_text(&format!("Cannot open folder: {e}")),
                     }
-                    shell.send("1 launcher 0");
+                } else {
+                    note.set_text("Files is not installed");
                 }
-                Err(e) => note.set_text(&format!("Cannot launch {}: {e}", a.display_name())),
-            },
+            }
+            Some(Action::Desktop(id)) => shell.send(&format!("2 action {output} {id}")),
+            Some(Action::Answer(value)) => {
+                if !value.is_empty() {
+                    if let Some(display) = gdk::Display::default() {
+                        display.clipboard().set_text(value);
+                        note.set_text("Result copied");
+                    }
+                }
+            }
+            Some(Action::Settings(section)) => {
+                if let Some(app) = gio::DesktopAppInfo::new("aurora-settings.desktop") {
+                    app.launch_action(section, None::<&gio::AppLaunchContext>);
+                    shell.send("1 launcher 0");
+                } else {
+                    note.set_text("Settings is not installed");
+                }
+            }
+            Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
+            Some(Action::App(_, entry)) => {
+                let id = entry.id.clone();
+                let note = note.clone();
+                let weak = Rc::downgrade(&shell);
+                glib::spawn_future_local(async move {
+                    let context = gdk::Display::default()
+                        .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
+                    match aurora_shell_common::launch::open_with_context(&id, &[], context.as_ref())
+                        .await
+                    {
+                        Ok(()) => {
+                            if let Some(s) = weak.upgrade() {
+                                if s.config.privacy.remember_launches {
+                                    let mut recent = s.recent.borrow_mut();
+                                    recent.retain(|r| r != id.as_str());
+                                    recent.push_front(id.to_string());
+                                    recent.truncate(12);
+                                }
+                                s.send("1 launcher 0");
+                            }
+                        }
+                        Err(e) => note.set_text(&e),
+                    }
+                });
+            }
             None => (),
         }
     });
@@ -214,7 +451,22 @@ pub(super) fn chooser(
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(shell);
     let rows = list.clone();
+    let window = w.downgrade();
     keys.connect_key_pressed(move |_, key, _, mods| {
+        if !switch {
+            if let Some(focus) = window
+                .upgrade()
+                .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            {
+                if focus.ancestor(gtk::Popover::static_type()).is_some()
+                    || ((focus.is::<gtk::Button>()
+                        || focus.ancestor(gtk::MenuButton::static_type()).is_some())
+                        && key != gdk::Key::Escape)
+                {
+                    return glib::Propagation::Proceed;
+                }
+            }
+        }
         let index = rows.selected_row().map_or(0, |r| r.index());
         match key {
             gdk::Key::Escape => {
@@ -255,6 +507,49 @@ pub(super) fn chooser(
         search.grab_focus();
     }
     w
+}
+
+/// Advertised desktop actions only. GIO owns Exec expansion just as for a
+/// normal application launch; search strings never become command lines.
+fn app_menu(
+    row: &gtk::ListBoxRow,
+    app: &gio::DesktopAppInfo,
+    entry: &aurora_shell_common::apps::App,
+    peer: std::rc::Weak<Shell>,
+) {
+    let group = gio::SimpleActionGroup::new();
+    let menu = gio::Menu::new();
+    for (i, id) in entry.actions.iter().take(16).enumerate() {
+        let key = format!("action{i}");
+        let a = gio::SimpleAction::new(&key, None);
+        let title = app.action_name(id);
+        menu.append(Some(&title), Some(&format!("desktop.{key}")));
+        let id = id.to_string();
+        let entry = entry.id.clone();
+        let weak = peer.clone();
+        a.connect_activate(move |_, _| {
+            let (weak, entry, id) = (weak.clone(), entry.clone(), id.clone());
+            let context = gdk::Display::default()
+                .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
+            glib::spawn_future_local(async move {
+                match aurora_shell_common::launch::desktop_action(&entry, &id, context.as_ref())
+                    .await
+                {
+                    Ok(()) => {
+                        if let Some(s) = weak.upgrade() {
+                            s.send("1 launcher 0");
+                        }
+                    }
+                    Err(_) => eprintln!("Desktop action unavailable"),
+                }
+            });
+        });
+        group.add_action(&a);
+    }
+    if menu.n_items() > 0 {
+        row.insert_action_group("desktop", Some(&group));
+        aurora_ui::context_menu(row, &menu);
+    }
 }
 
 fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, prefix: String, workspace: u8) {
@@ -338,23 +633,28 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
     body.append(&gtk::Label::new(Some(title)));
     let list = gtk::ListBox::new();
     let state = shell.state.borrow();
-    let mut group = None;
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Find a window, workspace or output…"));
+    body.append(&search);
+    let mut searchable = Vec::new();
     let mut commands = Vec::new();
     for r in rows {
-        let key = (r.ws, r.out);
+        let name = state
+            .spaces
+            .iter()
+            .find(|(n, _, _)| *n == r.ws)
+            .map(|(_, name, _)| name.as_str())
+            .unwrap_or("");
         let out = state
             .ids
             .iter()
             .find(|(_, v)| **v == r.out)
             .map(|(s, _)| s.as_str())
             .unwrap_or("output");
-        let header = format!("Workspace {} · {out}", r.ws);
+        let header = format!("Workspace {} · {name} · {out}", r.ws);
         let row = gtk::ListBoxRow::new();
-        if group != Some(key) {
-            row.set_header(Some(&gtk::Label::new(Some(&header))));
-            group = Some(key);
-        }
-        let text = gtk::Label::new(Some(&r.label));
+        searchable.push((row.clone(), header.clone(), r.label.clone()));
+        let text = gtk::Label::new(Some(&format!("{}\n{header}", r.label)));
         text.set_ellipsize(gtk::pango::EllipsizeMode::End);
         text.set_xalign(0.);
         row.set_child(Some(&text));
@@ -368,6 +668,23 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
         list.append(&row);
     }
     let count = commands.len() as i32;
+    let filtered = list.clone();
+    let empty = gtk::Label::new(Some("No matching windows"));
+    body.append(&empty);
+    empty.set_visible(false);
+    search.connect_search_changed(move |entry| {
+        let q = entry.text();
+        let mut first = None;
+        for (row, header, label) in &searchable {
+            let found = aurora_core::settings_catalog::matches(label, header, &q);
+            row.set_visible(found);
+            if first.is_none() && found {
+                first = Some(row);
+            }
+        }
+        filtered.select_row(first);
+        empty.set_visible(first.is_none() && !q.is_empty());
+    });
     let peer = Rc::downgrade(shell);
     list.connect_row_activated(move |_, row| {
         if let (Some(s), Some(command)) = (peer.upgrade(), commands.get(row.index() as usize)) {
@@ -386,17 +703,27 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
                 }
             }
             gdk::Key::Home | gdk::Key::Up | gdk::Key::Down => {
-                if count > 0 {
-                    let from = rows.selected_row().map_or(0, |r| r.index());
+                let visible: Vec<_> = (0..count)
+                    .filter_map(|i| rows.row_at_index(i))
+                    .filter(|r| r.is_visible())
+                    .collect();
+                if !visible.is_empty() {
+                    let n = visible.len();
+                    let from = visible
+                        .iter()
+                        .position(|r| Some(r) == rows.selected_row().as_ref())
+                        .unwrap_or(0);
                     let index = if key == gdk::Key::Home {
                         0
+                    } else if key == gdk::Key::Up {
+                        (from + n - 1) % n
                     } else {
-                        (from + if key == gdk::Key::Up { -1 } else { 1 }).rem_euclid(count)
+                        (from + 1) % n
                     };
-                    if let Some(r) = rows.row_at_index(index) {
-                        rows.select_row(Some(&r));
-                        r.grab_focus();
-                    }
+                    rows.select_row(Some(&visible[index]));
+                    // Keyboard navigation must move accessible focus as well
+                    // as selection. Otherwise Home leaves AT in the search entry.
+                    visible[index].grab_focus();
                 }
             }
             gdk::Key::Return | gdk::Key::KP_Enter => {
@@ -419,7 +746,7 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
     w.present();
     if let Some(row) = list.row_at_index(0) {
         list.select_row(Some(&row));
-        row.grab_focus();
     }
+    search.grab_focus();
     w
 }

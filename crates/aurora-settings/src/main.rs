@@ -1,6 +1,7 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
 mod devices;
 mod fields;
+mod panel_editor;
 mod recorder;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
@@ -12,6 +13,9 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    search: gtk::SearchEntry,
+    sections: HashMap<&'static str, gtk::ToggleButton>,
+    panels: Rc<panel_editor::Editor>,
     _audio: aurora_system_services::audio::Mixer,
     _providers: Vec<aurora_system_services::Watch>,
     window: gtk::Window,
@@ -53,6 +57,7 @@ impl Page {
             return;
         };
         if let Ok(c) = aurora_core::config::Config::parse(&s.text) {
+            self.panels.load(c.shell.panel_layout());
             self.desktop_path
                 .set_text(
                     &match aurora_ui::desktop_dir::location(&c.shell.desktop_directory) {
@@ -122,6 +127,10 @@ impl Page {
                 let mut d = l.document.clone();
                 for (v, old) in self.inputs.iter().zip(&l.original) {
                     v.apply(&mut d, old)
+                }
+                if let Err(e) = self.panels.apply(&mut d) {
+                    self.note.set_text(&e);
+                    return;
                 }
                 let text = d.to_string();
                 if let Err(error) = aurora_core::config::Config::parse(&text) {
@@ -274,10 +283,35 @@ impl Page {
 fn main() -> glib::ExitCode {
     let app = gtk::Application::builder()
         .application_id("org.aurora.Settings")
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
     let state = Rc::new(RefCell::new(None::<Rc<Page>>));
     let current = state.clone();
     app.connect_activate(move |app| activate(app, &current));
+    let target = state.clone();
+    app.connect_command_line(move |app, cmd| {
+        let args = cmd.arguments();
+        let section = match args.as_slice() {
+            [_] => None,
+            [_, name] => name.to_str().filter(|s| {
+                aurora_core::settings_catalog::SECTIONS
+                    .iter()
+                    .any(|(name, _)| name == s)
+            }),
+            _ => return 2,
+        };
+        if args.len() > 1 && section.is_none() {
+            return 2;
+        }
+        app.activate();
+        if let Some(page) = target.borrow().as_ref() {
+            if let Some(b) = section.and_then(|s| page.sections.get(s)) {
+                page.search.set_text("");
+                b.set_active(true);
+            }
+        }
+        0
+    });
     let code = app.run();
     state.take();
     code
@@ -339,21 +373,15 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     body.append(&scroll);
     body.append(&stack);
     let mut pages = HashMap::new();
-    for title in [
-        "Appearance",
-        "Keyboard",
-        "Mouse",
-        "Windows",
-        "Displays",
-        "Audio",
-        "Network",
-        "Bluetooth",
-        "Power",
-        "Session",
-        "Notifications",
-        "Privacy",
-        "About",
-    ] {
+    let mut sections = HashMap::new();
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Find a setting…"));
+    search.update_property(&[gtk::accessible::Property::Label("Find a settings section")]);
+    sidebar.append(&search);
+    let no_match = gtk::Label::new(Some("No matching sections"));
+    sidebar.append(&no_match);
+    no_match.set_visible(false);
+    for &(title, description) in aurora_core::settings_catalog::SECTIONS {
         let page = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
@@ -366,6 +394,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         stack.add_titled(&scroll, Some(title), title);
         let item = gtk::ToggleButton::with_label(title);
         item.set_group(group.as_ref());
+        item.set_tooltip_text(Some(description));
         let target = stack.clone();
         item.connect_toggled(move |button| {
             if button.is_active() {
@@ -377,8 +406,30 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
             group = Some(item.clone());
         }
         sidebar.append(&item);
+        sections.insert(title, item);
         pages.insert(title, page);
     }
+    let items = sections.clone();
+    search.connect_search_changed(move |entry| {
+        let query = entry.text();
+        let mut first = None;
+        let mut current_visible = false;
+        for &(title, hint) in aurora_core::settings_catalog::SECTIONS {
+            let button = &items[title];
+            let visible = aurora_core::settings_catalog::matches(title, hint, &query);
+            button.set_visible(visible);
+            if visible && first.is_none() {
+                first = Some(button)
+            }
+            current_visible |= visible && button.is_active();
+        }
+        no_match.set_visible(first.is_none());
+        if !current_visible {
+            if let Some(b) = first {
+                b.set_active(true);
+            }
+        }
+    });
     devices::input(&pages["Mouse"]);
     let test_key = gtk::Button::with_label("Test a physical function key…");
     test_key.connect_clicked(recorder::probe);
@@ -465,6 +516,9 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ));
     }
     let p = Rc::new(Page {
+        sections,
+        search,
+        panels: panel_editor::Editor::new(&pages["Panels"]),
         _audio: devices::audio(&pages["Audio"]),
         _providers,
         window: window.upcast(),

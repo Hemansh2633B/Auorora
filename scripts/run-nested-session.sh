@@ -81,6 +81,7 @@ for ((i=0;i<200;i++)); do
   sleep .05
 done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
+aurora_application_exports
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Launch only now: activated services inherit the *client* socket and runtime,
@@ -96,7 +97,7 @@ if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   aurora_start_notifications "$work"
 fi
 start_shell(){
-  GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
+  AURORA_SNI_SESSION=${AURORA_ISOLATED_PREVIEW:-0} GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }
 aurora_stage "$work" shell starting
 start_shell

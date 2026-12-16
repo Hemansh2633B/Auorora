@@ -28,7 +28,24 @@ mkdir -p "$XDG_RUNTIME_DIR" "$HOME" "$XDG_DATA_HOME/dbus-1/services" "$XDG_CONFI
 cp services/portal/aurora-portals.conf "$XDG_DESKTOP_PORTAL_DIR/"
 cp services/portal/aurora.portal "$XDG_DESKTOP_PORTAL_DIR/"
 cp services/portal/aurora-portals.conf "$XDG_CONFIG_HOME/xdg-desktop-portal/"
+if [[ ${1:-} == --reference ]]; then
+  sed -i 's/org.freedesktop.impl.portal.AppChooser;//' "$XDG_DESKTOP_PORTAL_DIR/aurora.portal"
+  sed -i '/AppChooser=/d' "$XDG_CONFIG_HOME/xdg-desktop-portal/aurora-portals.conf" "$XDG_DESKTOP_PORTAL_DIR/aurora-portals.conf"
+fi
 sed "s|^Exec=.*|Exec=$AURORA_PORTAL_TEST_BACKEND|" services/portal/*.service > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
+if [[ $# == 0 ]]; then
+  # Register a disposable URI handler before the frontend snapshots GAppInfo.
+  export AURORA_TEST_OPEN_URI=1
+  apps=$XDG_DATA_HOME/applications
+  mkdir -p "$apps"
+  cat > "$work/record-uri" <<'HANDLER'
+#!/bin/sh
+printf '%s\n' "$1" >> "$HOME/received-uri"
+HANDLER
+  chmod 700 "$work/record-uri"
+  printf '[Desktop Entry]\nType=Application\nName=Portal URI fixture\nExec="%s" %%u\nMimeType=x-scheme-handler/aurora-fixture;\n' "$work/record-uri" > "$apps/org.example.AuroraURI.desktop"
+  printf '[MIME Cache]\nx-scheme-handler/aurora-fixture=org.example.AuroraURI.desktop;\n' > "$apps/mimeinfo.cache"
+fi
 timeout 75 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/portal-client.py
 export XDG_RUNTIME_DIR=$work/restart-runtime
 mkdir "$XDG_RUNTIME_DIR"

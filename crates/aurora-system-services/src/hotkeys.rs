@@ -162,48 +162,47 @@ fn brightness(bus: &Bus, root: &Path, name: &str) -> Option<String> {
     )?;
     percent(read("actual_brightness")?, max)
 }
-const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-const MP: &str = "/org/mpris/MediaPlayer2";
 fn media(bus: &Bus, action: &str) -> Option<()> {
-    let (mut names,) = call(bus, DB, DBPATH, DB, "ListNames", None)?.get::<(Vec<String>,)>()?;
+    use super::players::{Player, Transport, IFACE, PATH};
+    let transport = match action {
+        "media_play" | "probe" => Transport::Toggle,
+        "media_pause" => Transport::Pause,
+        "media_stop" => Transport::Stop,
+        "media_previous" => Transport::Previous,
+        "media_next" => Transport::Next,
+        _ => return None,
+    };
+    let names = call(bus, DB, DBPATH, DB, "ListNames", None)?;
+    if names.size() > 1024 * 1024 {
+        return None;
+    }
+    let (mut names,) = names.get::<(Vec<String>,)>()?;
     names.retain(|n| n.starts_with("org.mpris.MediaPlayer2."));
     names.sort();
-    let mut players = Vec::new();
+    let mut players = vec![];
     for n in names.into_iter().take(16) {
-        let Some(id) = owner(bus, &n) else { continue };
-        let Some((p,)) = call(bus, &id, MP, PROPS, "GetAll", Some(&(PLAYER,).to_variant()))
-            .and_then(|v| v.get::<(HashMap<String, Variant>,)>())
-        else {
+        let Some(peer) = owner(bus, &n) else { continue };
+        let Some(reply) = call(
+            bus,
+            &peer,
+            PATH,
+            PROPS,
+            "GetAll",
+            Some(&(IFACE,).to_variant()),
+        ) else {
             continue;
         };
-        let yes = |k: &str| p.get(k).and_then(|v| v.get::<bool>()) == Some(true);
-        let playing = p
-            .get("PlaybackStatus")
-            .and_then(|v| v.get::<String>())
-            .as_deref()
-            == Some("Playing");
-        let (method, allowed) = match action {
-            "media_play" | "probe" => (
-                "PlayPause",
-                yes(if playing { "CanPause" } else { "CanPlay" }),
-            ),
-            "media_pause" => ("Pause", yes("CanPause")),
-            "media_stop" => ("Stop", true),
-            "media_previous" => ("Previous", yes("CanGoPrevious")),
-            "media_next" => ("Next", yes("CanGoNext")),
-            _ => return None,
-        };
-        if yes("CanControl") && allowed {
-            players.push((!playing, n, id, method));
+        if let Some(p) = Player::read(n, peer, &reply).filter(|p| p.controls.contains(&transport)) {
+            players.push(p);
         }
     }
-    players.sort();
-    let (_, name, id, method) = players.first()?;
-    if &owner(bus, name)? != id {
+    players.sort_by_key(|p| p.status != "Playing");
+    let p = players.first()?;
+    if owner(bus, &p.name)? != p.owner {
         return None;
     }
     if action != "probe" {
-        call(bus, id, MP, PLAYER, method, None)?;
+        call(bus, &p.owner, PATH, IFACE, transport.method(), None)?;
     }
     Some(())
 }

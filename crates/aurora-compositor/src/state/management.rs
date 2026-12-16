@@ -65,6 +65,7 @@ impl AppState {
         }
         self.pointer.clone().frame(self);
         self.input_token = None;
+        let origin = self.windows.active();
         match action {
             Action::System(_) => return, // handled at the seat filter, never by shell commands
             Action::Displays => self.open_display_settings(),
@@ -119,6 +120,10 @@ impl AppState {
                     let _ = self.windows.snap(id, cell);
                 }
             }
+            Action::MinimizeAll => {
+                self.panel_keyboard = None;
+                self.windows.toggle_minimize_all();
+            }
             Action::Minimize => {
                 if let Some(id) = old {
                     let _ = self.windows.minimize(id);
@@ -159,6 +164,9 @@ impl AppState {
                 }
             }
             Action::Cancel | Action::Close => unreachable!(),
+        }
+        if self.windows.active() != origin {
+            self.revoke_activations();
         }
         self.layout_dirty = true;
         self.dirty = true;
