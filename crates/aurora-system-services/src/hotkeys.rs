@@ -93,7 +93,11 @@ fn keyboard(bus: &Bus, name: &str) -> Option<String> {
             .map(|v| v.0)
     };
     let max = read("GetMaxBrightness")?;
-    let next = level(max, read("GetBrightness")?, name, 1)?;
+    let now = read("GetBrightness")?;
+    if name == "read" {
+        return percent(now, max);
+    }
+    let next = level(max, now, name, 1)?;
     call(
         bus,
         &up,
@@ -104,7 +108,7 @@ fn keyboard(bus: &Bus, name: &str) -> Option<String> {
     )?;
     percent(read("GetBrightness")?, max)
 }
-fn brightness(bus: &Bus, name: &str) -> Option<String> {
+fn brightness(bus: &Bus, root: &Path, name: &str) -> Option<String> {
     let login = owner(bus, LOGIN)?;
     let (session,) = call(
         bus,
@@ -122,7 +126,7 @@ fn brightness(bus: &Bus, name: &str) -> Option<String> {
         return None;
     }
     // Only a unique kernel backlight class device. Never guess among adapters.
-    let mut devices = fs::read_dir(Path::new("/sys/class/backlight")).ok()?;
+    let mut devices = fs::read_dir(root).ok()?;
     let d = devices.next()?.ok()?;
     if devices.next().is_some() {
         return None;
@@ -137,6 +141,9 @@ fn brightness(bus: &Bus, name: &str) -> Option<String> {
     };
     let max = read("max_brightness")?;
     let now = read("actual_brightness")?;
+    if name == "read" {
+        return percent(now, max);
+    }
     let next = level(max, now, name, (max / 20).max(1))?;
     call(
         bus,
@@ -169,7 +176,7 @@ fn media(bus: &Bus, action: &str) -> Option<()> {
             .as_deref()
             == Some("Playing");
         let (method, allowed) = match action {
-            "media_play" => (
+            "media_play" | "probe" => (
                 "PlayPause",
                 yes(if playing { "CanPause" } else { "CanPlay" }),
             ),
@@ -185,11 +192,32 @@ fn media(bus: &Bus, action: &str) -> Option<()> {
     }
     players.sort();
     let (_, _, id, method) = players.first()?;
-    call(bus, id, MP, PLAYER, method, None)?;
+    if action != "probe" {
+        call(bus, id, MP, PLAYER, method, None)?;
+    }
     Some(())
 }
 fn system() -> Option<Bus> {
     gio::bus_get_sync(gio::BusType::System, None::<&gio::Cancellable>).ok()
+}
+/// Explicit user-initiated probes in Settings. No name activation and no writes.
+/// Caller runs these off the GTK thread; the media action rechecks availability.
+pub fn probe() -> (Option<String>, Option<String>, bool) {
+    let sys = system();
+    let session = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).ok();
+    (
+        sys.as_ref()
+            .and_then(|b| brightness(b, Path::new("/sys/class/backlight"), "read")),
+        sys.as_ref().and_then(|b| keyboard(b, "read")),
+        session
+            .as_ref()
+            .is_some_and(|b| media(b, "probe").is_some()),
+    )
+}
+pub fn test_media() -> bool {
+    gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+        .ok()
+        .is_some_and(|b| media(&b, "media_play").is_some())
 }
 fn operation(action: &str, session: Option<&Bus>) -> Option<String> {
     match action {
@@ -199,7 +227,9 @@ fn operation(action: &str, session: Option<&Bus>) -> Option<String> {
         "keyboard_light_up" | "keyboard_light_down" | "keyboard_light_toggle" => {
             keyboard(&system()?, action)
         }
-        "brightness_up" | "brightness_down" | "brightness_cycle" => brightness(&system()?, action),
+        "brightness_up" | "brightness_down" | "brightness_cycle" => {
+            brightness(&system()?, Path::new("/sys/class/backlight"), action)
+        }
         "media_play" | "media_pause" | "media_stop" | "media_next" | "media_previous" => {
             media(session?, action).map(|_| String::new())
         }
@@ -266,15 +296,26 @@ fn operation(action: &str, session: Option<&Bus>) -> Option<String> {
 }
 /// Stable session connection preserves the notification sender identity across presses.
 pub fn serve() -> std::io::Result<()> {
-    use std::os::{fd::AsFd, unix::net::UnixDatagram};
-    let sock = UnixDatagram::from(std::io::stdin().as_fd().try_clone_to_owned()?);
+    use std::{
+        io::{Read, Write},
+        os::{fd::AsFd, unix::net::UnixStream},
+    };
+    let mut sock = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
     sock.peer_addr()?;
     let session = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>).ok();
     let mut replacement = 0u32;
     loop {
-        let mut buf = [0; 32];
-        let n = sock.recv(&mut buf)?;
-        let action = std::str::from_utf8(&buf[..n]).unwrap_or("");
+        let mut buf = [0; 96];
+        if let Err(e) = sock.read_exact(&mut buf) {
+            if e.kind() == std::io::ErrorKind::UnexpectedEof {
+                return Ok(());
+            }
+            return Err(e);
+        }
+        let (action, output) = std::str::from_utf8(&buf)
+            .ok()
+            .and_then(|s| s.trim_end_matches('\0').split_once('\n'))
+            .unwrap_or(("", ""));
         let (title, icon) = match action {
             "mute" | "volume_up" | "volume_down" => {
                 ("Speaker volume", "audio-volume-high-symbolic")
@@ -296,7 +337,17 @@ pub fn serve() -> std::io::Result<()> {
         if !text.is_empty() {
             if let Some(bus) = &session {
                 let iface = "org.freedesktop.Notifications";
-                let hints = HashMap::from([("transient", true.to_variant())]);
+                let hints = HashMap::from([
+                    ("transient", true.to_variant()),
+                    ("x-aurora-output", output.to_variant()),
+                ]);
+                let icon = match (action, text.as_str()) {
+                    ("mic_mute", "Muted") => "microphone-sensitivity-muted-symbolic",
+                    ("volume_up" | "volume_down" | "mute", "Muted") => {
+                        "audio-volume-muted-symbolic"
+                    }
+                    _ => icon,
+                };
                 if let Some((id,)) = call(
                     bus,
                     iface,
@@ -323,12 +374,30 @@ pub fn serve() -> std::io::Result<()> {
                 }
             }
         }
-        sock.send(&[1])?;
+        sock.write_all(&[1])?;
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires private login1 fixture, run by hotkey-worker.py"]
+    fn mock_login1_backlight() {
+        let sys = system().unwrap();
+        let root = std::env::var_os("AURORA_BACKLIGHT_FIXTURE").unwrap();
+        let path = Path::new(&root);
+        assert_eq!(
+            brightness(&sys, path, "read").as_deref(),
+            Some("50% (50/100)")
+        );
+        assert_eq!(
+            brightness(&sys, path, "brightness_up").as_deref(),
+            Some("54% (54/100)")
+        );
+        assert!(brightness(&sys, path, "brightness_down").is_none());
+        std::fs::create_dir(path.join("ambiguous")).unwrap();
+        assert!(brightness(&sys, path, "brightness_up").is_none());
+    }
     #[test]
     fn bounded_levels() {
         assert_eq!(level(3, 3, "brightness_up", 1), Some(3));

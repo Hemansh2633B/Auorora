@@ -1,12 +1,12 @@
 //! One native-session worker, anonymous socketpair, bounded outstanding requests.
 //! No keyboard stream, public action socket, command strings or bus calls here.
 use std::{
-    io,
-    os::{fd::OwnedFd, unix::net::UnixDatagram},
+    io::{self, Read, Write},
+    os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
 };
 pub struct Worker {
-    socket: UnixDatagram,
+    socket: UnixStream,
     child: Child,
     outstanding: u8,
 }
@@ -17,7 +17,7 @@ impl Worker {
         } else {
             "/usr/libexec/aurora/aurora-hotkeys".into()
         };
-        let (socket, peer) = UnixDatagram::pair()?;
+        let (socket, peer) = UnixStream::pair()?;
         socket.set_nonblocking(true)?;
         let child = Command::new(program)
             .stdin(Stdio::from(OwnedFd::from(peer)))
@@ -29,19 +29,28 @@ impl Worker {
             outstanding: 0,
         })
     }
-    pub fn send(&mut self, action: &'static str) -> bool {
+    pub fn send(&mut self, action: &'static str, output: &str) -> bool {
         let mut ack = [0];
-        while self.outstanding > 0 && matches!(self.socket.recv(&mut ack), Ok(1)) {
+        while self.outstanding > 0 && matches!(self.socket.read(&mut ack), Ok(1)) {
             self.outstanding -= 1;
         }
         // Coalesce excess presses, never let a slow provider accumulate an unbounded backlog.
         if self.outstanding >= 3 {
             return self.child.try_wait().is_ok_and(|s| s.is_none());
         }
-        if self.socket.send(action.as_bytes()).is_ok() {
+        // Fixed-size frame so fragmented stream reads are unambiguous. EOF
+        // also terminates the helper if its compositor is killed abruptly.
+        let mut frame = [0u8; 96];
+        let msg = format!("{action}\n{output}");
+        if msg.len() >= frame.len() {
+            return false;
+        }
+        frame[..msg.len()].copy_from_slice(msg.as_bytes());
+        if matches!(self.socket.write(&frame),Ok(n) if n==frame.len()) {
             self.outstanding += 1;
             true
         } else {
+            let _ = self.socket.shutdown(std::net::Shutdown::Both);
             false
         }
     }

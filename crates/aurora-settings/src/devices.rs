@@ -298,3 +298,58 @@ pub fn locks(page: &gtk::Box) {
     });
     glib::timeout_add_seconds_local(2, move || refresh());
 }
+
+/// Probe only on demand; Keyboard's existing UPower controls are the live
+/// keyboard-light test. Never call PlayPause as part of probing a player.
+pub fn hotkey_test(page: &gtk::Box) {
+    let probe = gtk::Button::with_label("Check laptop controls");
+    let play = gtk::Button::with_label("Test media play/pause");
+    let result = gtk::Label::new(None);
+    result.set_wrap(true);
+    play.set_sensitive(false);
+    page.prepend(&result);
+    page.prepend(&play);
+    page.prepend(&probe);
+    let status = result.clone();
+    play.connect_clicked(move |b| {
+        let b = b.clone();
+        b.set_sensitive(false);
+        let status = status.clone();
+        glib::spawn_future_local(async move {
+            let ok = gtk::gio::spawn_blocking(aurora_system_services::hotkeys::test_media)
+                .await
+                .unwrap_or(false);
+            status.set_text(if ok {
+                "Player acknowledged PlayPause"
+            } else {
+                "Media player: NOT AVAILABLE"
+            });
+            b.set_sensitive(ok);
+        });
+    });
+    probe.connect_clicked(move |b| {
+        let b = b.clone();
+        b.set_sensitive(false);
+        let play = play.clone();
+        play.set_sensitive(false);
+        let result = result.clone();
+        glib::spawn_future_local(async move {
+            let (screen, kbd, media) =
+                gtk::gio::spawn_blocking(aurora_system_services::hotkeys::probe)
+                    .await
+                    .unwrap_or_default();
+            result.set_text(&format!(
+                "Screen: {} · Keyboard: {} · Media: {}",
+                screen.as_deref().unwrap_or("NOT AVAILABLE"),
+                kbd.as_deref().unwrap_or("NOT AVAILABLE"),
+                if media {
+                    "PlayPause supported"
+                } else {
+                    "NOT AVAILABLE"
+                }
+            ));
+            play.set_sensitive(media);
+            b.set_sensitive(true);
+        });
+    });
+}

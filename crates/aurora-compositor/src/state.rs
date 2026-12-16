@@ -162,6 +162,14 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn send_hotkey(&mut self, name: &'static str) -> bool {
+        let out = self
+            .topology
+            .active
+            .and_then(|id| self.topology.get(id).ok())
+            .map_or("", |o| o.name.as_str());
+        self.hotkeys.as_mut().is_some_and(|w| w.send(name, out))
+    }
     fn toggle_pad(&mut self) -> bool {
         #[cfg(feature = "native")]
         {
@@ -180,17 +188,13 @@ impl AppState {
                         && pad.config_send_events_mode() == mode
                     {
                         self.pad_enabled = Some(enable);
-                        if let Some(w) = &mut self.hotkeys {
-                            w.send(if enable { "pad_on" } else { "pad_off" });
-                        }
+                        self.send_hotkey(if enable { "pad_on" } else { "pad_off" });
                         return true;
                     }
                 }
             }
         }
-        self.hotkeys
-            .as_mut()
-            .is_some_and(|w| w.send("pad_unavailable"))
+        self.send_hotkey("pad_unavailable")
     }
     pub(crate) fn input_report(&self) -> String {
         let mut report = if self.native {
@@ -561,7 +565,7 @@ impl AppState {
                             let handled = match name {
                                 "display_switch" => true,
                                 "touchpad_toggle" => state.toggle_pad(),
-                                other => state.hotkeys.as_mut().is_some_and(|w| w.send(other)),
+                                other => state.send_hotkey(other),
                             };
                             if !handled {
                                 return FilterResult::Forward;
