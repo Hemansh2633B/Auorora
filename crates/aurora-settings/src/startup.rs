@@ -6,15 +6,31 @@ use aurora_shell_common::{
 use gtk::{gio, glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
+    path::{Path, PathBuf},
     rc::Rc,
     time::Duration,
 };
+struct Snapshot {
+    entries: Vec<autostart::Entry>,
+    report: Option<Report>,
+}
+// Observe directory replacements through parents, but ignore unrelated events
+// from broad ancestors such as HOME and XDG_RUNTIME_DIR.
+fn relevant(changed: &Path, roots: &[PathBuf], state: Option<&Path>) -> bool {
+    roots.iter().any(|dir|dir.starts_with(changed)
+        || (changed.parent()==Some(dir.as_path()) && changed.extension().is_some_and(|s|s=="desktop"))
+        || changed.parent()==dir.parent()) // simple KConfig condition files
+    || state.is_some_and(|dir|dir.starts_with(changed)||["autostart.json","children.json","startup-admission"].iter().any(|s|changed.starts_with(dir.join(s))))
+}
 struct View {
     list: gtk::Box,
     search: gtk::SearchEntry,
     note: gtk::Label,
     filter: gtk::DropDown,
     queued: Cell<bool>,
+    loading: Cell<bool>,
+    dirty: Cell<bool>,
+    snapshot: RefCell<Option<Snapshot>>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 impl View {
@@ -31,38 +47,74 @@ impl View {
         });
     }
     fn refresh(self: &Rc<Self>) {
-        while let Some(w) = self.list.first_child() {
-            self.list.remove(&w)
+        if self.loading.replace(true) {
+            self.dirty.set(true);
+            return;
         }
-        let mut paths = autostart::roots();
-        if let Some(state) = std::env::var_os("AURORA_SESSION_STATE") {
-            paths.push(state.into())
+        let roots = Rc::new(autostart::roots());
+        let state = std::env::var_os("AURORA_SESSION_STATE").map(PathBuf::from);
+        let mut paths = roots.as_ref().clone();
+        if let Some(s) = &state {
+            paths.push(s.clone());
+            paths.push(s.join("startup-admission"));
         }
-        let mut monitors = self.monitors.borrow_mut();
-        monitors.clear();
+        let mut monitors = Vec::new();
         let mut dirs = std::collections::BTreeSet::new();
-        for path in paths {
-            for p in path.ancestors().take(3) {
-                if p.is_dir() && dirs.insert(p.to_owned()) {
-                    if let Ok(m) = gio::File::for_path(p).monitor_directory(
+        for path in paths.into_iter().take(34) {
+            for dir in path.ancestors().take(3) {
+                if dirs.insert(dir.to_owned()) {
+                    if let Ok(m) = gio::File::for_path(dir).monitor_directory(
                         gio::FileMonitorFlags::WATCH_MOVES,
                         gio::Cancellable::NONE,
                     ) {
                         let v = Rc::downgrade(self);
-                        m.connect_changed(move |_, _, _, _| {
-                            if let Some(v) = v.upgrade() {
-                                v.queue()
+                        let roots = roots.clone();
+                        let state = state.clone();
+                        m.connect_changed(move |_, file, other, _| {
+                            if [Some(file), other]
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|f| f.path())
+                                .any(|p| relevant(&p, &roots, state.as_deref()))
+                            {
+                                if let Some(v) = v.upgrade() {
+                                    v.queue()
+                                }
                             }
                         });
-                        monitors.push(m)
+                        monitors.push(m);
                     }
                 }
             }
         }
-        let report = Report::read().ok();
-        let Ok(entries) = autostart::discover() else {
-            self.note
-                .set_text("Could not safely read the startup directories.");
+        self.monitors.replace(monitors);
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(|| {
+                autostart::discover().map(|entries| Snapshot {
+                    entries,
+                    report: Report::read().ok(),
+                })
+            })
+            .await;
+            let Some(v) = weak.upgrade() else { return };
+            v.loading.set(false);
+            v.snapshot.replace(result.ok().and_then(Result::ok));
+            v.render();
+            if v.dirty.replace(false) {
+                v.queue();
+            }
+        });
+    }
+    fn render(self: &Rc<Self>) {
+        while let Some(w) = self.list.first_child() {
+            self.list.remove(&w)
+        }
+        let cache = self.snapshot.borrow();
+        let Some(Snapshot { entries, report }) = cache.as_ref() else {
+            self.list.append(&gtk::Label::new(Some(
+                "Startup applications are not available.",
+            )));
             return;
         };
         let query = self.search.text().to_lowercase();
@@ -187,6 +239,7 @@ impl View {
             if e.removable() {
                 let rm = gtk::Button::with_label("Remove");
                 let v = Rc::downgrade(self);
+                let e = e.clone();
                 rm.connect_clicked(move |_| {
                     if let Some(v) = v.upgrade() {
                         if e.remove().is_err() {
@@ -240,18 +293,21 @@ pub fn build(page: &gtk::Box) {
         filter: filter.clone(),
         note,
         queued: Cell::new(false),
+        loading: Cell::new(false),
+        dirty: Cell::new(false),
+        snapshot: Default::default(),
         monitors: Default::default(),
     });
     let w = Rc::downgrade(&v);
     filter.connect_selected_notify(move |_| {
         if let Some(v) = w.upgrade() {
-            v.queue()
+            v.render()
         }
     });
     let w = Rc::downgrade(&v);
     search.connect_search_changed(move |_| {
         if let Some(v) = w.upgrade() {
-            v.queue()
+            v.render()
         }
     });
     let w = Rc::downgrade(&v);
