@@ -201,7 +201,19 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     if args.live_panels:
         import panel_review
 
-        panel_review.live_edits(bin_dir / "aurora-session-info", wait)
+        shell = (
+            "aurora-gtk-shell" if env.get("AURORA_GTK_SHELL") == "1" else "aurora-shell"
+        )
+
+        def live_owner():
+            for pid in descendants(supervisor.pid):
+                try:
+                    if Path("/proc", str(pid), "exe").readlink().name == shell:
+                        return pid
+                except FileNotFoundError:
+                    continue
+
+        panel_review.live_edits(bin_dir / "aurora-session-info", wait, live_owner)
         supervisor.terminate()
         assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
         raise SystemExit(0)

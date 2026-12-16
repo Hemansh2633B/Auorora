@@ -6,6 +6,7 @@
 |---|---|---|
 | `aurora-core` | Parsed profile → validated IDs, typed widget registry, resolved panel list, edge anchors/zone and logical size | No GTK, IO in panel policy, output handles, clocks or bus clients |
 | `aurora-config-service` | revision + validated proposal → atomically replaced profile with recovery backup | Never realizes a surface or writes protected settings |
+| `aurora-profile-client` | Settings1 owner, revision and valid bounded profile → owner-checked GIO subscription shared by GTK/SCTK | No GTK types, Wayland handles or writes. SCTK wakes calloop for the latest pending layout rather than polling. |
 | `aurora-settings` / `aurora-ui` | Accessible panel draft; versioned transaction; watched valid profile snapshot | No unilateral file rewrite or compositor privileges |
 | `aurora-shell-common` | Desktop metadata and shared read-only status transport | No second task authority |
 | `aurora-gtk-shell` / `aurora-shell` | Output identity + layout → actual layer roles, controls and event handlers | No change to workspace policy, no extra compositor |

@@ -191,7 +191,7 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
     print("::notice::Panel observation " + json.dumps(data), flush=True)
 
 
-def live_edits(info_binary, wait):
+def live_edits(info_binary, wait, owner):
     """Change the *default* profile on the private bus, never an explicit --config.
 
     Check actual submitted surfaces and reservations before and after removal.
@@ -230,14 +230,19 @@ def live_edits(info_binary, wait):
             return None
         w, h, ww, wh, wx, wy = map(int, m.groups())
         panels = len(
-            re.findall(r"^layer=panel .*buffer=true submitted=true ", text, re.M)
+            re.findall(
+                r"^layer=\S+ output=\d+ kind=Top .*buffer=true submitted=true ",
+                text,
+                re.M,
+            )
         )
         return panels, w - ww, h - wh, wx, wy
 
+    pid = wait(owner, "live profile shell owner")
     original = settings("Read")[1]
     baseline = wait(
         lambda: v if (v := layout()) and v[0] == 1 and v[2] >= 24 else None,
-        "default GTK panel committed",
+        "default panel committed",
     )
     left = "schema_version=2\n[[shell.panels]]\nid='left'\nedge='left'\nthickness=80\nwidgets=[{id='watch',kind='clock'}]\n"
     bottom = "[[shell.panels]]\nid='bottom'\nedge='bottom'\nthickness=42\nwidgets=[{id='apps',kind='launcher'}]\n"
@@ -268,7 +273,8 @@ def live_edits(info_binary, wait):
     wait(lambda: layout() == (0, 0, 0, 0, 0), "last panel removed; whole output usable")
     apply(original)
     wait(lambda: layout() == baseline, "legacy work area restored")
+    assert owner() == pid, "layout applied by restarting the shell"
     print(
-        "Live GTK panel transactions reserved left and bottom, released each zone and restored the original panel",
+        "Live panel transactions reserved left and bottom, released each zone and restored the original panel",
         flush=True,
     )

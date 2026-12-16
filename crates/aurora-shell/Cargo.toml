@@ -7,6 +7,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-channel = "2"
+aurora-profile-client = { path = "../aurora-profile-client" }
 aurora-shell-common={path="../aurora-shell-common"}
 aurora-core = { path = "../aurora-core" }
 smithay-client-toolkit = "=0.19.2"

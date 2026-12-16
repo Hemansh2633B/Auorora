@@ -101,7 +101,7 @@ impl Editor {
         }
         let draft = self.draft.borrow();
         self.host.append(&gtk::Label::new(Some(
-            "Panel layout · Save to apply in GTK (SCTK: next login). Reload discards edits.",
+            "Panel layout · Save to apply to the default profile in either shell. Reload discards edits.",
         )));
         self.button(&self.host, "Add panel", draft.len() < 8, |v| {
             let n = (1..)

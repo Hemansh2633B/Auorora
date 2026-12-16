@@ -1,6 +1,7 @@
 //! Separate SCTK client; no compositor or renderer internals are linked here.
 use aurora_shell_common::apps;
 mod paint;
+mod profile;
 mod status;
 mod wallpaper;
 use aurora_core::{
@@ -112,7 +113,9 @@ impl Drop for SocketPath {
 }
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
-    let config = match args.next() {
+    let flag = args.next();
+    let live = flag.is_none();
+    let config = match flag {
         Some(flag) if flag == "--config" => {
             Config::read(&PathBuf::from(args.next().ok_or("missing config path")?))?
         }
@@ -133,7 +136,7 @@ fn main() -> Result<()> {
         }
     })?;
     while running.load(Ordering::Relaxed) {
-        if let Err(e) = session(config.shell.clone(), &running, &wake) {
+        if let Err(e) = session(config.shell.clone(), live, &running, &wake) {
             eprintln!("aurora-shell: {e}");
         }
         *wake.lock().unwrap() = None;
@@ -145,6 +148,7 @@ fn main() -> Result<()> {
 }
 fn session(
     settings: ShellConfig,
+    live: bool,
     running: &AtomicBool,
     wake: &Mutex<Option<LoopSignal>>,
 ) -> Result<()> {
@@ -217,7 +221,15 @@ fn session(
         status: String::new(),
         children: vec![],
     };
+    let profile = if live {
+        profile::Watch::start(ev.get_signal())
+    } else {
+        None
+    };
     while running.load(Ordering::Relaxed) {
+        if let Some(cfg) = profile.as_ref().and_then(profile::Watch::take) {
+            app.update_layout(cfg, &qh);
+        }
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if app.minute != now / 60 {
             app.minute = now / 60;
@@ -236,6 +248,42 @@ fn session(
     Ok(())
 }
 impl Shell {
+    fn update_layout(&mut self, cfg: ShellConfig, qh: &QueueHandle<Self>) {
+        let explicit_changed = self.settings.panels.is_some() != cfg.panels.is_some();
+        if !explicit_changed && self.settings.panel_layout() == cfg.panel_layout() {
+            return;
+        }
+        self.settings.panels = cfg.panels;
+        self.settings.panel_edge = cfg.panel_edge;
+        self.settings.panel_height = cfg.panel_height;
+        for out in self.output_state.outputs().collect::<Vec<_>>() {
+            let name = self
+                .output_state
+                .info(&out)
+                .and_then(|i| i.name)
+                .unwrap_or_default();
+            let desired = self.settings.panels_for(&name);
+            // Creation order is also exclusive-zone arrangement order. Preserve
+            // the identical prefix; rebuild the rest, including reorders.
+            let mut kept = 0;
+            let mut changed = explicit_changed;
+            self.panes.retain(|p| {
+                if p.out != out || p.kind != Kind::Panel {
+                    return true;
+                }
+                changed |= p.panel.as_ref() != desired.get(kept);
+                if changed {
+                    false
+                } else {
+                    kept += 1;
+                    true
+                }
+            });
+            for panel in desired.into_iter().skip(kept) {
+                self.create(qh, out.clone(), Kind::Panel, Some(panel));
+            }
+        }
+    }
     fn receive(&mut self, msg: &str) {
         let mut lines = msg.lines();
         let mut f = lines.next().unwrap_or("").split_whitespace();

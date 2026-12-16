@@ -394,6 +394,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-profile-client"
+version = "0.11.0-dev.1"
+dependencies = [
+ "aurora-core",
+ "gio",
+]
+
+[[package]]
 name = "aurora-settings"
 version = "0.11.0-dev.1"
 dependencies = [
@@ -409,7 +417,9 @@ name = "aurora-shell"
 version = "0.11.0-dev.1"
 dependencies = [
  "ab_glyph",
+ "async-channel",
  "aurora-core",
+ "aurora-profile-client",
  "aurora-shell-common",
  "ctrlc",
  "font8x8",
@@ -459,6 +469,7 @@ name = "aurora-ui"
 version = "0.11.0-dev.1"
 dependencies = [
  "aurora-core",
+ "aurora-profile-client",
  "gtk4",
  "rustix 1.1.6",
  "tempfile",

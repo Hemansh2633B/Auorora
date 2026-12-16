@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 [dependencies]
+aurora-profile-client = { path = "../aurora-profile-client" }
 tempfile="3"
 rustix={version="1",features=["fs","process"]}
 aurora-core = {path="../aurora-core"}

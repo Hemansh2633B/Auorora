@@ -12,6 +12,7 @@ members = [
     "crates/aurora-system-services",
     "crates/aurora-settings",
     "crates/aurora-portal",
+    "crates/aurora-profile-client",
     "crates/aurora-ui",
     "crates/aurora-clipboard",
     "crates/aurora-display-editor",
