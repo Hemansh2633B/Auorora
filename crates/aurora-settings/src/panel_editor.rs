@@ -340,7 +340,11 @@ fn patch(doc: &mut DocumentMut, layout: &[Panel]) -> Result<(), String> {
     let mut fragment = text.parse::<DocumentMut>().map_err(|e| e.to_string())?;
     let item = fragment.remove("panels").ok_or("missing panel layout")?;
     // Inline [shell] values cannot contain an array of tables as an Item.
-    if doc.get("shell").is_some_and(|i| i.is_inline_table()) {
+    if !doc.contains_key("shell") {
+        // Indexing a missing parent synthesizes an inline table in toml_edit,
+        // which cannot hold the [[shell.panels]] array-of-tables item.
+        doc["shell"] = toml_edit::Item::Table(toml_edit::Table::new());
+    } else if doc.get("shell").is_some_and(|i| i.is_inline_table()) {
         let shell = doc
             .remove("shell")
             .unwrap()
@@ -402,6 +406,20 @@ mod tests {
         assert_eq!(layout[0].widgets[0].id, "meeting");
         assert_eq!(layout[0].widgets[0].kind, Kind::Launcher);
         assert!(!layout[0].widgets[0].hour12);
+    }
+    #[test]
+    fn first_panel_edit_creates_a_table_in_a_minimal_profile() {
+        let mut doc: DocumentMut = "# user setting\nmax_windows=4".parse().unwrap();
+        let layouts = [
+            PanelPreset::Empty.instantiate(PanelId("empty".into())),
+            PanelPreset::Dock.instantiate(PanelId("dock".into())),
+        ];
+        patch(&mut doc, &layouts).unwrap();
+        let text = doc.to_string();
+        assert!(text.contains("# user setting"));
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.max_windows, 4);
+        assert_eq!(cfg.shell.panel_layout(), layouts);
     }
     #[test]
     fn migrates_only_on_edit_and_round_trips() {
