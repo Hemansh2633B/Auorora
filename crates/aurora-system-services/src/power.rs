@@ -131,13 +131,14 @@ pub(super) fn session_actions(s: Rc<State>, ep: Endpoint, mut view: View, index:
     });
 }
 pub(super) const KBD: &str = "org.freedesktop.UPower.KbdBacklight";
-const KBD_PATH: &str = "/org/freedesktop/UPower/KbdBacklight";
+pub(super) const KBD_PATH: &str = "/org/freedesktop/UPower/KbdBacklight";
 fn light_view(max: i32, level: i32) -> View {
     let mut v = View::default();
     if max < 1 || !(0..=max).contains(&level) {
         v.label("Keyboard backlight: NOT AVAILABLE");
         return v;
     }
+    v.keyboard_light = Some(KeyboardLight { max, level });
     v.label(format!("Keyboard backlight: {level} of {max}"));
     let mut seen = Vec::new();
     for (label, n) in [
@@ -183,6 +184,8 @@ mod light_tests {
         assert!(light_view(0, 0).commands.is_empty());
         assert!(light_view(2, 3).commands.is_empty());
         let view = light_view(1, 0);
+        let light = view.keyboard_light.unwrap();
+        assert!(light.set(-1).is_none() && light.set(0).is_none() && light.set(2).is_none());
         assert_eq!(view.commands.len(), 1);
         assert_eq!(
             view.commands[0].params.as_ref().unwrap().get::<(i32,)>(),

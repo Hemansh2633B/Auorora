@@ -3,7 +3,11 @@ use gtk::{glib, prelude::*};
 use std::rc::Rc;
 pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    page.append(&body);
+    if matches!(service, Service::KeyboardLight) {
+        page.prepend(&body);
+    } else {
+        page.append(&body);
+    }
     let note = gtk::Label::builder()
         .wrap(true)
         .xalign(0.)
@@ -62,6 +66,30 @@ pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch 
                     .wrap(true)
                     .build(),
             )
+        }
+        if let Some(light) = view.keyboard_light {
+            let (max, level) = light.levels();
+            let scale =
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, 0., f64::from(max), 1.);
+            scale.set_value(f64::from(level));
+            scale.set_digits(0);
+            scale.set_draw_value(true);
+            scale.update_property(&[gtk::accessible::Property::Label("Keyboard backlight level")]);
+            body.append(&scale);
+            let apply = gtk::Button::with_label("Set keyboard backlight");
+            let permit = permit.clone();
+            let note = note.clone();
+            apply.connect_clicked(move |_| {
+                if let Some(cmd) = light.set(scale.value().round() as i32) {
+                    let note = note.clone();
+                    permit.invoke(&cmd, move |r| {
+                        if let Err(e) = r {
+                            note.set_text(&e);
+                        }
+                    });
+                }
+            });
+            body.append(&apply);
         }
         for cmd in view.commands {
             let button = gtk::Button::with_label(&cmd.label);
@@ -235,4 +263,38 @@ pub fn input(page: &gtk::Box) {
         let _ = immediate();
     });
     glib::timeout_add_seconds_local(4, move || update());
+}
+
+/// Toolkit modifier state, not a claim about physical lock LEDs.
+pub fn locks(page: &gtk::Box) {
+    let label = gtk::Label::builder().xalign(0.).build();
+    page.prepend(&label);
+    let weak = label.downgrade();
+    let refresh = Rc::new(move || {
+        let Some(label) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if label.is_mapped() {
+            let keyboard = label.display().default_seat().and_then(|s| s.keyboard());
+            let state = keyboard.map_or_else(
+                || "Lock state: NOT AVAILABLE".into(),
+                |k| {
+                    let on = |b| if b { "on" } else { "off" };
+                    format!(
+                        "Lock state: Caps {} · Num {} · Scroll {}",
+                        on(k.is_caps_locked()),
+                        on(k.is_num_locked()),
+                        on(k.is_scroll_locked())
+                    )
+                },
+            );
+            label.set_text(&state);
+        }
+        glib::ControlFlow::Continue
+    });
+    let immediate = refresh.clone();
+    label.connect_map(move |_| {
+        let _ = immediate();
+    });
+    glib::timeout_add_seconds_local(2, move || refresh());
 }

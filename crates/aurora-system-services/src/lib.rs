@@ -61,10 +61,34 @@ pub struct Command {
 }
 #[derive(Default)]
 pub struct View {
+    pub keyboard_light: Option<KeyboardLight>,
     pub network_state: Option<u8>,
     pub battery: Option<(u8, bool)>,
     pub lines: Vec<String>,
     pub commands: Vec<Command>,
+}
+#[derive(Clone, Copy)]
+pub struct KeyboardLight {
+    max: i32,
+    level: i32,
+}
+impl KeyboardLight {
+    pub fn levels(self) -> (i32, i32) {
+        (self.max, self.level)
+    }
+    pub fn set(self, n: i32) -> Option<Command> {
+        if !(0..=self.max).contains(&n) || n == self.level {
+            return None;
+        }
+        Some(Command {
+            label: "Set keyboard backlight".into(),
+            confirmation: None,
+            path: power::KBD_PATH.into(),
+            iface: power::KBD,
+            method: "SetBrightness",
+            params: Some((n,).to_variant()),
+        })
+    }
 }
 impl View {
     fn label(&mut self, s: impl Into<String>) {

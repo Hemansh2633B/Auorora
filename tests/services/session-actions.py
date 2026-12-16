@@ -50,10 +50,23 @@ def click(label,modal=False):
     wait('activate '+label,activate)
 with ExitStack() as stack:
     conn=Gio.bus_get_sync(Gio.BusType.SYSTEM,None)
+    light_path='/org/freedesktop/UPower/KbdBacklight'; light_iface='org.freedesktop.UPower.KbdBacklight'
+    light_xml=f'<node><interface name="{light_iface}"><method name="GetMaxBrightness"><arg type="i" direction="out"/></method><method name="GetBrightness"><arg type="i" direction="out"/></method><method name="SetBrightness"><arg type="i" direction="in"/></method></interface></node>'
+    level=[1];writes=[]
+    def light_call(_,sender,p,i,method,args,inv):
+        assert i==light_iface and p==light_path
+        if method=='SetBrightness':
+            n,=args.unpack();assert 0<=n<=4;writes.append(n);level[0]=n;inv.return_value(GLib.Variant('()',()));return
+        inv.return_value(GLib.Variant('(i)',(4 if method=='GetMaxBrightness' else level[0],)))
+    light_info=Gio.DBusNodeInfo.new_for_xml(light_xml)
+    stack.callback(conn.unregister_object,conn.register_object(light_path,light_info.interfaces[0],light_call,None,None))
+    power_token=Gio.bus_own_name_on_connection(conn,'org.freedesktop.UPower',Gio.BusNameOwnerFlags.DO_NOT_QUEUE,None,None)
+    stack.callback(Gio.bus_unown_name,power_token)
     info=Gio.DBusNodeInfo.new_for_xml(xml)
     stack.callback(conn.unregister_object,conn.register_object(path,info.interfaces[0],dispatch,None,None))
     def own():return Gio.bus_own_name_on_connection(conn,name,Gio.BusNameOwnerFlags.DO_NOT_QUEUE,None,None)
     token=own();child=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),os.environ['TEST_SETTINGS_BIN']],stdin=sp.DEVNULL);stack.callback(child.wait,4);stack.callback(child.terminate)
+    click('Keyboard');assert not writes;click('Full brightness');wait('authorized backlight level',lambda:writes==[4]);click('Turn backlight off');wait('restored dark level',lambda:writes==[4,0]);
     click('Session');click('Suspend');click('Cancel',True);assert not attempts and not node('Shut down') and not node('Restart')
     click('Suspend');click('Suspend',True);wait('interactive denial',lambda:attempts==[(True,)])
     click('Inhibit idle sleep while Settings is open');wait('returned fd',lambda:len(pipes)==1)
