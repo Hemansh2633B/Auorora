@@ -62,9 +62,16 @@ pub enum Kind {
     Notifications,
     Tray,
     Desktop,
+    Battery,
+    Clipboard,
+    Files,
+    Terminal,
+    Monitor,
+    MinimizeAll,
+    Trash,
 }
 impl Kind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 16] = [
         Self::Launcher,
         Self::Tasks,
         Self::Pager,
@@ -74,9 +81,65 @@ impl Kind {
         Self::Notifications,
         Self::Tray,
         Self::Clock,
+        Self::Battery,
+        Self::Clipboard,
+        Self::Files,
+        Self::Terminal,
+        Self::Monitor,
+        Self::MinimizeAll,
+        Self::Trash,
     ];
     pub fn metadata(self) -> Metadata {
         let (description, icon, minimum, preferred, update) = match self {
+            Self::Trash => (
+                "Inspect the system trash in Files",
+                "user-trash-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
+            Self::Battery => (
+                "Battery level and Power settings",
+                "battery-symbolic",
+                32,
+                96,
+                "status stream",
+            ),
+            Self::Clipboard => (
+                "Open the private clipboard manager",
+                "edit-paste-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
+            Self::Files => (
+                "Browse files and folders",
+                "folder-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
+            Self::Terminal => (
+                "Open a terminal",
+                "utilities-terminal-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
+            Self::Monitor => (
+                "Inspect running processes",
+                "utilities-system-monitor-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
+            Self::MinimizeAll => (
+                "Toggle the windows on this workspace without closing them",
+                "user-desktop-symbolic",
+                32,
+                96,
+                "on demand",
+            ),
             Self::Launcher => (
                 "Search installed desktop entries",
                 "view-app-grid-symbolic",
@@ -151,6 +214,13 @@ impl Kind {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Trash => "Trash",
+            Self::Battery => "Battery",
+            Self::Clipboard => "Clipboard history",
+            Self::Files => "Files",
+            Self::Terminal => "Terminal",
+            Self::Monitor => "System Monitor",
+            Self::MinimizeAll => "Minimize or restore all",
             Self::Launcher => "Applications",
             Self::Tasks => "Task overview",
             Self::Pager => "Workspaces",
@@ -234,6 +304,7 @@ pub enum PanelPreset {
     Standard,
     Empty,
     Dock,
+    QuickAccess,
 }
 impl PanelPreset {
     pub fn instantiate(self, id: PanelId) -> Panel {
@@ -245,6 +316,20 @@ impl PanelPreset {
         match self {
             Self::Standard => (),
             Self::Empty => p.widgets.clear(),
+            Self::QuickAccess => {
+                p.widgets = [
+                    Kind::Launcher,
+                    Kind::Files,
+                    Kind::Terminal,
+                    Kind::Monitor,
+                    Kind::Clipboard,
+                    Kind::Trash,
+                    Kind::Battery,
+                    Kind::MinimizeAll,
+                ]
+                .map(Widget::new)
+                .into();
+            }
             Self::Dock => {
                 p.length = 320;
                 p.inset = 12;

@@ -16,6 +16,10 @@ A missing `api` means 1. `hour12` belongs only to clock. An unsupported version,
 | `desktop` | Existing GTK desktop links and workspace management; compact settings action on SCTK. |
 | `clock` | Minute-driven text; GTK calendar popover. No per-widget ticking process. |
 | `volume`, `network` | Share the shell's pre-existing status snapshot; open Audio or Network Settings for an authorized mutation. No made-up level on provider loss. GTK's legacy summary can also use GIO network availability (not SSID or internet connectivity). |
+| `battery` | Shares the existing status feed. Shows charge if known and opens Power Settings. |
+| `files`, `terminal`, `monitor`, `clipboard` | Open the corresponding Aurora application. The clipboard widget never fetches clipboard contents. |
+| `trash` | Opens Files’ dedicated `trash:///` view. Refresh reads the system provider; emptying requires confirmation and is disabled for a truncated listing. No fallback that deletes local trash paths. |
+| `minimize_all` | The compositor marks mapped windows on the active workspace that it minimized. Invoke again to restore that batch, without activating every member in turn. Individually restored, transferred, unmapped or closed windows no longer belong to the batch. This is not a temporary desktop peek. |
 | `notifications` | Opens the registered notification center desktop entry; not a second notification daemon. |
 | `tray` | GTK queries an **existing** StatusNotifierWatcher on opening the menu (max 16 rows; bounded reply, timeouts, no auto-start). Targets on the session bus are resolved to unique owners, rechecked on click, and activated using the fixed SNI method. Menu close cancels enumeration. This is not a full watcher, icon renderer or DBusMenu host. SCTK reports the limitation. |
 

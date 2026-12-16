@@ -1,6 +1,7 @@
 use aurora_ui::file_clipboard as clipboard;
 mod listing;
 mod manager;
+mod trash;
 use aurora_ui::transfer;
 use gtk::{gio, glib, prelude::*};
 use std::{
@@ -336,6 +337,14 @@ impl View {
             self.places.append(&b)
         };
         add("Home", gio::File::for_path(glib::home_dir()));
+        let trash = gtk::Button::with_label("Trash");
+        let window = self.win.clone();
+        trash.connect_clicked(move |_| {
+            if let Some(app) = window.upgrade().and_then(|w| w.application()) {
+                trash::open(&app);
+            }
+        });
+        self.places.append(&trash);
         for d in [
             glib::UserDirectory::Documents,
             glib::UserDirectory::Downloads,
@@ -1071,6 +1080,10 @@ fn main() -> glib::ExitCode {
     });
     app.connect_open(|a, files, _| {
         for f in files.iter().take(8) {
+            if f.equal(&gio::File::for_uri("trash:///")) {
+                trash::open(a);
+                continue;
+            }
             if !reuse(f, &[]) {
                 open_at(a, f.clone(), vec![])
             }

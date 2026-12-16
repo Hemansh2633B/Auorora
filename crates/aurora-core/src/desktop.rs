@@ -106,6 +106,7 @@ struct Window {
     floating: Option<Rect>,
     hidden: bool,
     minimized: bool,
+    batch_minimized: bool,
 }
 
 /// Bounded role registry in back-to-front stacking order. Workspace order is separate.
@@ -163,6 +164,7 @@ impl WindowManager {
             exception: false,
             hidden: false,
             minimized: false,
+            batch_minimized: false,
             slot: None,
             floating: None,
             id,
@@ -209,6 +211,7 @@ impl WindowManager {
             return Err(WindowError::InvalidTransition);
         }
         self.windows[index].minimized = false;
+        self.windows[index].batch_minimized = false;
         self.raise(id)
     }
     pub fn minimized(&self, id: WindowId) -> bool {
@@ -220,7 +223,32 @@ impl WindowManager {
             return Err(WindowError::InvalidTransition);
         }
         self.windows[i].minimized = true;
+        self.windows[i].batch_minimized = false;
         Ok(())
+    }
+    /// Toggle only windows this action hid on the active workspace. Keep the
+    /// stacking order, and never resurrect a manually minimized or closed role.
+    pub fn toggle_minimize_all(&mut self) {
+        let ws = self.active;
+        let restore = self
+            .windows
+            .iter()
+            .any(|w| w.workspace == ws && w.batch_minimized);
+        for w in self
+            .windows
+            .iter_mut()
+            .filter(|w| w.workspace == ws && w.state == WindowState::Mapped)
+        {
+            if restore {
+                if w.batch_minimized {
+                    w.batch_minimized = false;
+                    w.minimized = false;
+                }
+            } else if w.output.is_some() && !w.minimized {
+                w.batch_minimized = true;
+                w.minimized = true;
+            }
+        }
     }
     fn raise(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
@@ -241,6 +269,7 @@ impl WindowManager {
         self.windows[index].slot = None;
         self.windows[index].hidden = false;
         self.windows[index].minimized = false;
+        self.windows[index].batch_minimized = false;
         self.windows[index].snap = None;
         if let Some(r) = self.windows[index].floating.take() {
             self.windows[index].geometry = r;
@@ -428,6 +457,10 @@ impl WindowManager {
                 .order
                 .retain(|v| *v != id);
             self.spaces.get_mut(&dest).unwrap().order.push(id);
+            if self.windows[i].batch_minimized {
+                self.windows[i].batch_minimized = false;
+                self.windows[i].minimized = false;
+            }
             self.windows[i].workspace = dest;
             self.raise(id)?;
         }

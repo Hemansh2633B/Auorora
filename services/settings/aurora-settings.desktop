@@ -6,7 +6,7 @@ Exec=aurora-settings
 Icon=org.aurora.Settings
 OnlyShowIn=X-Aurora;
 Categories=Settings;
-Actions=Audio;Network;Panels;
+Actions=Audio;Network;Panels;Appearance;Keyboard;Mouse;Windows;Displays;Bluetooth;Power;Session;Notifications;Privacy;About;
 
 [Desktop Action Audio]
 Name=Audio
@@ -19,3 +19,47 @@ Exec=aurora-settings Network
 [Desktop Action Panels]
 Name=Panels
 Exec=aurora-settings Panels
+
+[Desktop Action Appearance]
+Name=Appearance
+Exec=aurora-settings Appearance
+
+[Desktop Action Keyboard]
+Name=Keyboard
+Exec=aurora-settings Keyboard
+
+[Desktop Action Mouse]
+Name=Mouse
+Exec=aurora-settings Mouse
+
+[Desktop Action Windows]
+Name=Windows
+Exec=aurora-settings Windows
+
+[Desktop Action Displays]
+Name=Displays
+Exec=aurora-settings Displays
+
+[Desktop Action Bluetooth]
+Name=Bluetooth
+Exec=aurora-settings Bluetooth
+
+[Desktop Action Power]
+Name=Power
+Exec=aurora-settings Power
+
+[Desktop Action Session]
+Name=Session
+Exec=aurora-settings Session
+
+[Desktop Action Notifications]
+Name=Notifications
+Exec=aurora-settings Notifications
+
+[Desktop Action Privacy]
+Name=Privacy
+Exec=aurora-settings Privacy
+
+[Desktop Action About]
+Name=About
+Exec=aurora-settings About

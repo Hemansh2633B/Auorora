@@ -119,6 +119,10 @@ impl AppState {
                     let _ = self.windows.snap(id, cell);
                 }
             }
+            Action::MinimizeAll => {
+                self.panel_keyboard = None;
+                self.windows.toggle_minimize_all();
+            }
             Action::Minimize => {
                 if let Some(id) = old {
                     let _ = self.windows.minimize(id);

@@ -81,6 +81,7 @@ Rootless X11 compatibility using the existing Wayland window policy.
 
 %package files
 Summary: Browse folders and manage files
+Recommends: gvfs
 
 %description files
 Browse folders and manage files using a native GTK4 application.

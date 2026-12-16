@@ -360,6 +360,13 @@ impl App {
         self.entry.file_name().and_then(|s| s.to_str()) == Some(name)
     }
     pub fn launch(&self) -> std::io::Result<Child> {
+        self.launch_with_uri(None)
+    }
+    /// Only the Files trash widget supplies a URI; never pass typed search input.
+    pub fn open_trash(&self) -> std::io::Result<Child> {
+        self.launch_with_uri(Some("trash:///"))
+    }
+    fn launch_with_uri(&self, uri: Option<&str>) -> std::io::Result<Child> {
         if !executable(&self.argv[0]) {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -368,6 +375,9 @@ impl App {
         }
         let mut cmd = Command::new("/usr/bin/gio");
         cmd.arg("launch").arg(&self.entry);
+        if let Some(uri) = uri {
+            cmd.arg(uri);
+        }
         // Never accidentally launch an X11 client on Winit's *host* display.
         cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");
         if let (Some(runtime), Ok(socket)) =

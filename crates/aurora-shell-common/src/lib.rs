@@ -1,5 +1,6 @@
 //! Read-only resources; no compositor or GTK window state.
 pub mod apps;
+pub mod calculator;
 pub mod status;
 use gdk_pixbuf::Pixbuf;
 use std::{env, path::PathBuf};

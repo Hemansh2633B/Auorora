@@ -117,6 +117,7 @@ struct PanelView {
     panel: gtk::Window,
     hour12: bool,
     volume: gtk::Button,
+    battery: gtk::Button,
     spaces: gtk::ComboBoxText,
     space_rows: Vec<(u8, String, bool)>,
     space_admin: gtk::MenuButton,
@@ -384,7 +385,26 @@ impl Shell {
         }
         let volume = gtk::Button::with_label("Volume unavailable");
         let alerts = gtk::Button::with_label("Notifications");
+        let battery = gtk::Button::with_label("Battery unavailable");
+        let minimize_all = gtk::Button::with_label("Minimize or restore all");
+        let weak = Rc::downgrade(self);
+        minimize_all.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.send("2 minimize-all");
+            }
+        });
+        let trash = gtk::Button::with_label("Trash");
+        let files = gtk::Button::with_label("Files");
+        let terminal = gtk::Button::with_label("Terminal");
+        let monitor = gtk::Button::with_label("System Monitor");
+        let clipboard = gtk::Button::with_label("Clipboard history");
         for (button, entry, action) in [
+            (&trash, "org.aurora.Files.desktop", Some("Trash")),
+            (&battery, "aurora-settings.desktop", Some("Power")),
+            (&files, "org.aurora.Files.desktop", None),
+            (&terminal, "org.aurora.Terminal.desktop", None),
+            (&monitor, "org.aurora.SystemMonitor.desktop", None),
+            (&clipboard, "aurora-clipboard.desktop", None),
             (&volume, "aurora-settings.desktop", Some("Audio")),
             (&net_button, "aurora-settings.desktop", Some("Network")),
             (&alerts, "aurora-notifications.desktop", None),
@@ -428,6 +448,13 @@ impl Shell {
                 WidgetKind::Network if explicit => net_button.upcast_ref(),
                 WidgetKind::Network => network.upcast_ref(),
                 WidgetKind::Notifications => alerts.upcast_ref(),
+                WidgetKind::Trash => trash.upcast_ref(),
+                WidgetKind::Battery => battery.upcast_ref(),
+                WidgetKind::MinimizeAll => minimize_all.upcast_ref(),
+                WidgetKind::Clipboard => clipboard.upcast_ref(),
+                WidgetKind::Files => files.upcast_ref(),
+                WidgetKind::Terminal => terminal.upcast_ref(),
+                WidgetKind::Monitor => monitor.upcast_ref(),
                 WidgetKind::Volume => volume.upcast_ref(),
                 WidgetKind::Tray => tray.as_ref().expect("tray configured").upcast_ref(),
                 WidgetKind::Clock => {
@@ -493,6 +520,7 @@ impl Shell {
             explicit,
             panel,
             hour12,
+            battery,
             volume,
             spaces,
             space_admin,
@@ -540,7 +568,16 @@ impl Shell {
         };
         for head in self.heads.borrow().values() {
             for p in &head.panels {
-                p.network.set_text(text);
+                p.network.set_text(if p.explicit {
+                    service
+                        .split(" · ")
+                        .find(|s| matches!(*s, "Online" | "Offline" | "Connecting"))
+                        .unwrap_or("Network unavailable")
+                } else {
+                    text
+                });
+                p.battery
+                    .set_label(aurora_shell_common::status::battery_label(&service));
                 p.volume.set_label(
                     service
                         .split(" · ")

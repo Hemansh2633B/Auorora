@@ -48,8 +48,8 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | W20 | Command shortcuts and user-defined launchers | R: explicit desktop entries | PARTIAL | shell clients | registry + provider snapshots | Preview executable/argv, never evaluate typed search as shell. |
 | W21 | Image frame and desktop information widgets | R: bounded image decoding | MISSING | shell clients | registry + provider snapshots | Remove widget and release all file monitors and textures. |
 | W22 | Global menu panel and application menu bar | S: menu exporter and focused task | MISSING | shell + app integration | verified task/exporter identity | Change focus and invoke an item only on the current exporter; clear on disconnect. |
-| W23 | Trash widget | S: GIO trash provider | MISSING | shell + Files | trash URI support | Open and confirm emptying real trash; unavailable is not empty. |
-| W24 | Minimize all and restore batch | R: compositor-owned actions | MISSING | compositor + shells | task identity, D07 | Preserve previously minimized windows and ignore retired IDs during restore. |
+| W23 | Trash widget | S: bounded GIO trash view in Files | PARTIAL | shell + Files | trash URI support | Open and confirm emptying real trash; unavailable is not empty. |
+| W24 | Minimize all and restore batch | R: per-workspace compositor batch | PARTIAL | compositor + shells | task identity, D07 | Preserve previously minimized windows and ignore retired IDs during restore. |
 
 ## Launcher and Runner
 
@@ -61,12 +61,12 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | L04 | Recent files, places and search history | R: local index | MISSING | shell-common + launcher | desktop entries, optional providers | Respect privacy opt-out and clear without touching source files. |
 | L05 | Desktop actions, context, uninstall and launch feedback | S: desktop files/package backend | PARTIAL | shell-common + launcher | desktop entries, optional providers | Distinguish spawned, mapped and failed, confirm removal. |
 | L06 | Runner API, keywords, cancellation and deadlines | X: isolated providers | MISSING | shell-common + launcher | desktop entries, optional providers | Older query never replaces newer results and timeout releases resources. |
-| L07 | File/folder and common-location runner | S: GIO | MISSING | shell-common + launcher | desktop entries, optional providers | Bound results and never crawl private volumes implicitly. |
-| L08 | Calculator, units, math, date/time | R: expression runner | MISSING | shell-common + launcher | desktop entries, optional providers | Reject invalid units and bounded recursion, locale-correct result. |
+| L07 | File/folder and common-location runner | S: GTK XDG places (no index) | PARTIAL | shell-common + launcher | desktop entries, optional providers | Bound results and never crawl private volumes implicitly. |
+| L08 | Calculator, units, math, date/time | R: arithmetic and compatible unit conversion | PARTIAL | shell-common + launcher | desktop entries, optional providers | Reject invalid units and bounded recursion, locale-correct result. |
 | L09 | Window, process and Settings search | R: typed results | PARTIAL | shell-common + launcher | desktop entries, optional providers | Re-resolve identity at activation, stale targets disabled. |
 | L10 | Media, clipboard and system action runners | S: explicit capabilities | MISSING | shell-common + launcher | desktop entries, optional providers | Require permission for clipboard and confirmation for dangerous actions. |
 | L11 | Optional web search and custom commands | X: opt-in | MISSING | shell-common + launcher | desktop entries, optional providers | No network until consent, execute literal argv only. |
-| L12 | Search and invoke named global shortcuts | R: indexed registered actions | MISSING | shell + shortcut policy | I01, L06 | Search action names by keyboard; reject stale or unauthorized actions without parsing shell commands. |
+| L12 | Search and invoke named global shortcuts | R: four allowlisted workspace actions | PARTIAL | shell + shortcut policy | I01, L06 | Search action names by keyboard; reject stale or unauthorized actions without parsing shell commands. |
 
 ## Tasks, tray and notifications
 
@@ -175,7 +175,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | U07 | Software Center: installed/catalog search, details, icons and sources | S: AppStream/PackageKit/Flatpak | MISSING | applications + packaging | GTK4, Fedora splits | Show backend identity and actual installed state. |
 | U08 | Install/remove/update, fonts, permissions and optional components | S: authorized transactions | MISSING | applications + packaging | GTK4, Fedora splits | Surface cancel/errors and don't bypass polkit. |
 | U09 | Disk overview and backup/restore | S: UDisks and backup provider | MISSING | applications + packaging | GTK4, Fedora splits | Verify restore before claiming backup success. |
-| U10 | Emoji and character selectors | R: Unicode data | MISSING | applications + packaging | GTK4, Fedora splits | Select by name, skin tone, keyboard and accessible label. |
+| U10 | Emoji and character selectors | S: GTK launcher emoji chooser | PARTIAL | applications + packaging | GTK4, Fedora splits | Select by name, skin tone, keyboard and accessible label. |
 | U11 | Printer/Bluetooth/network management UIs | S: Settings modules | PARTIAL | applications + packaging | GTK4, Fedora splits | Avoid extra daemons, reflect device disappearance during action. |
 | U12 | KDE-specific engines and unrelated Gear apps | N: independent Rust/Pixel World design | NOT_APPLICABLE | applications + packaging | GTK4, Fedora splits | No Qt/KDE runtime, no Breeze assets. |
 
@@ -190,4 +190,4 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | R05 | Companion discovery/pairing/encrypted transfer | X: paired devices | BLOCKED | portal + compositor security review | consent and revocable sessions | Authenticate peers, explicit destination, secure unpair erases grants. |
 | R06 | Device notifications, clipboard, media and presentation control | X: per-peer grants | BLOCKED | portal + compositor security review | consent and revocable sessions | Approve each capability, revoke without enabling arbitrary input. |
 
-**Inventory totals:** BLOCKED 9, MISSING 47, NOT_APPLICABLE 2, PARTIAL 76 (134 contracts).
+**Inventory totals:** BLOCKED 9, MISSING 41, NOT_APPLICABLE 2, PARTIAL 82 (134 contracts).

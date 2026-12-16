@@ -401,6 +401,12 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Keyboard",
+        "Minimize or restore all on workspace",
+        "keybindings.bindings.minimize_all",
+        Text(""),
+    ),
+    Field(
+        "Keyboard",
         "Minimize window",
         "keybindings.bindings.minimize",
         Text("mod+h"),

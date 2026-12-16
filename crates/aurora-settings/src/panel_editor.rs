@@ -17,6 +17,12 @@ pub struct Editor {
     dirty: Cell<bool>,
 }
 impl Editor {
+    fn next_panel_id(panels: &[Panel]) -> PanelId {
+        let n = (1..)
+            .find(|n| !panels.iter().any(|p| p.id.0 == format!("panel-{n}")))
+            .unwrap();
+        PanelId(format!("panel-{n}"))
+    }
     pub fn new(host: &gtk::Box) -> Rc<Self> {
         let hint = gtk::Label::new(Some(
             "Save to apply to the default profile in either shell. Reload discards edits.",
@@ -45,12 +51,10 @@ impl Editor {
             ("Add panel", PanelPreset::Standard),
             ("Add empty panel", PanelPreset::Empty),
             ("Add floating dock", PanelPreset::Dock),
+            ("Add quick-access panel", PanelPreset::QuickAccess),
         ] {
             editor.button(&editor.presets, label, true, move |v| {
-                let n = (1..)
-                    .find(|n| !v.iter().any(|p| p.id.0 == format!("panel-{n}")))
-                    .unwrap();
-                v.push(preset.instantiate(PanelId(format!("panel-{n}"))));
+                v.push(preset.instantiate(Self::next_panel_id(v)));
             });
         }
         editor.bind(&editor.reset, |v| *v = vec![Panel::default()]);
@@ -73,11 +77,12 @@ impl Editor {
         label: &str,
         enabled: bool,
         f: impl Fn(&mut Vec<Panel>) + 'static,
-    ) {
+    ) -> gtk::Button {
         let b = gtk::Button::with_label(label);
         b.set_sensitive(enabled);
         row.append(&b);
         self.bind(&b, f);
+        b
     }
     fn bind(self: &Rc<Self>, b: &gtk::Button, f: impl Fn(&mut Vec<Panel>) + 'static) {
         let weak = Rc::downgrade(self);
@@ -165,6 +170,23 @@ impl Editor {
             if p.locked {
                 continue;
             }
+            self.button(&content, "Duplicate panel", draft.len() < 8, move |v| {
+                let mut copy = v[i].clone();
+                copy.id = Self::next_panel_id(v);
+                v.insert(i + 1, copy);
+            });
+            self.button(
+                &content,
+                "Move panel earlier",
+                i > 0 && !draft[i.saturating_sub(1)].locked,
+                move |v| v.swap(i, i - 1),
+            );
+            self.button(
+                &content,
+                "Move panel later",
+                draft.get(i + 1).is_some_and(|p| !p.locked),
+                move |v| v.swap(i, i + 1),
+            );
             self.button(&content, "Remove panel", true, move |v| {
                 v.remove(i);
             });
@@ -315,11 +337,15 @@ impl Editor {
                     );
                 }
             }
+            let search = gtk::SearchEntry::new();
+            search.set_placeholder_text(Some("Find a widget to add…"));
+            self.field(&content, i, "Available widgets", &search);
+            let mut catalog = Vec::new();
             for k in Kind::ALL
                 .into_iter()
                 .filter(|k| !p.widgets.iter().any(|w| w.kind == *k))
             {
-                self.button(&content, &format!("Add {}", k.label()), true, move |v| {
+                let b = self.button(&content, &format!("Add {}", k.label()), true, move |v| {
                     let mut widget = Widget::new(k);
                     let base = widget.id.clone();
                     for suffix in 1.. {
@@ -330,7 +356,25 @@ impl Editor {
                     }
                     v[i].widgets.push(widget);
                 });
+                b.set_tooltip_text(Some(k.metadata().description));
+                catalog.push((k, b));
             }
+            let empty = gtk::Label::new(Some("No available widgets match"));
+            content.append(&empty);
+            empty.set_visible(catalog.is_empty());
+            search.connect_search_changed(move |e| {
+                let mut any = false;
+                for (kind, b) in &catalog {
+                    let found = aurora_core::settings_catalog::matches(
+                        kind.label(),
+                        kind.metadata().description,
+                        &e.text(),
+                    );
+                    b.set_visible(found);
+                    any |= found;
+                }
+                empty.set_visible(!any);
+            });
         }
     }
 }

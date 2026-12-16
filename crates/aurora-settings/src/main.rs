@@ -13,6 +13,7 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    search: gtk::SearchEntry,
     sections: HashMap<&'static str, gtk::ToggleButton>,
     panels: Rc<panel_editor::Editor>,
     _audio: aurora_system_services::audio::Mixer,
@@ -292,9 +293,11 @@ fn main() -> glib::ExitCode {
         let args = cmd.arguments();
         let section = match args.as_slice() {
             [_] => None,
-            [_, name] => name
-                .to_str()
-                .filter(|s| matches!(*s, "Audio" | "Network" | "Panels" | "Keyboard")),
+            [_, name] => name.to_str().filter(|s| {
+                aurora_core::settings_catalog::SECTIONS
+                    .iter()
+                    .any(|(name, _)| name == s)
+            }),
             _ => return 2,
         };
         if args.len() > 1 && section.is_none() {
@@ -303,6 +306,7 @@ fn main() -> glib::ExitCode {
         app.activate();
         if let Some(page) = target.borrow().as_ref() {
             if let Some(b) = section.and_then(|s| page.sections.get(s)) {
+                page.search.set_text("");
                 b.set_active(true);
             }
         }
@@ -370,22 +374,14 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     body.append(&stack);
     let mut pages = HashMap::new();
     let mut sections = HashMap::new();
-    for title in [
-        "Appearance",
-        "Keyboard",
-        "Mouse",
-        "Windows",
-        "Displays",
-        "Audio",
-        "Network",
-        "Bluetooth",
-        "Power",
-        "Session",
-        "Notifications",
-        "Privacy",
-        "About",
-        "Panels",
-    ] {
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Find a setting…"));
+    search.update_property(&[gtk::accessible::Property::Label("Find a settings section")]);
+    sidebar.append(&search);
+    let no_match = gtk::Label::new(Some("No matching sections"));
+    sidebar.append(&no_match);
+    no_match.set_visible(false);
+    for &(title, description) in aurora_core::settings_catalog::SECTIONS {
         let page = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(8)
@@ -398,6 +394,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         stack.add_titled(&scroll, Some(title), title);
         let item = gtk::ToggleButton::with_label(title);
         item.set_group(group.as_ref());
+        item.set_tooltip_text(Some(description));
         let target = stack.clone();
         item.connect_toggled(move |button| {
             if button.is_active() {
@@ -412,6 +409,27 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         sections.insert(title, item);
         pages.insert(title, page);
     }
+    let items = sections.clone();
+    search.connect_search_changed(move |entry| {
+        let query = entry.text();
+        let mut first = None;
+        let mut current_visible = false;
+        for &(title, hint) in aurora_core::settings_catalog::SECTIONS {
+            let button = &items[title];
+            let visible = aurora_core::settings_catalog::matches(title, hint, &query);
+            button.set_visible(visible);
+            if visible && first.is_none() {
+                first = Some(button)
+            }
+            current_visible |= visible && button.is_active();
+        }
+        no_match.set_visible(first.is_none());
+        if !current_visible {
+            if let Some(b) = first {
+                b.set_active(true);
+            }
+        }
+    });
     devices::input(&pages["Mouse"]);
     let test_key = gtk::Button::with_label("Test a physical function key…");
     test_key.connect_clicked(recorder::probe);
@@ -499,6 +517,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     }
     let p = Rc::new(Page {
         sections,
+        search,
         panels: panel_editor::Editor::new(&pages["Panels"]),
         _audio: devices::audio(&pages["Audio"]),
         _providers,

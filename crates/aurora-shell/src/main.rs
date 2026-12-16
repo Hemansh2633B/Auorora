@@ -92,6 +92,7 @@ struct Shell {
     font: Option<ab_glyph::FontArc>,
     wallpaper: Option<gdk_pixbuf::Pixbuf>,
     workspace: u8,
+    spaces: Vec<(u8, String)>,
     tasks: HashMap<u64, String>,
     running_tasks: Vec<(u64, String, String)>,
     task_picker: bool,
@@ -208,6 +209,7 @@ fn session(
         wallpaper: wallpaper::load(),
         settings,
         workspace: 1,
+        spaces: Vec::new(),
         tasks: HashMap::new(),
         running_tasks: Vec::new(),
         task_picker: false,
@@ -289,7 +291,17 @@ impl Shell {
         let mut f = lines.next().unwrap_or("").split_whitespace();
         let mut tasks = HashMap::new();
         let mut running_tasks = Vec::new();
-        for line in lines.take(32) {
+        let mut spaces = Vec::new();
+        for line in lines.take(64) {
+            if let Some(row) = line.strip_prefix("space\t") {
+                let mut f = row.splitn(3, '\t');
+                if let (Some(id @ 1..=9), Some(name)) =
+                    (f.next().and_then(|s| s.parse::<u8>().ok()), f.next())
+                {
+                    spaces.push((id, name.to_owned()));
+                }
+                continue;
+            }
             if let Some(row) = line.strip_prefix("task\t") {
                 let mut p = row.splitn(3, '\t');
                 if let (Some(id), Some(title), Some(app)) =
@@ -340,6 +352,10 @@ impl Shell {
             {
                 self.outputs.insert(name.into(), id);
             }
+        }
+        if self.spaces != spaces {
+            self.spaces = spaces;
+            self.invalidate(Kind::Panel);
         }
         if self.workspace != ws {
             self.workspace = ws;
@@ -450,6 +466,29 @@ impl Shell {
     }
     fn filtered(&self) -> Vec<usize> {
         let q = self.query.to_lowercase();
+        if q.starts_with('=') {
+            return Vec::new();
+        }
+        if let Some(query) = q.strip_prefix("actions:") {
+            return aurora_core::bindings::DESKTOP_ACTIONS
+                .iter()
+                .enumerate()
+                .filter(|(_, (id, title, _))| {
+                    aurora_core::settings_catalog::matches(title, id, query)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
+        if let Some(query) = q.strip_prefix("settings:") {
+            return aurora_core::settings_catalog::SECTIONS
+                .iter()
+                .enumerate()
+                .filter(|(_, (name, hint))| {
+                    aurora_core::settings_catalog::matches(name, hint, query)
+                })
+                .map(|(i, _)| i)
+                .collect();
+        }
         if let Some(q) = q.strip_prefix('@') {
             let q = q.trim();
             return self
@@ -538,7 +577,17 @@ impl Shell {
                             (start, 0, end - start)
                         };
                         let caption = match widget.kind {
-                            WidgetKind::Pager => format!("WS {}", self.workspace),
+                            WidgetKind::Pager => self
+                                .spaces
+                                .iter()
+                                .find(|(id, _)| *id == self.workspace)
+                                .map_or_else(
+                                    || format!("WS {}", self.workspace),
+                                    |(_, name)| format!("WS {name}"),
+                                ),
+                            WidgetKind::Battery => {
+                                aurora_shell_common::status::battery_label(&self.status).into()
+                            }
                             WidgetKind::Clock => {
                                 let hour = self.minute / 60 % 24;
                                 if widget.hour12 {
@@ -698,13 +747,23 @@ impl Shell {
                             .unwrap_or(if self.query.starts_with('@') {
                                 "Running windows"
                             } else {
-                                "Applications · @ for windows"
+                                "Apps · @ · settings: · actions: · =math"
                             }),
                         fg,
                     );
                     c.tile(16, 47, w - 32, 34, hover);
                     c.text(25, 53, 18., &format!("Search: {}", self.query), accent);
-                    if results.is_empty() {
+                    if let Some(expr) = self.query.strip_prefix('=') {
+                        c.text(
+                            24,
+                            105,
+                            16.,
+                            &aurora_shell_common::calculator::answer(expr).unwrap_or_else(|| {
+                                "Enter arithmetic or a compatible conversion".into()
+                            }),
+                            fg,
+                        );
+                    } else if results.is_empty() {
                         c.text(24, 105, 16., "No matches", muted);
                     }
                     let start = self.selected.saturating_sub(4);
@@ -714,7 +773,15 @@ impl Shell {
                             c.tile(16, y, w - 32, 38, hover);
                             c.rect(16, y, 3, 38, accent);
                         }
-                        if self.query.starts_with('@') {
+                        if self.query.to_lowercase().starts_with("actions:") {
+                            let (id, title, _) = aurora_core::bindings::DESKTOP_ACTIONS[idx];
+                            c.text(26, y + 1, 17., title, fg);
+                            c.text(26, y + 20, 13., id, muted);
+                        } else if self.query.to_lowercase().starts_with("settings:") {
+                            let (title, hint) = aurora_core::settings_catalog::SECTIONS[idx];
+                            c.text(26, y + 1, 17., title, fg);
+                            c.text(26, y + 20, 13., hint, muted);
+                        } else if self.query.starts_with('@') {
                             let (id, title, app) = &self.running_tasks[idx];
                             c.text(
                                 26,
@@ -959,7 +1026,33 @@ impl KeyboardHandler for Shell {
                 self.selected = 0;
             }
             Keysym::Return | Keysym::KP_Enter => {
-                if self.query.starts_with('@') {
+                if self.query.to_lowercase().starts_with("actions:") {
+                    if let Some(&idx) = self.filtered().get(self.selected) {
+                        self.send(format!(
+                            "2 action {} {}",
+                            self.launcher,
+                            aurora_core::bindings::DESKTOP_ACTIONS[idx].0
+                        ));
+                    }
+                } else if self.query.to_lowercase().starts_with("settings:") {
+                    if let Some(&idx) = self
+                        .filtered()
+                        .get(self.selected)
+                        .filter(|_| self.children.len() < 64)
+                    {
+                        let name = aurora_core::settings_catalog::SECTIONS[idx].0;
+                        match std::process::Command::new(status::settings_program())
+                            .arg(name)
+                            .spawn()
+                        {
+                            Ok(c) => {
+                                self.children.push(c);
+                                self.send("1 launcher 0".into())
+                            }
+                            Err(_) => self.error = Some("Cannot open Settings".into()),
+                        }
+                    }
+                } else if self.query.starts_with('@') {
                     if let Some(&i) = self.filtered().get(self.selected) {
                         self.send(format!(
                             "2 focus {} {}",
@@ -1051,7 +1144,19 @@ impl PointerHandler for Shell {
                     Some(WidgetKind::Desktop) => -7,
                     Some(WidgetKind::Volume) => -8,
                     Some(WidgetKind::Network) => -9,
-                    Some(WidgetKind::Pager) => i32::from(self.workspace % 9 + 1),
+                    Some(WidgetKind::Pager) => self
+                        .spaces
+                        .iter()
+                        .find(|(n, _)| *n > self.workspace)
+                        .or_else(|| self.spaces.first())
+                        .map_or(10, |(n, _)| i32::from(*n)),
+                    Some(WidgetKind::Files) => -3,
+                    Some(WidgetKind::Terminal) => -4,
+                    Some(WidgetKind::Monitor) => -5,
+                    Some(WidgetKind::Trash) => -13,
+                    Some(WidgetKind::Clipboard) => -10,
+                    Some(WidgetKind::Battery) => -11,
+                    Some(WidgetKind::MinimizeAll) => -12,
                     _ => 10,
                 }
             } else if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
@@ -1078,11 +1183,23 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if let Some(code @ -6..=-3) = hover {
-                        let entry = SHORTCUTS[(-3 - code) as usize].1;
+                    if hover == Some(-12) {
+                        self.send("2 minimize-all".into());
+                    } else if let Some(code @ (-6..=-3 | -10 | -13)) = hover {
+                        let entry = if code == -13 {
+                            "org.aurora.Files.desktop"
+                        } else if code == -10 {
+                            "aurora-clipboard.desktop"
+                        } else {
+                            SHORTCUTS[(-3 - code) as usize].1
+                        };
                         if self.children.len() < 64 {
                             if let Some(app) = self.apps.iter().find(|a| a.matches_entry(entry)) {
-                                match app.launch() {
+                                match if code == -13 {
+                                    app.open_trash()
+                                } else {
+                                    app.launch()
+                                } {
                                     Ok(c) => self.children.push(c),
                                     Err(e) => eprintln!("Aurora panel: cannot launch {entry}: {e}"),
                                 }
@@ -1093,13 +1210,14 @@ impl PointerHandler for Shell {
                             self.task_picker = true;
                             self.send(format!("1 launcher {i}"));
                         }
-                    } else if matches!(hover, Some(-1 | -7 | -8 | -9)) {
+                    } else if matches!(hover, Some(-1 | -7 | -8 | -9 | -11)) {
                         if self.children.len() < 64 {
                             let mut cmd = std::process::Command::new(status::settings_program());
                             if let Some(section) = match hover {
                                 Some(-7) => Some("Panels"),
                                 Some(-8) => Some("Audio"),
                                 Some(-9) => Some("Network"),
+                                Some(-11) => Some("Power"),
                                 _ => None,
                             } {
                                 cmd.arg(section);

@@ -8,3 +8,8 @@ Terminal=false
 Categories=FileManager;System;
 Keywords=files;system-file-manager;
 MimeType=inode/directory;
+Actions=Trash;
+
+[Desktop Action Trash]
+Name=Open Trash
+Exec=aurora-files trash:///
