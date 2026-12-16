@@ -154,7 +154,7 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
         return Pixbuf::from_file_at_scale(direct, 36, 36, true).ok();
     }
     // Desktop-entry Icon values are theme names, never executable paths.
-    if name.contains('/') || name.contains("..") || name.contains('\\\\') || name.contains('%') {
+    if name.contains('/') || name.contains("..") || name.contains(char::from(92)) || name.contains('%') {
         return None;
     }
     let mut roots = Vec::new();
