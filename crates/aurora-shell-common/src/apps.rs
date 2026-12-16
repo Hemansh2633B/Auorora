@@ -27,6 +27,7 @@ pub struct App {
     pub extensions: std::collections::BTreeMap<String, String>,
     argv: Vec<String>,
     entry: PathBuf,
+    desktop_info: std::rc::Rc<std::cell::OnceCell<Option<gio::DesktopAppInfo>>>,
     cwd: Option<PathBuf>,
 }
 fn unescape(s: &str) -> Option<String> {
@@ -170,7 +171,8 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         }
     }
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
-    let aurora = |name: &str| matches!(name, "Aurora" | "X-Aurora");
+    let current = env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "Aurora:X-Aurora".into());
+    let aurora = |name: &str| !name.is_empty() && current.split(':').any(|s| s == name);
     if get("Type") != "Application"
         || ["Hidden", "NoDisplay"].iter().any(|k| get(k) == "true")
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
@@ -242,6 +244,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         icon_name,
         argv,
         entry: path.to_owned(),
+        desktop_info: Default::default(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
@@ -393,7 +396,10 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
     let mut budget = 8192;
+    let mut xml_budget = 8 * 1024 * 1024;
     for root in roots.into_iter().filter(|p| p.is_absolute()).take(32) {
+        let metainfo = root.join("metainfo");
+        observe(&metainfo);
         let base = root.join("applications");
         let mut todo = vec![(base.clone(), 0)];
         while let Some((dir, depth)) = todo.pop() {
@@ -448,6 +454,14 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
                     if let Some(mut app) = parse(&text, &p) {
                         app.search.push(' ');
                         app.search.push_str(&id.to_lowercase());
+                        if xml_budget > 0 {
+                            let meta = metainfo
+                                .join(format!("{}.metainfo.xml", id.trim_end_matches(".desktop")));
+                            if let Some(terms) = crate::metainfo::terms(&meta, &id, &mut xml_budget)
+                            {
+                                app.search.push_str(&terms);
+                            }
+                        }
                         app.id = id;
                         apps.push(app);
                     }
@@ -459,6 +473,11 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     apps
 }
 impl App {
+    pub fn desktop_info(&self) -> Option<gio::DesktopAppInfo> {
+        self.desktop_info
+            .get_or_init(|| gio::DesktopAppInfo::from_filename(&self.entry))
+            .clone()
+    }
     pub fn path(&self) -> &Path {
         &self.entry
     }

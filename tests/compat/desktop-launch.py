@@ -28,9 +28,9 @@ def invoke(name, *args, ok=True):
 
 
 if sys.argv[1] == 'service':
-    from gi.repository import Gio, GLib
+    from gi.repository import Gio
     log = Path(os.environ['RECORDS'])
-    app = Gio.Application(application_id='org.example.AuroraBus', flags=Gio.ApplicationFlags.HANDLES_OPEN)
+    app = Gio.Application(application_id='org.example.AuroraBus', flags=Gio.ApplicationFlags.HANDLES_OPEN | Gio.ApplicationFlags.IS_SERVICE)
     def record(_app, files, _n, _hint):
         with log.open('a') as out:
             print(json.dumps(['open', [f.get_uri() for f in files]]), file=out)
@@ -65,12 +65,22 @@ for f in files:
 for code, arguments, expected in [('f', files[:1], [str(files[0])]), ('F', files, list(map(str,files))),
                                    ('u', ['https://example.invalid/a%20b'], ['https://example.invalid/a%20b']),
                                    ('U', ['sftp://invalid/a','https://example.invalid/b'], ['sftp://invalid/a','https://example.invalid/b'])]:
-    entry('probe', f'Exec={helper} "%c" %i %k %% %{code}\nIcon=sample-icon\nPath={root}')
+    entry('probe', f'Exec={helper} %c %i %k %% %{code}\nIcon=sample-icon\nPath={root}')
     invoke('probe', *arguments)
     assert records() == [[str(root), ['Probe App','--icon','sample-icon',str(apps/'probe.desktop'), '%', *expected]]]
 entry('org.example.AuroraBus', f'DBusActivatable=true\nExec={helper} WRONG-FALLBACK %U')
 invoke('org.example.AuroraBus', 'https://example.invalid/b')
 assert records() == [['open', ['https://example.invalid/b']]]
+# GIO must delegate Terminal=true to a terminal provider rather than silently
+# executing the application without a terminal. This records the provider argv;
+# it is distinct from the graphical VTE qualification.
+bindir = root / 'bin'
+bindir.mkdir()
+(bindir / 'xdg-terminal-exec').symlink_to(helper)
+os.environ['PATH'] = str(bindir) + ':' + os.environ['PATH']
+entry('terminal-probe', 'Exec=/bin/echo literal-argument\nTerminal=true')
+invoke('terminal-probe')
+assert records()[0][1] == ['/bin/echo', 'literal-argument']
 entry('bad', 'Exec=/missing/program')
 invoke('bad', ok=False)
 entry('bad', f'Exec={helper}\nHidden=true')

@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 mod bluetooth;
+pub mod capabilities;
 mod network;
 mod power;
 use bluetooth::snapshot as bluetooth;

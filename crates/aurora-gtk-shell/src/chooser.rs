@@ -83,7 +83,7 @@ pub(super) fn chooser(
     let mut catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
     for (id, title, app) in tasks {
         let icon = aurora_shell_common::apps::identify(&catalog, app)
-            .and_then(|a| gio::DesktopAppInfo::from_filename(a.path()))
+            .and_then(aurora_shell_common::apps::App::desktop_info)
             .and_then(|a| a.icon());
         entries.push((
             format!("{title} · {app}"),
@@ -175,9 +175,7 @@ pub(super) fn chooser(
             )
         });
         for entry in catalog {
-            let Some(app) = gio::DesktopAppInfo::from_filename(entry.path())
-                .map(|a| a.upcast::<gio::AppInfo>())
-            else {
+            let Some(app) = entry.desktop_info().map(|a| a.upcast::<gio::AppInfo>()) else {
                 continue;
             };
             let categories = app
@@ -309,6 +307,27 @@ pub(super) fn chooser(
                 if let Action::App(app, _, _) = action {
                     if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
                         app_menu(&item, desktop, peer.clone());
+                        if let Some(id) = app
+                            .id()
+                            .filter(|_| app.supports_files() || app.supports_uris())
+                        {
+                            let weak = peer.clone();
+                            aurora_ui::file_clipboard::drop_files(&item, move |paths| {
+                                let files =
+                                    paths.iter().map(gio::File::for_path).collect::<Vec<_>>();
+                                let id = id.clone();
+                                let weak = weak.clone();
+                                glib::spawn_future_local(async move {
+                                    if aurora_shell_common::launch::open(&id, &files).await.is_ok()
+                                    {
+                                        if let Some(s) = weak.upgrade() {
+                                            s.send("1 launcher 0");
+                                        }
+                                    }
+                                });
+                                true
+                            });
+                        }
                     }
                 }
                 list.append(&item);

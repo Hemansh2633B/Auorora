@@ -7,7 +7,7 @@ pub fn registered(id: &str) -> Option<gio::DesktopAppInfo> {
     apps::discover("")
         .iter()
         .find(|a| a.id == id)
-        .and_then(|a| gio::DesktopAppInfo::from_filename(a.path()))
+        .and_then(apps::App::desktop_info)
 }
 pub fn handlers(mime: &str) -> Vec<gio::AppInfo> {
     let registry = apps::discover("");

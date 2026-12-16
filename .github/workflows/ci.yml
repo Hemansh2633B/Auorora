@@ -71,7 +71,8 @@ jobs:
         run: |
           cargo build --locked -p aurora-shell
           /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell
-          echo "::notice title=Registry workload::$(cargo run --locked -q -p aurora-shell-common --example registry-cost)"
+          metrics=$(cargo run --locked -q -p aurora-shell-common --example registry-cost)
+          echo "::notice title=Registry workload::$metrics"
       - name: Explain nested startup without a host display
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)

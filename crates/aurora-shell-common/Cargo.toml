@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 [dependencies]
+quick-xml="0.41"
 gio={version="0.20",features=["v2_60"]}
 rustix={version="1",features=["fs"]}
 gdk-pixbuf = "0.20"

@@ -134,6 +134,7 @@ install -Dm755 target/release/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
 install -Dm755 target/release/display-editor %{buildroot}%{_libexecdir}/aurora/display-editor
+install -Dm755 target/release/aurora-compat-info %{buildroot}%{_bindir}/aurora-compat-info
 install -Dm755 target/release/aurora-hotkeys %{buildroot}%{_libexecdir}/aurora/aurora-hotkeys
 install -Dm755 target/release/aurora-status %{buildroot}%{_libexecdir}/aurora/aurora-status
 install -Dm755 target/release/aurora-settings %{buildroot}%{_libexecdir}/aurora/aurora-settings
@@ -228,6 +229,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_datadir}/applications/org.aurora.Welcome.desktop
 %license LICENSE
 %{_libexecdir}/aurora/aurora-settings
+%{_bindir}/aurora-compat-info
 %{_libexecdir}/aurora/aurora-hotkeys
 %{_libexecdir}/aurora/aurora-status
 %{_libexecdir}/aurora/display-editor
