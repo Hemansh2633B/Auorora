@@ -1,61 +1,55 @@
-# Aurora visual identity — Polar Light
+# Aurora visual identity — Pixel World
 
-Aurora is a native Linux desktop environment. Its identity should feel calm, technical and memorable without turning the desktop into a neon showcase.
+Aurora's visual identity is a small, welcoming pixel world: a quiet midnight canvas, hand-built 8-bit symbols, and the feeling of exploring a friendly retro RPG menu.
 
-## Core idea
+## Creative direction
 
-**Polar Light** is the visual metaphor: layered ribbons of light moving across a deep, quiet sky. The Aurora mark uses two flowing bands, a low horizon and one warm star. The mark must remain recognisable in monochrome and at panel-icon sizes.
+The visual language takes broad inspiration from the expressive pixel-art atmosphere of classic indie role-playing games. All Aurora artwork is original: no game characters, copied sprites, logos, maps, dialogue boxes, fonts or signature assets are reused.
 
 ## Palette
 
 | Token | Hex | Use |
 |---|---:|---|
-| Polar Night | `#0B1021` | Deep canvas and icon background |
-| Midnight Slate | `#17213D` | Raised surfaces |
-| Aurora Mint | `#58E6C8` | Primary positive accent |
-| Sky Blue | `#76BFFF` | Secondary light band |
-| Northern Violet | `#B59AFF` | Tertiary light band |
-| Starlight | `#FFE4A8` | Small, warm focal details |
-| Mist | `#EDF5FF` | Primary light-surface text |
-| Dusk Blue | `#91A8C8` | Secondary text |
+| Night Ink | `#0B0D1F` | Primary icon and shell canvas |
+| Deep Panel | `#10132A` | Raised icon surface |
+| Pixel Outline | `#272B68` | Borders and silhouettes |
+| Save-Point Violet | `#5147CE` | Main accent |
+| Spell Violet | `#887BFF` | Highlight pixels |
+| Starlight Cyan | `#36CDE8` | Secondary accent |
+| Dialogue White | `#E8E7FF` | Foreground details |
+| Star Gold | `#FFD982` | Small focal pixels |
 
-The gradient is a brand accent, not a replacement for accessible semantic colours. GTK accessibility settings, user-selected themes and high-contrast modes take precedence over decorative chrome.
+## Pixel construction
 
-## Typography
+- Source icons use a 16 × 16 logical grid in a 64 × 64 SVG viewBox.
+- Each pixel is a hard-edged 4 × 4 SVG rectangle. Use `shape-rendering="crispEdges"`.
+- Keep palette sizes small and silhouettes readable at 16, 24 and 32 physical pixels.
+- Avoid gradients, blur, glows, soft shadows and anti-aliased curves.
+- Use a common night tile and stepped frame, but give each app a distinct silhouette.
+- The launcher uses nearest-neighbour pixel sampling when resizing icons.
 
-Use the system UI sans-serif stack (Inter, Manrope, Noto Sans, then the platform default). Prefer medium weights for interface labels and bold weights only for product names and key hierarchy. Do not bundle fonts or force a font that is not installed.
+## Canonical artwork
 
-## Icon construction
+- `branding/aurora-mark.svg` — standalone pixel mark.
+- `branding/aurora-wordmark.svg` — pixel-letter wordmark and tagline.
+- `icons/hicolor/scalable/apps/org.aurora.*.svg` — ten native app and component icons.
+- `icons/README.md` — installation and naming contract.
 
-- Use the 512 × 512 viewBox and a generous rounded-square silhouette for app icons.
-- Use one clear application metaphor per icon: folder, prompt, telemetry, controls, display, clipboard, bell, windows or portal.
-- Keep strokes rounded and avoid fine detail that disappears below 24 px.
-- Use the same background, outline treatment and polar-light gradient across the suite.
-- The transparent standalone mark is for documentation, splash artwork and compositional use; app icons use their own background tile.
-- Do not replace platform status symbols or semantic warning/success colours with decorative brand colours.
+## Application family
 
-## Canonical assets
-
-- `branding/aurora-mark.svg` — transparent standalone symbol.
-- `branding/aurora-wordmark.svg` — project wordmark lockup.
-- `icons/hicolor/scalable/apps/org.aurora.*.svg` — installed application and component icons.
-- `icons/README.md` — icon naming and installation contract.
-
-## Application mapping
-
-| Desktop component | Icon ID |
+| Component | Visual metaphor |
 |---|---|
-| Aurora session / shell | `org.aurora.Aurora` |
-| Aurora Files | `org.aurora.Files` |
-| Aurora Terminal | `org.aurora.Terminal` |
-| Aurora System Monitor | `org.aurora.SystemMonitor` |
-| Aurora Settings | `org.aurora.Settings` |
-| Display editor | `org.aurora.Display` |
-| Clipboard History | `org.aurora.Clipboard` |
-| Notification Center | `org.aurora.Notifications` |
-| Compositor | `org.aurora.Compositor` |
-| Portal | `org.aurora.Portal` |
+| Aurora | Northern-light pixel ribbon and star |
+| Files | Folder |
+| Terminal | Command prompt |
+| System Monitor | Live signal and display |
+| Settings | Mechanical gear |
+| Display | Multi-display layout |
+| Clipboard | Saved page |
+| Notifications | Bell |
+| Compositor | Layered windows |
+| Portal | Pixel archway |
 
-## Change discipline
+## Accessibility and consistency
 
-When adding a user-facing native app, add its SVG, choose its stable desktop ID, set the desktop entry's `Icon=` value to that ID, render the icon in the native launcher, and list the icon in the Fedora package manifest. Never silently fall back to a generic icon for a first-party Aurora app.
+Pixel artwork is decorative; it must never replace textual labels, keyboard focus indicators or semantic status colours. GTK high-contrast and user-selected themes remain authoritative. Use system fonts for interface text and keep the pixel-letter logo as artwork only.
