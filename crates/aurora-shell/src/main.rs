@@ -460,11 +460,12 @@ impl Shell {
                     if pane.hover == Some(0) {
                         c.tile(3, 3, BRAND - 7, h - 6, hover)
                     }
-                    c.tile(8, y + 1, 18, 18, 0x182844);
-                    c.rect(10, y + 12, 14, 2, 0x58e6c8);
-                    c.rect(12, y + 8, 12, 2, 0x76bfff);
-                    c.rect(15, y + 4, 8, 2, 0xb59aff);
-                    c.rect(19, y + 15, 4, 2, 0xffd49a);
+                    c.rect(8, y + 1, 18, 18, 0x10132a);
+                    c.rect(10, y + 12, 3, 3, 0x36cde8);
+                    c.rect(13, y + 9, 3, 3, 0x36cde8);
+                    c.rect(16, y + 6, 3, 3, 0x887bff);
+                    c.rect(19, y + 3, 3, 3, 0x887bff);
+                    c.rect(22, y + 9, 3, 3, 0xffd982);
                     c.text(33, y, 18., "Aurora", fg);
                     for i in 1..=9 {
                         let x = BRAND + (i - 1) * STEP;
@@ -596,12 +597,12 @@ impl Shell {
                             );
                         } else {
                             if let Some(icon) = &self.apps[idx].icon {
-                                c.pixbuf(icon, 25, y + 5, 28);
+                                c.pixbuf(icon, 24, y + 4, 32);
                             } else {
-                                c.tile(25, y + 6, 27, 27, accent);
+                                c.tile(24, y + 4, 32, 32, accent);
                             }
-                            c.text(64, y + 1, 17., &self.apps[idx].name, fg);
-                            c.text(64, y + 20, 13., &self.apps[idx].description, muted);
+                            c.text(68, y + 1, 17., &self.apps[idx].name, fg);
+                            c.text(68, y + 20, 13., &self.apps[idx].description, muted);
                         }
                     }
                 }
