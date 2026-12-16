@@ -34,9 +34,9 @@ When documents disagree, inspect the current source, package manifests, tests an
 All Markdown in the repository should render clearly on GitHub and remain usable with keyboard navigation and assistive technology.
 
 1. **Use a meaningful heading structure.** Use one page title, do not skip heading levels, and keep sections in a logical order. Do not use bold text as a substitute for a heading.
-2. **Write descriptive links.** Use destination names such as \`Fedora installation guide\`, not "click here", "this" or a raw URL as the only link label. Prefer relative links for files within this repository.
+2. **Write descriptive links.** Use destination names such as `Fedora installation guide`, not "click here", "this" or a raw URL as the only link label. Prefer relative links for files within this repository.
 3. **Provide useful image alternatives.** Describe the information conveyed by an image. Use an empty alternative only for a purely decorative image. Do not repeat the surrounding caption verbatim.
-4. **Use code fences with a language label.** Mark shell commands as \`bash\`, configuration as its actual format, and source examples as the appropriate language. Include prerequisites, working directory and privilege requirements where they matter.
+4. **Use code fences with a language label.** Mark shell commands as `bash`, configuration as its actual format, and source examples as the appropriate language. Include prerequisites, working directory and privilege requirements where they matter.
 5. **Keep tables simple.** Give every column a clear header. Avoid tables for long prose, nested lists or step-by-step instructions; use headings and lists instead. Keep tables narrow enough to read on a small screen.
 6. **Do not rely on colour or visual position alone.** State status in text, use descriptive link labels and identify the selected item in words as well as styling.
 7. **Use exact, reproducible commands.** Do not use ellipses, unexplained placeholders or machine-specific paths in commands presented as copy-ready instructions. Explain any placeholder before the command.
@@ -54,8 +54,8 @@ The release-preparation guide at [RELEASE_1.0.1.md](RELEASE_1.0.1.md) is the aut
 
 Run the repository documentation checker from the checkout:
 
-\`\`\`bash
+```bash
 python3 scripts/check-doc-links.py
-\`\`\`
+```
 
 Then inspect the rendered Markdown and walk through the documented user and operator commands where practical. A link checker cannot establish that a command is safe, a workflow is current, an image has useful alternative text or a real device behaves as described.

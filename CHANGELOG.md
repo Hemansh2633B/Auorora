@@ -1,5 +1,7 @@
 # Changelog
 
+For the proposed stable version, see the [1.0.1 draft release notes and publication checklist](docs/RELEASE_1.0.1.md). The entries below describe development builds, not a published 1.0.1 release.
+
 ## 1.0.0-rc.1 — Personal desktop (candidate, not a stable tag)
 
 - Checkout sessions now register Aurora Terminal for **Super+D** in both shells, using the same desktop entry as the Fedora Terminal package. Installing the Fedora login session also pulls in Terminal; the nested-only base remains independent.

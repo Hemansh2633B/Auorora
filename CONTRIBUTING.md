@@ -1,66 +1,32 @@
 # Contributing to Aurora
 
-Thank you for taking the time to improve Aurora. Contributions should be focused, testable and understandable by the person submitting them. This project is an operating-system desktop environment: changes can affect user sessions, input, files, permissions and recovery paths, so correctness matters more than patch size.
+A useful pull request answers three questions: What changes for the person using Aurora? What happens if the operation fails? How did you check both cases?
 
-## Before opening a change
+## Before you start
 
-1. Read the [project overview](README.md) and this guide.
-2. Review [Architecture](docs/ARCHITECTURE.md), [Development](docs/DEVELOPMENT.md) and the relevant component documentation.
-3. Check open issues, the roadmap and existing architecture decisions before starting duplicate work.
-4. For a cross-component or protocol change, document the ownership and failure boundaries before implementation.
+Check the existing issues and pull requests for work on the same problem. For a bug, describe the shortest reproduction you know, the expected result, your Aurora revision, and whether you saw it in the GTK shell, SCTK shell, or both. Report security vulnerabilities through the [security reporting process](SECURITY.md), not a public issue.
 
-## Contribution principles
+For a change that crosses processes, first identify who owns the operation. For example, Settings can request a profile change, but it does not own the seat or set a display mode. The [architecture guide](docs/ARCHITECTURE.md) describes these boundaries. Do not work around them by adding privileges, bypassing system authorization, or adding a second async runtime to the compositor.
 
-- Keep each change focused and reviewable.
-- Do not claim a feature is complete without tests or a clearly stated validation boundary.
-- Prefer established Wayland, freedesktop and Linux interfaces over private protocols where they meet the requirement.
-- Do not add dependencies without explaining their purpose, licence, build requirements and runtime cost.
-- Do not introduce a second asynchronous runtime into the compositor event loop.
-- Do not bypass Linux authorization mechanisms or run desktop components as root.
-- Add tests for parsing, state transitions, protocol handling, permission checks and failure paths.
-- Update the documentation in the same pull request when behavior, dependencies, configuration, packaging or supported interfaces change.
-- Preserve GPL-3.0-only compatibility and retain third-party notices.
+## Prepare the patch
 
-## Rust and build conventions
+- Keep the fix, its regression test, and the corresponding user instructions together. Leave unrelated refactors for another PR.
+- Use the committed `Cargo.lock`. If the change needs a dependency, explain why existing code is insufficient and what the dependency adds to the build, runtime, and license obligations. Retain third-party notices.
+- For UI changes, try the operation without a mouse. Check control names, visible focus, and where focus goes after canceling or closing. Follow the [accessibility guide](docs/ACCESSIBILITY.md).
+- For a performance claim, give the workload, hardware, measurement tool, and before/after results under the same conditions. See [performance measurement](docs/PERFORMANCE.md).
 
-Use the Rust toolchain supported by the repository, the committed \`Cargo.lock\` and the workspace feature profiles used by CI. The workspace currently declares Rust 1.80.1 as its minimum version. Do not update the lockfile or dependency graph incidentally.
+## Verify what changed
 
-Run the relevant formatting, build, lint, test and documentation commands from [Development](docs/DEVELOPMENT.md#verify-a-change). Include the exact commands and results in the pull request. If a check cannot run because a dependency, device or service is unavailable, report it as **NOT RUN**; do not describe it as passing.
+From the repository root, use the [development checks](docs/DEVELOPMENT.md#verify-a-change) for the component you edited. For documentation, run `python3 scripts/check-doc-links.py` and inspect the rendered page. For user-visible behavior, exercise the actual interface: a valid Terminal desktop entry is not proof that pressing **Enter** opens a usable terminal.
 
-## AI-assisted contributions
+Include the commands, environment, and results in the PR. If a check fails, say where and how. If it requires a physical device or a service you do not have, mark it **NOT RUN** and identify the remaining check. Do not substitute results from an older commit.
 
-Aurora permits AI-assisted development, but undisclosed generated code and code that the submitter does not understand are not acceptable. The [AI-assisted contribution policy](docs/AI_ASSISTED_CONTRIBUTIONS.md) is mandatory for all code contributions. Disclose AI-generated or materially AI-modified code in the pull request, identify the affected files and describe the human review and tests performed.
+## Disclose AI assistance
 
-The submitting person remains responsible for every line in the diff. A generated patch must be understood, checked against the actual APIs and project architecture, tested, and reviewed for security and licensing before submission. AI output is not evidence that code works.
+**If AI wrote or materially changed any code you submit, you must disclose it. You must also understand and be able to maintain it.** This includes tests, scripts, CI, packaging, and executable examples. Rewriting a suggestion by hand does not remove the requirement if its implementation remains in the patch.
 
-## Commit guidance
+Complete the disclosure in the [PR template](.github/pull_request_template.md). Name the tool, identify the affected files, and distinguish what you personally reviewed or tested from what the tool reported. If a generated block is unfamiliar, keep the PR in draft until you can explain it, simplify it, or remove it. The [AI contribution policy](docs/AI_ASSISTED_CONTRIBUTIONS.md) gives an example and the review standard.
 
-Use concise, imperative, scoped commit messages. Examples:
+## Request review
 
-- \`docs: clarify compositor and shell boundaries\`
-- \`compositor: handle seat removal during input grab\`
-- \`shell: expose panel focus navigation\`
-- \`tests: cover workspace layout transitions\`
-
-## Pull request checklist
-
-Use the repository's [pull request template](.github/pull_request_template.md) and complete every relevant section.
-
-- [ ] The change has a clear purpose and an appropriately limited scope.
-- [ ] I have read and understood every changed line, including generated code.
-- [ ] AI-generated or materially AI-modified code is disclosed, or I have stated that none is present.
-- [ ] Formatting, linting, and relevant tests have been run; unavailable checks are marked **NOT RUN**.
-- [ ] No credentials, private data, local machine paths or unrelated generated files were added.
-- [ ] Dependencies, licences, error handling and recovery behavior have been reviewed.
-- [ ] Performance impact has been measured when the change affects rendering, memory, startup or input latency.
-- [ ] Documentation, examples, commands and links match the implementation.
-- [ ] Markdown headings, links, tables, code blocks and image alternatives are accessible.
-- [ ] GPL-3.0-only and third-party licensing requirements are preserved.
-
-## Reporting performance
-
-Include machine and workload details: distribution, kernel, CPU, GPU and driver, resolution, refresh rate, session type, measurement tool, warm-up period and repetition count. Distinguish PSS, RSS, cgroup memory and GPU memory. Do not compare measurements from different workloads as if they were equivalent. See [Performance](docs/PERFORMANCE.md).
-
-## Security issues
-
-Do not publish exploit details, credentials or sensitive vulnerability information in a public issue. Follow the repository's [security policy](SECURITY.md) and use GitHub's private vulnerability-reporting channel when available.
+Use a title that describes the result, such as `shell: restore keyboard focus after closing the launcher`. Explain any migration or recovery step in the description. A human contributor must review the complete diff before requesting merge. A passing workflow, an AI review, or a checked box is not a substitute for that review.

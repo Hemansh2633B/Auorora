@@ -1,67 +1,24 @@
-## Summary
+## Change
 
-Describe the user-visible or maintainer-visible change and why it is needed.
-
-## Scope
-
-- [ ] Documentation only
-- [ ] Application or shell
-- [ ] Compositor, input or display
-- [ ] Session service, portal or security
-- [ ] Build, packaging or CI
-
-Affected components and interfaces:
-
-## Implementation review
-
-- [ ] I have read the complete diff and understand every changed line.
-- [ ] I can explain the data flow, state changes, permissions and failure behavior introduced by this patch.
-- [ ] I checked that referenced APIs and protocol behavior exist in the versions used by this repository.
-- [ ] I reviewed dependencies, licensing, third-party notices and security implications.
-- [ ] I did not include credentials, private data, local machine paths or unrelated generated files.
-
-## AI assistance — required disclosure
-
-Did an AI tool generate or materially modify code, tests, scripts, build configuration or packaging content in this pull request? Select exactly one option below.
-
-- [ ] No AI-generated or materially AI-modified code is included.
-- [ ] Yes — disclosure completed below.
-
-If **Yes**, identify the tool/service and model when known, the affected files, what it generated or changed, and how you reviewed and verified it:
-
-- **Tool / model:**
-- **Affected files:**
-- **Use and extent:**
-- **Human review performed:**
-- **Tests and verification performed:**
-- **Known gaps or concerns:**
-
-The submitter must understand the entire diff. Disclosure does not replace testing, source verification or human accountability. See [AI-assisted contribution policy](../docs/AI_ASSISTED_CONTRIBUTIONS.md).
+What problem does this solve? Describe the behavior before and after. Link the issue if there is one. Note any change to permissions, dependencies, profile compatibility, or recovery steps.
 
 ## Verification
 
-List the exact commands and the environment used. Mark unavailable checks as **NOT RUN** and explain why.
+List the exact commands or manual steps, the environment, and the observed results. For a UI change, include a keyboard-only check. Mark checks you could not perform **NOT RUN** and explain what is still needed.
 
-- [ ] Formatting
-- [ ] Build / check
-- [ ] Clippy
-- [ ] Unit and integration tests
-- [ ] Documentation link check
-- [ ] Relevant installed-package or hardware procedure
+## AI assistance (required)
 
-Results:
+Select **one**:
 
-## Documentation and accessibility
+- [ ] No AI-generated or materially AI-modified content covered by the contribution policy is included.
+- [ ] Yes. Tool/service (model if known), affected files, and what it contributed:
 
-- [ ] User and developer documentation reflects the implementation.
-- [ ] Markdown headings, links, tables, code blocks and image alternatives are accessible.
-- [ ] Limitations and unsupported behavior are stated accurately.
-- [ ] No test, hardware, accessibility or release claim exceeds the evidence attached to this PR.
+If yes, describe the **human review**, what was changed after review, which checks actually ran, and any remaining gaps. If an agent opened this draft and human review is pending, say so.
 
-## Release evidence (when applicable)
+## Before requesting merge
 
-Candidate commit, workflow runs, artifact IDs/digests and manual operator results:
+- [ ] I am the accountable human contributor. I read the complete diff and can explain the behavior, failure paths, and tests, including generated portions.
+- [ ] I checked the relevant APIs, permissions, licensing, and notices. No secrets or private data are included.
+- [ ] The instructions and accessibility information match the change. Any unverified claims are identified above.
 
-## Additional notes
-
-Known limitations, migration notes, risks or follow-up work.
+See [Contributing](../CONTRIBUTING.md) and the [AI-assisted contribution policy](../docs/AI_ASSISTED_CONTRIBUTIONS.md). For a release, also link the candidate SHA, artifact identities, and operator results.
