@@ -154,7 +154,11 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
         return Pixbuf::from_file_at_scale(direct, 36, 36, true).ok();
     }
     // Desktop-entry Icon values are theme names, never executable paths.
-    if name.contains('/') || name.contains("..") || name.contains(char::from(92)) || name.contains('%') {
+    if name.contains('/')
+        || name.contains("..")
+        || name.contains(char::from(92))
+        || name.contains('%')
+    {
         return None;
     }
     let mut roots = Vec::new();
@@ -167,7 +171,9 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
     for root in roots.into_iter().filter(|p| p.is_absolute()).take(32) {
-        let scalable = root.join("icons/hicolor/scalable/apps").join(format!("{name}.svg"));
+        let scalable = root
+            .join("icons/hicolor/scalable/apps")
+            .join(format!("{name}.svg"));
         if scalable.is_file() {
             if let Ok(icon) = Pixbuf::from_file_at_scale(&scalable, 36, 36, true) {
                 return Some(icon);
@@ -175,7 +181,11 @@ fn load_icon(name: &str) -> Option<Pixbuf> {
         }
         for size in ["256x256", "128x128", "64x64", "48x48", "32x32"] {
             for ext in ["png", "svg"] {
-                let candidate = root.join("icons/hicolor").join(size).join("apps").join(format!("{name}.{ext}"));
+                let candidate = root
+                    .join("icons/hicolor")
+                    .join(size)
+                    .join("apps")
+                    .join(format!("{name}.{ext}"));
                 if candidate.is_file() {
                     if let Ok(icon) = Pixbuf::from_file_at_scale(&candidate, 36, 36, true) {
                         return Some(icon);
