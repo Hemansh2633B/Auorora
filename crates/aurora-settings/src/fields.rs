@@ -15,6 +15,18 @@ struct Field(&'static str, &'static str, &'static str, Kind);
 use Kind::*;
 const FIELDS: &[Field] = &[
     Field(
+        "Appearance",
+        "Desktop shell (next login)",
+        "shell.client",
+        Choice(&["sctk", "gtk"], "sctk"),
+    ),
+    Field(
+        "Appearance",
+        "Desktop folder (absolute path, empty for default)",
+        "shell.desktop_directory",
+        Text(""),
+    ),
+    Field(
         "Displays",
         "Primary output for new windows",
         "outputs.primary_output",

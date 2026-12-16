@@ -36,6 +36,28 @@ fn live(dir: &Path, name: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&b[..n]).into_owned())
 }
 fn main() {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--shell-program")) {
+        let args = env::args_os().skip(2).collect::<Vec<_>>();
+        let path = match args.as_slice() {
+            [] => None,
+            [flag, p] if flag == "--config" => Some(Path::new(p)),
+            _ => std::process::exit(2),
+        };
+        match aurora_core::config::Config::load(path) {
+            Ok(c) => println!(
+                "{}",
+                match c.shell.client {
+                    aurora_core::config::ShellClient::Gtk => "aurora-gtk-shell",
+                    aurora_core::config::ShellClient::Sctk => "aurora-shell",
+                }
+            ),
+            Err(_) => {
+                eprintln!("Cannot read Aurora shell preference");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     println!(
         "Aurora {} build {}",
         env!("CARGO_PKG_VERSION"),

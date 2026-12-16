@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.8.0-dev.1
+%global upstream 0.9.0-dev.1
 Name:           aurora-desktop
-Version:        0.8.0~dev.1
+Version:        0.9.0~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
@@ -19,6 +19,29 @@ Requires:       bash /usr/bin/gio mesa-libEGL libxkbcommon libxkbcommon-x11 xkey
 %description
 A nested Wayland desktop preview and optional experimental single-card DRM backend.
 The experimental session file is staged, not enabled in the login manager.
+
+%if %{with native}
+%package session
+Summary: Selectable experimental Wayland session for Aurora
+Requires: %{name} = %{version}-%{release}
+
+%description session
+Installs a session descriptor without changing any display-manager defaults.
+
+%package suite
+Summary: Everyday Aurora desktop and applications
+Requires: %{name}-session = %{version}-%{release}
+Requires: %{name}-settings = %{version}-%{release}
+Requires: %{name}-config = %{version}-%{release}
+Requires: %{name}-portal = %{version}-%{release}
+Requires: %{name}-notifications = %{version}-%{release}
+Requires: %{name}-files = %{version}-%{release}
+Requires: %{name}-terminal = %{version}-%{release}
+Requires: %{name}-system-monitor = %{version}-%{release}
+
+%description suite
+Install the native session and first-party graphical desktop together.
+%endif
 
 %package portal
 Summary:        Interactive FileChooser backend for the Aurora session
@@ -127,6 +150,7 @@ install -Dm755 scripts/run-integrated-preview.sh %{buildroot}%{_bindir}/aurora-i
 install -Dm755 scripts/run-nested-session.sh %{buildroot}%{_bindir}/aurora-nested-session
 install -Dm644 examples/desktop.toml %{buildroot}%{_datadir}/aurora/examples/desktop.toml
 %if %{with native}
+install -Dm644 packaging/fedora/aurora-experimental.desktop %{buildroot}%{_datadir}/wayland-sessions/aurora-experimental.desktop
 install -Dm755 scripts/run-native-session.sh %{buildroot}%{_bindir}/aurora-native-session
 install -Dm644 examples/native.toml %{buildroot}%{_datadir}/aurora/examples/native.toml
 install -Dm644 packaging/fedora/aurora-experimental.desktop %{buildroot}%{_datadir}/aurora/staging/aurora-experimental.desktop
@@ -203,3 +227,11 @@ target/release/aurora-compositor --backend winit --diagnose
 %files xwayland
 %license LICENSE
 %{_libexecdir}/aurora-xwayland
+
+%if %{with native}
+%files session
+%{_datadir}/wayland-sessions/aurora-experimental.desktop
+
+%files suite
+%license LICENSE
+%endif

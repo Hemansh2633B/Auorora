@@ -13,12 +13,19 @@ else
 fi
 args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
 here=$(cd "$(dirname "$0")" && pwd)
-shell_program=aurora-shell
-if [[ ${AURORA_GTK_SHELL:-0} == 1 ]]; then shell_program=aurora-gtk-shell; fi
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
+  (cd "$here/.." && cargo build --locked -p aurora-core --bin aurora-session-info)
+else bin=$here; fi
+case ${AURORA_GTK_SHELL-} in
+  1) shell_program=aurora-gtk-shell;; 0) shell_program=aurora-shell;;
+  '') shell_program=$("$bin/aurora-session-info" --shell-program "${args[@]}");;
+  *) echo 'AURORA_GTK_SHELL must be 0 or 1' >&2; exit 2;;
+esac
+[[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland)
-  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
-else bin=$here; fi
+fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
   wallpapers=$here/../wallpapers

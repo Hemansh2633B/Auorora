@@ -109,9 +109,18 @@ impl Default for OutputConfig {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellClient {
+    #[default]
+    Sctk,
+    Gtk,
+}
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ShellConfig {
+    pub client: ShellClient,
+    pub desktop_directory: String,
     pub theme: Theme,
     pub gtk_theme: String,
     pub icon_theme: String,
@@ -154,6 +163,8 @@ impl ShellConfig {
 impl Default for ShellConfig {
     fn default() -> Self {
         Self {
+            client: Default::default(),
+            desktop_directory: String::new(),
             theme: Theme::Dark,
             gtk_theme: String::new(),
             icon_theme: String::new(),
@@ -219,6 +230,19 @@ impl Config {
 
     /// Reject values that would create unusable or unbounded prototype state.
     pub fn validate(&self) -> Result<(), ConfigError> {
+        let dir = &self.shell.desktop_directory;
+        if !dir.is_empty()
+            && (!Path::new(dir).is_absolute()
+                || dir.len() > 4096
+                || dir.chars().any(char::is_control)
+                || Path::new(dir)
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir))
+        {
+            return Err(ConfigError::InvalidValue(
+                "desktop directory must be an absolute local path without parent traversal",
+            ));
+        }
         if self.schema_version != 1 {
             return Err(ConfigError::InvalidValue(
                 "unsupported configuration schema",

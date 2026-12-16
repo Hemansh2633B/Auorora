@@ -5,12 +5,19 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 args=()
 if [[ $# == 2 && $1 == --config ]]; then args=(--config "$(realpath -- "$2")"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
-shell_program=aurora-shell
-if [[ ${AURORA_GTK_SHELL:-0} == 1 ]]; then shell_program=aurora-gtk-shell; fi
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  cd "$here/.."; cargo build --no-default-features --locked -p aurora-compositor -p "$shell_program" -p aurora-xwayland
-  bin=${CARGO_TARGET_DIR:-target}/debug
+  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
+  (cd "$here/.." && cargo build --locked -p aurora-core --bin aurora-session-info)
 else bin=$here; fi
+case ${AURORA_GTK_SHELL-} in
+  1) shell_program=aurora-gtk-shell;; 0) shell_program=aurora-shell;;
+  '') shell_program=$("$bin/aurora-session-info" --shell-program "${args[@]}");;
+  *) echo 'AURORA_GTK_SHELL must be 0 or 1' >&2; exit 2;;
+esac
+[[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  (cd "$here/.." && cargo build --locked --no-default-features -p aurora-compositor -p "$shell_program" -p aurora-xwayland)
+fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
   wallpapers=$here/../wallpapers
