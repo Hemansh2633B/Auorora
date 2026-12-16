@@ -190,6 +190,8 @@ pub struct Panel {
     pub output: String,
     pub edge: Edge,
     pub thickness: u16,
+    /// Gap from each anchored output edge, in logical pixels.
+    pub inset: u16,
     /// Zero stretches across the output.
     pub length: u16,
     pub align: Align,
@@ -205,6 +207,7 @@ impl Default for Panel {
             output: "*".into(),
             edge: Edge::Top,
             thickness: 36,
+            inset: 0,
             length: 0,
             align: Align::Center,
             visibility: Visibility::Reserve,
@@ -224,7 +227,49 @@ impl Default for Panel {
         }
     }
 }
+/// Built-in starting points expand to ordinary, independently editable data.
+/// No template name, script or executable is persisted in the profile.
+#[derive(Clone, Copy)]
+pub enum PanelPreset {
+    Standard,
+    Empty,
+    Dock,
+}
+impl PanelPreset {
+    pub fn instantiate(self, id: PanelId) -> Panel {
+        let mut p = Panel {
+            id,
+            edge: Edge::Bottom,
+            ..Panel::default()
+        };
+        match self {
+            Self::Standard => (),
+            Self::Empty => p.widgets.clear(),
+            Self::Dock => {
+                p.length = 320;
+                p.inset = 12;
+                p.visibility = Visibility::Overlay;
+                p.widgets = [Kind::Launcher, Kind::Tasks, Kind::Clock]
+                    .map(Widget::new)
+                    .into();
+            }
+        }
+        p
+    }
+}
 impl Panel {
+    /// layer-shell ordering: top, right, bottom, left. Never request a margin
+    /// on an unanchored edge (in particular for GTK auto-exclusive zones).
+    pub fn margins(&self) -> [i32; 4] {
+        let anchors = self.geometry().0;
+        [1, 8, 2, 4].map(|bit| {
+            if anchors & bit != 0 {
+                i32::from(self.inset)
+            } else {
+                0
+            }
+        })
+    }
     pub fn vertical(&self) -> bool {
         matches!(self.edge, Edge::Left | Edge::Right)
     }
@@ -309,14 +354,17 @@ pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
         if p.output != "*" && !valid_id(&p.output) {
             return Err(bad("invalid panel output selector"));
         }
-        if !(24..=128).contains(&p.thickness) || p.length != 0 && !(64..=4096).contains(&p.length) {
+        if p.inset > 64
+            || !(24..=128).contains(&p.thickness)
+            || p.length != 0 && !(64..=4096).contains(&p.length)
+        {
             return Err(bad("invalid panel dimensions"));
         }
         if p.align != Align::Center && (p.length == 0 || p.visibility == Visibility::Reserve) {
             return Err(bad("start/end require fixed length and overlay visibility"));
         }
-        if p.widgets.is_empty() || p.widgets.len() > 16 {
-            return Err(bad("expected one to sixteen widgets per panel"));
+        if p.widgets.len() > 16 {
+            return Err(bad("at most sixteen widgets per panel"));
         }
         let mut wids = HashSet::new();
         let mut kinds = Vec::new();
@@ -371,7 +419,7 @@ mod tests {
             "thickness=1",
             "output='../../home'",
             "align='end'",
-            "widgets=[]",
+            "inset=65",
             "widgets=[{id='x',kind='run_command'}]",
             "widgets=[{id='x',kind='pager',hour12=true}]",
             "widgets=[{id='x',kind='clock'},{id='x',kind='clock'}]",
@@ -382,6 +430,33 @@ mod tests {
                 "{field}"
             )
         }
+    }
+    #[test]
+    fn presets_expand_to_normal_validated_layouts() {
+        for preset in [PanelPreset::Standard, PanelPreset::Empty, PanelPreset::Dock] {
+            let p = preset.instantiate(PanelId("work".into()));
+            let panels = vec![p];
+            validate(&panels).unwrap();
+            let fragment: toml::Table = toml::from_str(&encode(&panels).unwrap()).unwrap();
+            let mut profile = toml::Table::new();
+            profile.insert("schema_version".into(), 2.into());
+            profile.insert("shell".into(), fragment.into());
+            let doc = toml::to_string(&profile).unwrap();
+            assert_eq!(Config::parse(&doc).unwrap().shell.panel_layout(), panels);
+        }
+        assert!(PanelPreset::Empty
+            .instantiate(PanelId("empty".into()))
+            .widgets
+            .is_empty());
+        let mut dock = PanelPreset::Dock.instantiate(PanelId("dock".into()));
+        assert_eq!(dock.geometry(), (2, (320, 36), 0));
+        assert_eq!(dock.margins(), [0, 0, 12, 0]);
+        dock.edge = Edge::Left;
+        dock.align = Align::End;
+        assert_eq!(dock.margins(), [0, 0, 12, 12]);
+        dock.length = 0;
+        dock.align = Align::Center;
+        assert_eq!(dock.margins(), [12, 0, 12, 12]);
     }
     #[test]
     fn right_overlay() {

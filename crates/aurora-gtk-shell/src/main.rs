@@ -251,13 +251,17 @@ impl Shell {
             )));
         }
         let (anchors, (w, h), zone) = spec.geometry();
-        for (bit, edge) in [
+        for ((bit, edge), margin) in [
             (1, Edge::Top),
+            (8, Edge::Right),
             (2, Edge::Bottom),
             (4, Edge::Left),
-            (8, Edge::Right),
-        ] {
-            panel.set_anchor(edge, anchors & bit != 0)
+        ]
+        .into_iter()
+        .zip(spec.margins())
+        {
+            panel.set_anchor(edge, anchors & bit != 0);
+            LayerShell::set_margin(&panel, edge, margin);
         }
         if zone > 0 {
             panel.auto_exclusive_zone_enable()

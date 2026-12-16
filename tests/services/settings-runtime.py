@@ -65,6 +65,8 @@ try:
         subprocess.run([sys.argv[1], 'Panels'], check=True, timeout=4)
         rev, text, _ = call('Read')
         click('Add panel')
+        click('Add empty panel')
+        click('Add floating dock')
         assert call('Read')[:2] == (rev, text)
         click('Save for next login')
         def migrated():
@@ -73,10 +75,12 @@ try:
             assert valid and '# keep this comment' in new_text
             doc = tomllib.loads(new_text)
             assert doc['schema_version'] == 2
-            main, extra = doc['shell']['panels']
+            main, extra, empty, dock = doc['shell']['panels']
+            assert empty['widgets'] == [] and dock['inset'] == 12 and dock['visibility'] == 'overlay'
+            assert len({p['id'] for p in (main, extra, empty, dock)}) == 4
             assert main['thickness'] == 38 and extra['edge'] == 'bottom'
             return True
-        wait(migrated, 'saved a two-panel profile via accessible actions')
+        wait(migrated, 'saved distinct panel presets via accessible actions')
 finally:
     child.terminate();child.wait(timeout=5)
 print('AT-SPI revision-aware Settings profile contract passed')

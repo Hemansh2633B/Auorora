@@ -269,6 +269,55 @@ def live_edits(info_binary, wait, owner):
         ),
         "left rail withdrawn without restarting shell",
     )
+    # Compare the gap against the actual rectangle (GTK minimum requisitions
+    # need not match the requested thickness), not merely the profile bytes.
+    empty = "schema_version=2\n[[shell.panels]]\nid='empty'\nedge='top'\nthickness=40\ninset=12\nwidgets=[]\n"
+    apply(empty)
+
+    def inset_geometry(dock=False):
+        text = sp.check_output([info_binary, "--compositor-only"], text=True, timeout=4)
+        output = re.search(
+            r"^output=(\d+) aurora-0 (\d+)x(\d+) at 0,0 .* work=(\d+)x(\d+)\+(\d+)\+(\d+)$",
+            text,
+            re.M,
+        )
+        if not output:
+            return False
+        oid, w, h, ww, wh, wx, wy = map(int, output.groups())
+        rows = re.findall(
+            rf"^layer=\S+ output={oid} kind=Top .*buffer=true submitted=true rect=(\d+)x(\d+)\+(\d+)\+(\d+) .* anchors=(\d+) margins=([\d,]+) zone=(-?\d+) ",
+            text,
+            re.M,
+        )
+        if len(rows) != 1:
+            return False
+        pw, ph, x, y, anchors = map(int, rows[0][:5])
+        margins, zone = rows[0][5:]
+        if dock:
+            return (
+                anchors == 2
+                and margins == "0,0,12,0"
+                and zone == "0"
+                and pw >= 320
+                and abs(2 * x + pw - w) <= 1
+                and y + ph == h - 12
+                and (ww, wh, wx, wy) == (w, h, 0, 0)
+            )
+        return (
+            anchors == 13
+            and margins == "12,12,0,12"
+            and x == 12
+            and y == 12
+            and pw == w - 24
+            and ph >= 40
+            and (ww, wh, wx, wy) == (w, h - ph - 12, 0, ph + 12)
+        )
+
+    wait(inset_geometry, "empty bar with real anchored gaps and one reservation")
+    apply(
+        "schema_version=2\n[[shell.panels]]\nid='dock'\nedge='bottom'\nlength=320\ninset=12\nvisibility='overlay'\nwidgets=[{id='watch',kind='clock'}]\n"
+    )
+    wait(lambda: inset_geometry(True), "inset overlay dock consumes no usable space")
     apply("schema_version=2\n[shell]\npanels=[]\n")
     wait(lambda: layout() == (0, 0, 0, 0, 0), "last panel removed; whole output usable")
     apply(original)

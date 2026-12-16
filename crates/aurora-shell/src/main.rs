@@ -404,6 +404,10 @@ impl Shell {
             Some(&out),
         );
         role.set_anchor(anchor);
+        if let Some(spec) = &panel {
+            let [top, right, bottom, left] = spec.margins();
+            role.set_margin(top, right, bottom, left);
+        }
         role.set_size(size.0, size.1);
         role.set_exclusive_zone(zone);
         role.set_keyboard_interactivity(key);

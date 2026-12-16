@@ -1,5 +1,7 @@
 //! Staged edits: only Page's revision-checked Settings1 Apply writes the document.
-use aurora_core::panels::{Align, Edge, Kind, Panel, PanelId, Style, Visibility, Widget};
+use aurora_core::panels::{
+    Align, Edge, Kind, Panel, PanelId, PanelPreset, Style, Visibility, Widget,
+};
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -103,16 +105,18 @@ impl Editor {
         self.host.append(&gtk::Label::new(Some(
             "Panel layout · Save to apply to the default profile in either shell. Reload discards edits.",
         )));
-        self.button(&self.host, "Add panel", draft.len() < 8, |v| {
-            let n = (1..)
-                .find(|n| !v.iter().any(|p| p.id.0 == format!("panel-{n}")))
-                .unwrap();
-            v.push(Panel {
-                id: PanelId(format!("panel-{n}")),
-                edge: Edge::Bottom,
-                ..Default::default()
+        for (label, preset) in [
+            ("Add panel", PanelPreset::Standard),
+            ("Add empty panel", PanelPreset::Empty),
+            ("Add floating dock", PanelPreset::Dock),
+        ] {
+            self.button(&self.host, label, draft.len() < 8, move |v| {
+                let n = (1..)
+                    .find(|n| !v.iter().any(|p| p.id.0 == format!("panel-{n}")))
+                    .unwrap();
+                v.push(preset.instantiate(PanelId(format!("panel-{n}"))));
             });
-        });
+        }
         self.button(
             &self.host,
             "Restore default panels",
@@ -195,30 +199,27 @@ impl Editor {
                 p.style,
                 |p, v| p.style = v,
             );
-            for (size, value, low, high) in
-                [(true, p.thickness, 24., 128.), (false, p.length, 0., 4096.)]
-            {
+            for (label, value, low, high, set) in [
+                (
+                    "Thickness",
+                    p.thickness,
+                    24.,
+                    128.,
+                    (|p: &mut Panel, n| p.thickness = n) as fn(&mut Panel, u16),
+                ),
+                ("Length (0 = fill)", p.length, 0., 4096., |p, n| {
+                    p.length = n
+                }),
+                ("Edge gap", p.inset, 0., 64., |p, n| p.inset = n),
+            ] {
                 let spin = gtk::SpinButton::with_range(low, high, 1.);
                 spin.set_value(f64::from(value));
-                self.field(
-                    &content,
-                    i,
-                    if size {
-                        "Thickness"
-                    } else {
-                        "Length (0 = fill)"
-                    },
-                    &spin,
-                );
+                self.field(&content, i, label, &spin);
                 let weak = Rc::downgrade(self);
                 spin.connect_value_changed(move |s| {
                     if let Some(e) = weak.upgrade() {
                         let mut d = e.draft.borrow_mut();
-                        if size {
-                            d[i].thickness = s.value_as_int() as u16
-                        } else {
-                            d[i].length = s.value_as_int() as u16
-                        }
+                        set(&mut d[i], s.value_as_int() as u16);
                         e.dirty.set(true)
                     }
                 });
@@ -231,7 +232,7 @@ impl Editor {
                 self.button(&row, "Later", j + 1 < p.widgets.len(), move |v| {
                     v[i].widgets.swap(j, j + 1)
                 });
-                self.button(&row, "Remove widget", p.widgets.len() > 1, move |v| {
+                self.button(&row, "Remove widget", true, move |v| {
                     v[i].widgets.remove(j);
                 });
                 if w.kind == Kind::Clock {
