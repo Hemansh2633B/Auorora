@@ -1,5 +1,5 @@
 //! Separate SCTK client; no compositor or renderer internals are linked here.
-mod apps;
+use aurora_shell_common::apps;
 mod paint;
 mod status;
 mod wallpaper;
@@ -182,6 +182,7 @@ fn session(
         },
     )?;
     let shm = Shm::bind(&globals, &qh)?;
+    let apps = apps::discover_with_icons(&settings.favorites);
     let mut app = Shell {
         pool: SlotPool::new(4096, &shm)?,
         shm,
@@ -207,7 +208,7 @@ fn session(
         error: None,
         query: String::new(),
         selected: 0,
-        apps: apps::discover(),
+        apps,
         minute: 0,
         status: String::new(),
         children: vec![],
@@ -378,7 +379,7 @@ impl Shell {
                     self.query.push('@')
                 }
                 self.selected = 0;
-                self.apps = apps::discover();
+                self.apps = apps::discover_with_icons(&self.settings.favorites);
                 self.create(qh, out, Kind::Launcher);
             }
         }

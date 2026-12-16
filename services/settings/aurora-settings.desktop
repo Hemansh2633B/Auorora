@@ -4,5 +4,5 @@ Comment=Edit your Aurora profile and manage system devices
 Type=Application
 Exec=aurora-settings
 Icon=org.aurora.Settings
-OnlyShowIn=Aurora;
+OnlyShowIn=X-Aurora;
 Categories=Settings;

@@ -65,9 +65,16 @@ with ExitStack() as stack:
     shell=start('shell', bindir/'aurora-shell')
     from PIL import ImageGrab
     deadline=time.monotonic()+12
+    # The pinned reference has different artwork. On the candidate the panel
+    # and background share Night Ink: check a cyan pixel *in the panel mark*
+    # so a flat, empty background cannot pass as a rendered shell.
+    if variant == 'reference':
+        panel_point, panel_rgb, bg_rgb = (3,4), (21,35,45), (24,43,55)
+    else:
+        panel_point, panel_rgb, bg_rgb = (11,22), (54,205,232), (11,13,31)
     while True:
         frame=ImageGrab.grab().convert('RGB')
-        if frame.getpixel((3,4))==(21,35,45) and frame.getpixel((3,700))==(24,43,55):break
+        if frame.getpixel(panel_point)==panel_rgb and frame.getpixel((3,700))==bg_rgb:break
         assert comp.poll() is None and shell.poll() is None and time.monotonic()<deadline, 'first shell pixels'
         time.sleep(.02)
     first_frame_ms=1000*(time.monotonic()-launch)

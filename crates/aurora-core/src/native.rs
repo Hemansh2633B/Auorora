@@ -40,6 +40,9 @@ pub struct Input {
     pub repeat_delay: i32,
     pub cursor_size: u32,
     pub cursor_theme: String,
+    pub gestures: bool,
+    pub swipe_threshold: u16,
+    pub touchpad_enabled: Option<bool>,
     pub tap_to_click: Option<bool>,
     pub pointer_speed: Option<i16>,
     pub natural_scroll: Option<bool>,
@@ -55,6 +58,9 @@ impl Default for Input {
             repeat_delay: 600,
             cursor_size: 24,
             cursor_theme: "default".into(),
+            gestures: true,
+            swipe_threshold: 80,
+            touchpad_enabled: None,
             tap_to_click: None,
             pointer_speed: None,
             natural_scroll: None,
@@ -114,7 +120,8 @@ impl Native {
             ));
         }
         let i = &self.input;
-        if i.pointer_speed.is_some_and(|v| !(-100..=100).contains(&v))
+        if !(24..=400).contains(&i.swipe_threshold)
+            || i.pointer_speed.is_some_and(|v| !(-100..=100).contains(&v))
             || !(0..=100).contains(&i.repeat_rate)
             || !(100..=5000).contains(&i.repeat_delay)
             || !(8..=128).contains(&i.cursor_size)
@@ -281,11 +288,46 @@ pub enum Press {
     Key(u32),
     Button(u32),
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Swipe {
+    Next,
+    Previous,
+    Tasks,
+}
 #[derive(Default)]
 pub struct Devices {
+    swipe: Option<(String, f64, f64)>,
     held: std::collections::BTreeMap<String, std::collections::BTreeSet<Press>>,
 }
 impl Devices {
+    pub fn swipe_begin(&mut self, id: &str, fingers: u32) {
+        self.swipe = (fingers == 3 && self.contains(id)).then(|| (id.into(), 0., 0.));
+    }
+    pub fn swipe_delta(&mut self, id: &str, dx: f64, dy: f64) {
+        if let Some((owner, x, y)) = &mut self.swipe {
+            if owner == id {
+                *x += dx;
+                *y += dy;
+            }
+        }
+    }
+    pub fn swipe_end(&mut self, id: &str, cancel: bool, threshold: u16) -> Option<Swipe> {
+        if !self.swipe.as_ref().is_some_and(|(owner, _, _)| owner == id) {
+            return None;
+        }
+        let (_, x, y) = self.swipe.take()?;
+        if cancel || !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let t = f64::from(threshold);
+        if x.abs() >= t && x.abs() > 1.5 * y.abs() {
+            Some(if x < 0. { Swipe::Next } else { Swipe::Previous })
+        } else if -y >= t && -y > 1.5 * x.abs() {
+            Some(Swipe::Tasks)
+        } else {
+            None
+        }
+    }
     pub fn register(&mut self, id: &str) -> bool {
         if self.held.len() >= 64 || id.len() > 128 {
             return false;
@@ -294,6 +336,9 @@ impl Devices {
         true
     }
     pub fn transition(&mut self, id: &str, p: Press, down: bool) -> bool {
+        if down {
+            self.swipe = None;
+        }
         let was = self.held.values().any(|set| set.contains(&p));
         let Some(set) = self.held.get_mut(id) else {
             return false;
@@ -309,6 +354,7 @@ impl Devices {
         was != self.held.values().any(|set| set.contains(&p))
     }
     pub fn remove(&mut self, id: &str) -> Vec<Press> {
+        let _ = self.swipe_end(id, true, 1);
         self.held
             .remove(id)
             .into_iter()
@@ -402,5 +448,29 @@ mod lifecycle_tests {
         s = SeatPhase::Stopping;
         s.activation();
         assert!(!s.can_present())
+    }
+}
+
+#[cfg(test)]
+mod swipe_tests {
+    use super::*;
+    #[test]
+    fn only_completed_three_finger_axis_dominant_swipes() {
+        let mut d = Devices::default();
+        d.register("pad");
+        for (f, dx, dy, c, result) in [
+            (2, -100., 0., false, None),
+            (3, -79., 0., false, None),
+            (3, -90., 80., false, None),
+            (3, 100., 0., true, None),
+            (3, -80., 2., false, Some(Swipe::Next)),
+            (3, 0., -81., false, Some(Swipe::Tasks)),
+        ] {
+            d.swipe_begin("pad", f);
+            d.swipe_delta("pad", dx, dy);
+            assert_eq!(d.swipe_end("other", false, 80), None);
+            assert_eq!(d.swipe_end("pad", c, 80), result);
+            assert_eq!(d.swipe_end("pad", false, 80), None);
+        }
     }
 }

@@ -3,9 +3,15 @@ mod interaction;
 mod layers;
 mod management;
 mod outputs;
+#[cfg(feature = "native")]
+mod pad;
 mod popup;
 mod selection;
+mod shortcut_inhibit;
 use aurora_core::output::{OutputId, Topology};
+use smithay::wayland::keyboard_shortcuts_inhibit::{
+    KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitorSeat,
+};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 pub type Scene = (
     Option<WindowId>,
@@ -135,6 +141,7 @@ pub struct AppState {
     pub(super) panel_keyboard: Option<OutputId>,
     pub(super) switch_direction: Option<bool>,
     pub(super) launcher: Option<OutputId>,
+    pub(crate) input_caps: std::collections::BTreeMap<String, String>,
     windows: WindowManager,
     roles: HashMap<WindowId, Role>,
     pressed_buttons: HashSet<u32>,
@@ -142,8 +149,14 @@ pub struct AppState {
     host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
+    shortcut_inhibit: KeyboardShortcutsInhibitState,
+    hotkeys: Option<crate::hotkeys::Worker>,
+    #[cfg(feature = "native")]
+    pub(crate) pads: HashMap<String, smithay::reexports::input::Device>,
+    #[cfg(feature = "native")]
+    pub(crate) pad_enabled: Option<bool>,
     suppressed: HashSet<Keycode>,
-    bindings: Table,
+    pub(crate) bindings: Table,
     layout_dirty: bool,
     pub config: Config,
     pub running: Arc<AtomicBool>,
@@ -151,6 +164,79 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn send_hotkey(&mut self, name: &'static str) -> bool {
+        let out = self
+            .topology
+            .active
+            .and_then(|id| self.topology.get(id).ok())
+            .map_or("", |o| o.name.as_str());
+        self.hotkeys.as_mut().is_some_and(|w| w.send(name, out))
+    }
+    fn toggle_pad(&mut self) -> bool {
+        #[cfg(feature = "native")]
+        if let Some(enabled) = self.toggle_native_pad() {
+            self.send_hotkey(if enabled { "pad_on" } else { "pad_off" });
+            return true;
+        }
+        self.send_hotkey("pad_unavailable")
+    }
+    pub(crate) fn input_report(&mut self) -> String {
+        let mut report = if self.native {
+            "Native seat capabilities"
+        } else {
+            "Native devices: NOT AVAILABLE in a nested session"
+        }
+        .to_owned();
+        use std::fmt::Write;
+        let active = self.keyboard.clone().with_xkb_state(self, |ctx| {
+            let x = ctx.xkb().lock().unwrap();
+            x.layout_name(x.active_layout()).to_owned()
+        });
+        let _ = write!(report, "\nXKB active layout: {active}");
+        let i = &self.config.native.input;
+        let _=write!(report,"\nKeyboards: {}\nXKB configured layout={:?} variant={:?} options={:?} (empty = XKB default)\nFn-lock state: not exposed.\nNative service worker: {}", self.input_caps.values().filter(|c|c.starts_with("keyboard")).count(),i.xkb_layout,i.xkb_variant,i.xkb_options,self.hotkeys.is_some());
+        for ((mask, sym), action) in &self.bindings {
+            if let Action::System(name) = action {
+                let _ = write!(report, "\nconfigured {name}: mods={mask} keysym=0x{sym:x}");
+            }
+        }
+        for (id, caps) in &self.input_caps {
+            if report.len() + id.len() + caps.len() > 32_000 {
+                report.push_str("\nAdditional device detail omitted (snapshot limit).");
+                break;
+            }
+            let _ = write!(report, "\n{id}: {caps}");
+        }
+        report
+    }
+    pub(crate) fn space_rows(&self) -> impl Iterator<Item = (u8, &str, bool)> {
+        (1..=9).filter_map(|n| {
+            self.windows
+                .workspace(aurora_core::workspace::WorkspaceId(n))
+                .ok()
+                .map(|w| (n, w.name.as_str(), w.members().is_empty()))
+        })
+    }
+    pub(crate) fn change_space(&mut self, n: u8, create: bool) {
+        use aurora_core::workspace::WorkspaceId;
+        let id = WorkspaceId(n);
+        if create && self.windows.workspace(id).is_err() {
+            if self.windows.create_workspace(id).is_ok() {
+                if let Some(name) = self
+                    .config
+                    .shell
+                    .workspace_names
+                    .split(';')
+                    .nth(usize::from(n) - 1)
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = self.windows.rename(id, name.to_string());
+                }
+            }
+        } else if !create {
+            let _ = self.windows.remove_workspace(id);
+        }
+    }
     pub fn valid_workspace(&self, id: aurora_core::workspace::WorkspaceId) -> bool {
         self.windows.workspace(id).is_ok()
     }
@@ -168,7 +254,15 @@ impl AppState {
     ) -> impl Iterator<Item = (u64, String, String)> + '_ {
         self.windows.tasks_on(out).take(24).map(|id| {
             let (title, app) = self.task_text(id);
-            (id.get(), title, app)
+            (
+                id.get(),
+                if self.windows.minimized(id) {
+                    format!("Minimized: {title}")
+                } else {
+                    title
+                },
+                app,
+            )
         })
     }
     pub(crate) fn resolve_task(&self, out: OutputId, raw: u64) -> Option<WindowId> {
@@ -204,6 +298,8 @@ impl AppState {
             self.active_workspace()
         );
         let _ = write!(info, " protocol=2 compositor={} host_focused={} active_output={} gtk_peer={} panel_keyboard={} chooser_output={}", env!("CARGO_PKG_VERSION"),self.host_focused,self.topology.active.map_or(0,|id|id.0),self.visual_switcher,self.panel_keyboard.map_or(0,|id|id.0),self.launcher.map_or(0,|id|id.0));
+        let focused = self.keyboard.current_focus().and_then(|s| self.id_for(&s));
+        let _ = write!(info, " client_keyboard={}", focused.is_some());
         for (id, m) in self.topology.iter().take(8) {
             let name: String = m
                 .name
@@ -247,6 +343,7 @@ impl AppState {
         let xdg_shell_state = XdgShellState::new_with_capabilities::<Self>(
             &display_handle,
             [
+                xdg_toplevel::WmCapabilities::Minimize,
                 xdg_toplevel::WmCapabilities::Maximize,
                 xdg_toplevel::WmCapabilities::Fullscreen,
             ],
@@ -258,7 +355,7 @@ impl AppState {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, seat_name.unwrap_or("aurora-seat0"));
         let i = &config.native.input;
-        let (kb, delay, rate) = if seat_name.is_some() {
+        let (kb, delay, rate) = {
             (
                 smithay::input::keyboard::XkbConfig {
                     layout: &i.xkb_layout,
@@ -269,13 +366,12 @@ impl AppState {
                 i.repeat_delay,
                 i.repeat_rate,
             )
-        } else {
-            (Default::default(), 200, 25)
         };
         let keyboard = seat.add_keyboard(kb, delay, rate)?;
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            shortcut_inhibit: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
             foreign: smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&display_handle),
             _viewporter: smithay::wayland::viewporter::ViewporterState::new::<Self>(
                 &display_handle,
@@ -315,6 +411,7 @@ impl AppState {
             visual_switcher: false,
             panel_keyboard: None,
             switch_direction: None,
+            input_caps: Default::default(),
             windows: WindowManager::with_settings(config.max_windows, config.window_management),
             roles: HashMap::new(),
             pressed_buttons: HashSet::new(),
@@ -322,6 +419,11 @@ impl AppState {
             host_focused: true,
             pointer_time: None,
             pointer_target: None,
+            hotkeys: seat_name.and_then(|_| crate::hotkeys::Worker::start().ok()),
+            #[cfg(feature = "native")]
+            pads: Default::default(),
+            #[cfg(feature = "native")]
+            pad_enabled: None,
             suppressed: Default::default(),
             bindings: config.keybindings.compile().expect("validated bindings"),
             layout_dirty: true,
@@ -329,6 +431,19 @@ impl AppState {
             running,
             dirty: true,
         };
+        for (i, name) in state
+            .config
+            .shell
+            .workspace_names
+            .split(';')
+            .enumerate()
+            .filter(|(_, s)| !s.is_empty())
+        {
+            let _ = state.windows.rename(
+                aurora_core::workspace::WorkspaceId(i as u8 + 1),
+                name.to_string(),
+            );
+        }
         if !state.native {
             state.resize_output(output_size);
         }
@@ -382,7 +497,7 @@ impl AppState {
 
     pub fn seat_key(&mut self, keycode: Keycode, key_state: KeyState, time: u32) {
         let keyboard = self.keyboard.clone();
-        if key_state == KeyState::Released && !keyboard.pressed_keys().contains(&keycode) {
+        if (key_state == KeyState::Pressed) == keyboard.pressed_keys().contains(&keycode) {
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
@@ -400,16 +515,63 @@ impl AppState {
                     }
                     return FilterResult::Intercept(None);
                 }
+                if state
+                    .keyboard
+                    .current_focus()
+                    .and_then(|f| state.seat.keyboard_shortcuts_inhibitor_for_surface(&f))
+                    .is_some_and(|i| i.is_active())
+                {
+                    return FilterResult::Forward;
+                }
                 if pressed {
                     let mask = u8::from(mods.logo)
                         | u8::from(mods.shift) << 1
                         | u8::from(mods.alt) << 2
                         | u8::from(mods.ctrl) << 3;
-                    if let Some(action) = key
-                        .raw_latin_sym_or_raw_current_sym()
-                        .and_then(|sym| state.bindings.get(&(mask, sym.raw())))
+                    let effective = key.modified_sym().raw();
+                    let symbol = if aurora_core::function_row::SPECIAL
+                        .iter()
+                        .any(|s| s.symbol == effective)
+                    {
+                        Some(effective)
+                    } else {
+                        key.raw_latin_sym_or_raw_current_sym()
+                            .map(|s| s.raw())
+                            .filter(|s| *s != 0)
+                            .or_else(|| {
+                                if state.native {
+                                    keycode
+                                        .raw()
+                                        .checked_sub(8)
+                                        .and_then(aurora_core::function_row::evdev_symbol)
+                                } else {
+                                    None
+                                }
+                            })
+                    };
+                    if let Some(action) = symbol
+                        .and_then(|sym| state.bindings.get(&(mask, sym)))
                         .copied()
                     {
+                        if let Action::System(name) = action {
+                            if !state.native {
+                                return FilterResult::Forward;
+                            }
+                            let handled = match name {
+                                "display_switch" => true,
+                                "touchpad_toggle" => state.toggle_pad(),
+                                other => state.send_hotkey(other),
+                            };
+                            if !handled {
+                                return FilterResult::Forward;
+                            }
+                            state.suppressed.insert(keycode);
+                            return FilterResult::Intercept(if name == "display_switch" {
+                                Some(Action::Displays)
+                            } else {
+                                None
+                            });
+                        }
                         if action == Action::Panel && !state.visual_switcher {
                             return FilterResult::Forward;
                         }
@@ -666,6 +828,13 @@ impl AppState {
                 self.activate(id, active);
             }
         }
+        // A desktop click gives the background focus on demand, not forever.
+        // A newly activated toplevel supersedes that click even when it was
+        // opened by the launcher without another pointer event. Exclusive
+        // layers still take precedence until their actual dismissal.
+        if current.is_some() && self.demand_focus.take().is_some() {
+            self.update_layer_focus();
+        }
         let target = current
             .filter(|_| self.host_focused)
             .and_then(|id| self.roles.get(&id))
@@ -717,6 +886,13 @@ impl AppState {
             return;
         }
         self.host_focused = focused;
+        if self.native {
+            self.hotkeys = if focused {
+                crate::hotkeys::Worker::start().ok()
+            } else {
+                None
+            };
+        }
         if !focused {
             self.panel_keyboard = None;
             self.revert_display();
@@ -1084,6 +1260,14 @@ impl XdgShellHandler for AppState {
     fn maximize_request(&mut self, top: ToplevelSurface) {
         self.request_mode(&top, None, Some(true));
     }
+    fn minimize_request(&mut self, top: ToplevelSurface) {
+        if self
+            .id_for(top.wl_surface())
+            .is_some_and(|id| self.windows.focused() == Some(id))
+        {
+            self.shortcut(Action::Minimize, SERIAL_COUNTER.next_serial());
+        }
+    }
     fn unmaximize_request(&mut self, top: ToplevelSurface) {
         self.request_mode(&top, None, Some(false));
     }
@@ -1188,3 +1372,56 @@ impl smithay::wayland::xdg_foreign::XdgForeignHandler for AppState {
     }
 }
 smithay::delegate_xdg_foreign!(AppState);
+
+#[cfg(test)]
+mod function_seat_tests {
+    use super::*;
+    use aurora_core::native::{Devices, Press};
+    use std::io::Read;
+    #[test]
+    fn physical_edges_run_one_mock_action_and_balance_unplug() {
+        let display = smithay::reexports::wayland_server::Display::<AppState>::new().unwrap();
+        let mut config = Config::default();
+        config.native.input.xkb_layout = "de".into();
+        let mut state = AppState::new(
+            display.handle(),
+            config,
+            (640, 480),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        // Use real Smithay + XKB filtering. No card, bus or host service.
+        let (worker, mut peer) = crate::hotkeys::Worker::fixture();
+        state.hotkeys = Some(worker);
+        state.native = true;
+        let mut devices = Devices::default();
+        let code = 115 + 8;
+        let k = Press::Key(code);
+        for id in ["internal", "external"] {
+            devices.register(id);
+        }
+        for id in ["internal", "internal", "external"] {
+            if devices.transition(id, k, true) {
+                state.seat_key(code.into(), KeyState::Pressed, 0);
+            }
+        }
+        state.seat_key(code.into(), KeyState::Pressed, 1);
+        assert!(state.suppressed.contains(&code.into()));
+        let mut packet = [0; 96];
+        peer.read_exact(&mut packet).unwrap();
+        assert!(packet.starts_with(b"volume_up\n"));
+        assert!(
+            matches!(peer.read(&mut packet),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
+        );
+        assert!(devices.remove("internal").is_empty());
+        assert_eq!(devices.remove("external"), vec![k]);
+        state.seat_key(code.into(), KeyState::Released, 2);
+        assert!(state.suppressed.is_empty());
+        state.seat_key(code.into(), KeyState::Pressed, 3);
+        peer.read_exact(&mut packet).unwrap();
+        state.host_focus(false);
+        assert!(state.suppressed.is_empty());
+        assert!(state.keyboard.pressed_keys().is_empty());
+    }
+}

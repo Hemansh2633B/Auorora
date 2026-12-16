@@ -48,6 +48,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             return Err("default sink was not muted".into());
         }
+        assert_eq!(audio::hotkey("mute").await?, "31%");
+        assert_eq!(audio::hotkey("volume_up").await?, "36%");
+        assert_eq!(audio::hotkey("volume_down").await?, "31%");
+        let mic = audio::snapshot(false)
+            .await?
+            .into_iter()
+            .find(|r| r.kind == Kind::Source && r.default)
+            .ok_or("no default fixture source")?;
+        let before = mic.mute.ok_or("no fixture mute state")?;
+        assert_eq!(audio::hotkey("mic_mute").await? == "Muted", !before);
+        assert_eq!(audio::hotkey("mic_mute").await? == "Muted", before);
         Ok(())
     })
 }

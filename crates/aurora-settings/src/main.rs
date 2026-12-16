@@ -1,6 +1,7 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
 mod devices;
 mod fields;
+mod recorder;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -16,6 +17,7 @@ struct Page {
     window: gtk::Window,
     note: gtk::Label,
     monitor: gtk::Label,
+    desktop_path: gtk::Label,
     inputs: Vec<fields::Input>,
     buttons: Vec<gtk::Button>,
     source: RefCell<Option<Snapshot>>,
@@ -50,6 +52,18 @@ impl Page {
             self.note.set_text("Unreadable profile response");
             return;
         };
+        if let Ok(c) = aurora_core::config::Config::parse(&s.text) {
+            self.desktop_path
+                .set_text(
+                    &match aurora_ui::desktop_dir::location(&c.shell.desktop_directory) {
+                        Ok(p) => format!(
+                            "Configured desktop folder: {} (used by GTK shell on next login)",
+                            p.display()
+                        ),
+                        Err(e) => format!("Desktop folder unavailable: {e}"),
+                    },
+                );
+        }
         for input in &self.inputs {
             input.put(&doc)
         }
@@ -109,7 +123,12 @@ impl Page {
                 for (v, old) in self.inputs.iter().zip(&l.original) {
                     v.apply(&mut d, old)
                 }
-                ("Apply", (rev, d.to_string()).to_variant())
+                let text = d.to_string();
+                if let Err(error) = aurora_core::config::Config::parse(&text) {
+                    self.note.set_text(&format!("Cannot save profile: {error}"));
+                    return;
+                }
+                ("Apply", (rev, text).to_variant())
             }
             2 => ("Reset", (rev,).to_variant()),
             _ => ("RestoreBackup", (rev,).to_variant()),
@@ -360,10 +379,20 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         sidebar.append(&item);
         pages.insert(title, page);
     }
+    devices::input(&pages["Mouse"]);
+    let test_key = gtk::Button::with_label("Test a physical function key…");
+    test_key.connect_clicked(recorder::probe);
+    pages["Keyboard"].prepend(&test_key);
+    devices::hotkey_test(&pages["Keyboard"]);
+    devices::input(&pages["Keyboard"]);
+    pages["Keyboard"].append(&gtk::Label::builder().wrap(true).xalign(0.).label("Function row: F1–F24 go to applications unless bound. Fn may be handled in firmware. Fn-lock state: not exposed. Use a supported firmware control. Record listens only inside its dialog; Save validates conflicts for next login.").build());
+    devices::locks(&pages["Keyboard"]);
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);
-    pages["About"].append(&gtk::Label::builder().label("Aurora 0.8.0 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
+    let desktop_path = gtk::Label::builder().wrap(true).xalign(0.).build();
+    pages["Appearance"].append(&desktop_path);
+    pages["About"].append(&gtk::Label::builder().label("Aurora 0.9.0 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
     let kernel = gtk::Label::builder().xalign(0.).build();
     pages["About"].append(&kernel);
     pages["Power"].append(
@@ -412,6 +441,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ("Bluetooth", aurora_system_services::Service::Bluetooth),
         ("Power", aurora_system_services::Service::Power),
         ("Power", aurora_system_services::Service::Profiles),
+        ("Keyboard", aurora_system_services::Service::KeyboardLight),
         ("Session", aurora_system_services::Service::Session),
     ]
     .into_iter()
@@ -439,6 +469,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         _providers,
         window: window.upcast(),
         monitor,
+        desktop_path,
         note,
         inputs,
         buttons: buttons.into(),

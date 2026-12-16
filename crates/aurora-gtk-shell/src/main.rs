@@ -1,5 +1,6 @@
 //! Staged GTK shell. Only the compositor can validate and activate a task.
 mod chooser;
+mod desktop;
 use aurora_core::config::{Config, PanelEdge};
 use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -15,6 +16,7 @@ type Task = (u64, String, String);
 struct State {
     ids: HashMap<String, u64>,
     ws: u8,
+    spaces: Vec<(u8, String, bool)>,
     panel_keyboard: Option<u64>,
     open: u64,
     switch: bool,
@@ -46,6 +48,10 @@ impl State {
                 ["switch", dir] => {
                     s.switch = true;
                     s.backward = *dir == "previous"
+                }
+                ["space", id, name, empty] => {
+                    s.spaces
+                        .push((id.parse().ok()?, (*name).into(), *empty == "1"))
                 }
                 ["task", id, title, app] => {
                     s.tasks
@@ -81,7 +87,10 @@ struct Head {
     mon: gdk::Monitor,
     panel: gtk::Window,
     bg: gtk::Window,
+    backdrop: gtk::Overlay,
     spaces: gtk::ComboBoxText,
+    space_rows: Vec<(u8, String, bool)>,
+    space_admin: gtk::MenuButton,
     apps: gtk::Button,
     listening: Rc<std::cell::Cell<bool>>,
     title: gtk::Label,
@@ -102,6 +111,7 @@ struct Shell {
     heads: RefCell<HashMap<u64, Head>>,
     popup: RefCell<Option<(u64, gtk::Window)>>,
     recent: RefCell<VecDeque<String>>,
+    desktop: Rc<desktop::Desktop>,
     wallpaper: Option<gdk::Texture>,
     network: gio::NetworkMonitor,
     service_status: RefCell<String>,
@@ -117,18 +127,20 @@ impl Shell {
             &mon,
             "Aurora background",
             Layer::Background,
-            KeyboardMode::None,
+            KeyboardMode::OnDemand,
         );
         for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
             bg.set_anchor(edge, true)
         }
         bg.add_css_class("wallpaper");
         bg.set_exclusive_zone(-1);
+        let backdrop = gtk::Overlay::new();
+        bg.set_child(Some(&backdrop));
         if let Some(image) = &self.wallpaper {
             let picture = gtk::Picture::for_paintable(image);
             picture.set_can_shrink(true);
             picture.set_content_fit(gtk::ContentFit::Cover);
-            bg.set_child(Some(&picture));
+            backdrop.set_child(Some(&picture));
         }
         bg.present();
         let panel = layer(&mon, "Aurora panel", Layer::Top, KeyboardMode::None);
@@ -172,14 +184,14 @@ impl Shell {
             }
         });
         let spaces = gtk::ComboBoxText::new();
-        for n in 1..=self.config.window_management.default_workspace_count {
-            spaces.append_text(&format!("Workspace {n}"));
-        }
         let weak = Rc::downgrade(self);
         spaces.connect_changed(move |b| {
-            if let (Some(s), Some(i)) = (weak.upgrade(), b.active()) {
-                if s.state.borrow().ws as u32 != i + 1 {
-                    s.send(&format!("1 workspace {}", i + 1))
+            if let (Some(s), Some(n)) = (
+                weak.upgrade(),
+                b.active_id().and_then(|s| s.parse::<u8>().ok()),
+            ) {
+                if s.state.borrow().ws != n {
+                    s.send(&format!("1 workspace {n}"));
                 }
             }
         });
@@ -219,6 +231,10 @@ impl Shell {
                 }
             });
         }
+        let space_admin = gtk::MenuButton::builder()
+            .label("Manage workspaces")
+            .build();
+        links.append(&space_admin);
         links.append(&status);
         pop.set_child(Some(&links));
         menu.set_popover(Some(&pop));
@@ -230,7 +246,13 @@ impl Shell {
         network.set_margin_end(4);
         bar.append(&network);
         let clock = gtk::Label::new(None);
-        bar.append(&clock);
+        let calendar = gtk::MenuButton::new();
+        calendar.set_child(Some(&clock));
+        let date = gtk::Popover::new();
+        date.set_child(Some(&gtk::Calendar::new()));
+        calendar.set_popover(Some(&date));
+        calendar.update_property(&[gtk::accessible::Property::Label("Calendar")]);
+        bar.append(&calendar);
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -259,7 +281,10 @@ impl Shell {
             mon,
             panel,
             bg,
+            backdrop,
             spaces,
+            space_admin,
+            space_rows: vec![],
             apps,
             listening,
             title,
@@ -326,12 +351,65 @@ impl Shell {
                     h.apps.grab_focus();
                 }
             }
-            h.spaces
-                .set_active(Some(u32::from(state.ws.saturating_sub(1))));
+            if h.space_rows != state.spaces
+                || h.spaces.active_id().and_then(|s| s.parse::<u8>().ok()) != Some(state.ws)
+            {
+                h.space_rows.clone_from(&state.spaces);
+                h.spaces.remove_all();
+                let box_ = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                let mut changes = 0;
+                for n in 1..=9 {
+                    let (label, op) =
+                        if let Some((_, name, empty)) = state.spaces.iter().find(|r| r.0 == n) {
+                            let title = if name == &n.to_string() {
+                                format!("Workspace {n}")
+                            } else {
+                                format!("{n}: {name}")
+                            };
+                            h.spaces.append(Some(&n.to_string()), &title);
+                            if !*empty || state.ws == n {
+                                continue;
+                            }
+                            (format!("Remove empty {title}"), "remove")
+                        } else {
+                            (format!("Create workspace {n}"), "add")
+                        };
+                    let b = gtk::Button::with_label(&label);
+                    let weak = Rc::downgrade(self);
+                    b.connect_clicked(move |_| {
+                        if let Some(s) = weak.upgrade() {
+                            s.send(&format!("3 space {op} {n}"));
+                        }
+                    });
+                    box_.append(&b);
+                    changes += 1;
+                }
+                if changes == 0 {
+                    box_.append(&gtk::Label::new(Some("All workspaces are in use")));
+                }
+                let pop = gtk::Popover::new();
+                pop.set_child(Some(&box_));
+                h.space_admin.set_popover(Some(&pop));
+                h.spaces.set_active_id(Some(&state.ws.to_string()));
+            }
             h.title
                 .set_text(state.titles.get(&id).map_or("", String::as_str));
         }
         heads.retain(|id, _| live.contains(id));
+        let home = heads.keys().min().and_then(|id| heads.get(id));
+        let current = self.desktop.widget.parent().and_downcast::<gtk::Overlay>();
+        if current.as_ref() != home.map(|h| &h.backdrop) {
+            if let Some(old) = current {
+                old.remove_overlay(&self.desktop.widget);
+            }
+            if let Some(head) = home {
+                head.backdrop.add_overlay(&self.desktop.widget);
+                if let Some(out) = head.mon.connector() {
+                    self.desktop.set_output(out.to_string());
+                }
+            }
+        }
+
         let mut popup = self.popup.borrow_mut();
         if popup
             .as_ref()
@@ -409,6 +487,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let shell = Rc::new(Shell {
         ctl,
+        desktop: desktop::Desktop::new(&cfg.shell),
         config: cfg,
         monitors: monitors.clone(),
         state: Default::default(),

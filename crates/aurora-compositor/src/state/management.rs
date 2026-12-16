@@ -2,6 +2,38 @@
 use super::*;
 use aurora_core::bindings::Action;
 impl AppState {
+    #[cfg(feature = "native")]
+    pub(crate) fn accepts_system_swipe(&self) -> bool {
+        self.host_focused
+            && self.config.native.input.gestures
+            && self.pressed_buttons.is_empty()
+            && self.popup_grab.is_none()
+            && !self.client_drag
+            && self.dragging.is_none()
+            && !self.pointer.is_grabbed()
+            && self.launcher.is_none()
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn finish_system_swipe(&mut self, swipe: aurora_core::native::Swipe) {
+        use aurora_core::{native::Swipe, workspace::WorkspaceId};
+        let step = match swipe {
+            Swipe::Next => 1,
+            Swipe::Previous => -1,
+            Swipe::Tasks => {
+                self.shortcut(Action::Task(true, None), SERIAL_COUNTER.next_serial());
+                return;
+            }
+        };
+        let mut ws = i16::from(self.windows.active().0) + step;
+        while (1..=9).contains(&ws) {
+            let id = WorkspaceId(ws as u8);
+            if self.windows.workspace(id).is_ok() {
+                self.shortcut(Action::Switch(id), SERIAL_COUNTER.next_serial());
+                return;
+            }
+            ws += step;
+        }
+    }
     pub(crate) fn shortcut(&mut self, action: Action, serial: Serial) {
         self.cancel_client_drag(serial);
         let old = self.windows.focused();
@@ -34,6 +66,7 @@ impl AppState {
         self.pointer.clone().frame(self);
         self.input_token = None;
         match action {
+            Action::System(_) => return, // handled at the seat filter, never by shell commands
             Action::Displays => self.open_display_settings(),
             Action::Panel => {
                 self.launcher = None;
@@ -79,6 +112,16 @@ impl AppState {
             Action::Move(ws, follow) => {
                 if let Some(id) = old {
                     let _ = self.windows.transfer(id, ws, follow);
+                }
+            }
+            Action::Snap(cell) => {
+                if let Some(id) = old {
+                    let _ = self.windows.snap(id, cell);
+                }
+            }
+            Action::Minimize => {
+                if let Some(id) = old {
+                    let _ = self.windows.minimize(id);
                 }
             }
             Action::Layout => self.windows.cycle_layout(),

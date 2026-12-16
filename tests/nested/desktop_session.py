@@ -5,6 +5,7 @@ import re
 import signal
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 from statistics import median
 from PIL import Image, ImageGrab
@@ -63,7 +64,10 @@ def run(stack, work, binary, runtime, start, until, quiet):
     Image.new("RGB", (1280, 800), bg).save(wallpaper)
     env["AURORA_WALLPAPER"] = str(wallpaper)
     shell = shell_start()
-    panel = (21, 35, 45)
+    # Probe the configured chrome token, not a historical palette. The
+    # wallpaper oracle above is intentionally independent of this color.
+    with Path("services/settings/design.toml").open("rb") as f:
+        panel = tuple(tomllib.load(f)["dark"][0].to_bytes(3, "big"))
     accent = (133, 224, 189)
     red = (166, 53, 58)
     blue = (46, 96, 167)

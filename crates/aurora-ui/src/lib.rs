@@ -342,3 +342,68 @@ pub async fn confirm(
     dialog.destroy();
     accepted
 }
+
+pub mod desktop_dir;
+
+/// Context menu for an owned GTK widget. Actions resolve through its existing
+/// action groups. Leave secondary clicks on other Wayland surfaces untouched.
+pub fn context_menu(widget: &impl IsA<gtk::Widget>, menu: &gio::Menu) {
+    use gtk::{gdk, glib};
+    fn show(w: &gtk::Widget, m: &gio::Menu, x: i32, y: i32) {
+        let pop = gtk::PopoverMenu::from_model(Some(m));
+        pop.set_parent(w);
+        pop.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+        pop.connect_closed(|p| p.unparent());
+        pop.popup();
+    }
+    let click = gtk::GestureClick::new();
+    click.set_button(3);
+    let m = menu.clone();
+    click.connect_pressed(move |g, _, x, y| {
+        if let Some(w) = g.widget() {
+            show(&w, &m, x as i32, y as i32);
+            g.set_state(gtk::EventSequenceState::Claimed);
+        }
+    });
+    widget.add_controller(click);
+    let keys = gtk::EventControllerKey::new();
+    let m = menu.clone();
+    keys.connect_key_pressed(move |k, key, _, mods| {
+        if key == gdk::Key::Menu
+            || (key == gdk::Key::F10 && mods.contains(gdk::ModifierType::SHIFT_MASK))
+        {
+            if let Some(w) = k.widget() {
+                show(&w, &m, w.width() / 2, w.height() / 2);
+            }
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    widget.add_controller(keys);
+}
+
+/// Actions belong to the widget which was clicked, not the previously selected
+/// row. The caller can bind stable item identity and revalidate it on invocation.
+pub fn item_menu(
+    widget: &impl IsA<gtk::Widget>,
+    entries: &[(&'static str, &str)],
+    invoke: impl Fn(&str) + 'static,
+) {
+    let group = gio::SimpleActionGroup::new();
+    let model = gio::Menu::new();
+    let invoke = Rc::new(invoke);
+    for &(name, label) in entries {
+        let a = gio::SimpleAction::new(name, None);
+        let run = invoke.clone();
+        a.connect_activate(move |_, _| run(name));
+        group.add_action(&a);
+        model.append(Some(label), Some(&format!("item.{name}")));
+    }
+    widget.insert_action_group("item", Some(&group));
+    context_menu(widget, &model);
+}
+
+pub mod file_clipboard;
+pub mod transfer;
+
+pub mod icon_order;

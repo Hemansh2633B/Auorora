@@ -317,6 +317,40 @@ pub fn monitor(compact: bool, update: impl Fn(Result<Vec<Row>>, Ticket) + 'stati
         clock,
     }
 }
+/// Same identity-checked PipeWire-Pulse path as Settings. Read the default
+/// endpoint again after the write; never publish the requested value as telemetry.
+pub async fn hotkey(name: &str) -> Result<String> {
+    let kind = if name == "mic_mute" {
+        Kind::Source
+    } else {
+        Kind::Sink
+    };
+    let target = snapshot(kind == Kind::Sink)
+        .await?
+        .into_iter()
+        .find(|r| r.kind == kind && r.default && r.actionable())
+        .ok_or(DOWN)?;
+    let op = match name {
+        "volume_up" => Action::Volume(target.percent.ok_or(DOWN)?.saturating_add(5).min(100)),
+        "volume_down" => Action::Volume(target.percent.ok_or(DOWN)?.saturating_sub(5).min(100)),
+        "mute" | "mic_mute" => Action::Mute(!target.mute.ok_or(DOWN)?),
+        _ => return Err(INVALID),
+    };
+    apply(&target, op, || true).await?;
+    let r = snapshot(kind == Kind::Sink)
+        .await?
+        .into_iter()
+        .find(|r| {
+            r.kind == kind && r.default && r.index == target.index && r.serial == target.serial
+        })
+        .ok_or(DOWN)?;
+    Ok(if r.mute.ok_or(DOWN)? {
+        "Muted".into()
+    } else {
+        format!("{}%", r.percent.ok_or(DOWN)?)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

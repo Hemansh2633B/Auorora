@@ -3,7 +3,11 @@ use gtk::{glib, prelude::*};
 use std::rc::Rc;
 pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    page.append(&body);
+    if matches!(service, Service::KeyboardLight) {
+        page.prepend(&body);
+    } else {
+        page.append(&body);
+    }
     let note = gtk::Label::builder()
         .wrap(true)
         .xalign(0.)
@@ -62,6 +66,30 @@ pub fn attach(window: &gtk::Window, page: &gtk::Box, service: Service) -> Watch 
                     .wrap(true)
                     .build(),
             )
+        }
+        if let Some(light) = view.keyboard_light {
+            let (max, level) = light.levels();
+            let scale =
+                gtk::Scale::with_range(gtk::Orientation::Horizontal, 0., f64::from(max), 1.);
+            scale.set_value(f64::from(level));
+            scale.set_digits(0);
+            scale.set_draw_value(true);
+            scale.update_property(&[gtk::accessible::Property::Label("Keyboard backlight level")]);
+            body.append(&scale);
+            let apply = gtk::Button::with_label("Set keyboard backlight");
+            let permit = permit.clone();
+            let note = note.clone();
+            apply.connect_clicked(move |_| {
+                if let Some(cmd) = light.set(scale.value().round() as i32) {
+                    let note = note.clone();
+                    permit.invoke(&cmd, move |r| {
+                        if let Err(e) = r {
+                            note.set_text(&e);
+                        }
+                    });
+                }
+            });
+            body.append(&apply);
         }
         for cmd in view.commands {
             let button = gtk::Button::with_label(&cmd.label);
@@ -186,4 +214,142 @@ pub fn audio(page: &gtk::Box) -> aurora_system_services::audio::Mixer {
             body.append(&bar)
         }
     })
+}
+
+/// Query only while this page is mapped. No device nodes, elevated helper,
+/// session subscription or durable input identifiers in the settings client.
+pub fn input(page: &gtk::Box) {
+    let label = gtk::Label::builder()
+        .wrap(true)
+        .xalign(0.)
+        .label("Native devices: checking…")
+        .build();
+    page.prepend(&label);
+    page.append(&gtk::Label::new(Some("Haptic control: NOT AVAILABLE")));
+    let busy = Rc::new(std::cell::Cell::new(false));
+    let weak = label.downgrade();
+    let update = Rc::new(move || {
+        let Some(label) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if label.is_mapped() && !busy.replace(true) {
+            let weak = label.downgrade();
+            let busy = busy.clone();
+            glib::spawn_future_local(async move {
+                let text = gtk::gio::spawn_blocking(|| {
+                    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+                    let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+                    aurora_core::session_query::query(
+                        std::path::Path::new(&dir),
+                        &display,
+                        aurora_core::session_query::Request::Input,
+                    )
+                    .ok()
+                })
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "Native devices: NOT AVAILABLE".into());
+                busy.set(false);
+                if let Some(label) = weak.upgrade() {
+                    label.set_text(&text);
+                }
+            });
+        }
+        glib::ControlFlow::Continue
+    });
+    let immediate = update.clone();
+    label.connect_map(move |_| {
+        let _ = immediate();
+    });
+    glib::timeout_add_seconds_local(4, move || update());
+}
+
+/// Toolkit modifier state, not a claim about physical lock LEDs.
+pub fn locks(page: &gtk::Box) {
+    let label = gtk::Label::builder().xalign(0.).build();
+    page.prepend(&label);
+    let weak = label.downgrade();
+    let refresh = Rc::new(move || {
+        let Some(label) = weak.upgrade() else {
+            return glib::ControlFlow::Break;
+        };
+        if label.is_mapped() {
+            let keyboard = label.display().default_seat().and_then(|s| s.keyboard());
+            let state = keyboard.map_or_else(
+                || "Lock state: NOT AVAILABLE".into(),
+                |k| {
+                    let on = |b| if b { "on" } else { "off" };
+                    format!(
+                        "Lock state: Caps {} · Num {} · Scroll {}",
+                        on(k.is_caps_locked()),
+                        on(k.is_num_locked()),
+                        on(k.is_scroll_locked())
+                    )
+                },
+            );
+            label.set_text(&state);
+        }
+        glib::ControlFlow::Continue
+    });
+    let immediate = refresh.clone();
+    label.connect_map(move |_| {
+        let _ = immediate();
+    });
+    glib::timeout_add_seconds_local(2, move || refresh());
+}
+
+/// Probe only on demand; Keyboard's existing UPower controls are the live
+/// keyboard-light test. Never call PlayPause as part of probing a player.
+pub fn hotkey_test(page: &gtk::Box) {
+    let probe = gtk::Button::with_label("Check laptop controls");
+    let play = gtk::Button::with_label("Test media play/pause");
+    let result = gtk::Label::new(None);
+    result.set_wrap(true);
+    play.set_sensitive(false);
+    page.prepend(&result);
+    page.prepend(&play);
+    page.prepend(&probe);
+    let status = result.clone();
+    play.connect_clicked(move |b| {
+        let b = b.clone();
+        b.set_sensitive(false);
+        let status = status.clone();
+        glib::spawn_future_local(async move {
+            let ok = gtk::gio::spawn_blocking(aurora_system_services::hotkeys::test_media)
+                .await
+                .unwrap_or(false);
+            status.set_text(if ok {
+                "Player acknowledged PlayPause"
+            } else {
+                "Media player: NOT AVAILABLE"
+            });
+            b.set_sensitive(ok);
+        });
+    });
+    probe.connect_clicked(move |b| {
+        let b = b.clone();
+        b.set_sensitive(false);
+        let play = play.clone();
+        play.set_sensitive(false);
+        let result = result.clone();
+        glib::spawn_future_local(async move {
+            let (screen, kbd, media) =
+                gtk::gio::spawn_blocking(aurora_system_services::hotkeys::probe)
+                    .await
+                    .unwrap_or_default();
+            result.set_text(&format!(
+                "Screen: {} · Keyboard: {} · Media: {}",
+                screen.as_deref().unwrap_or("NOT AVAILABLE"),
+                kbd.as_deref().unwrap_or("NOT AVAILABLE"),
+                if media {
+                    "PlayPause supported"
+                } else {
+                    "NOT AVAILABLE"
+                }
+            ));
+            play.set_sensitive(media);
+            b.set_sensitive(true);
+        });
+    });
 }

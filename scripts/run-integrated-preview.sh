@@ -31,6 +31,10 @@ if [[ -x $here/run-nested-session.sh ]]; then
   printf '[D-BUS Service]\nName=org.freedesktop.impl.portal.desktop.aurora\nExec="%s/debug/aurora-portal"\n' "$bin" > "$XDG_DATA_HOME/dbus-1/services/org.freedesktop.impl.portal.desktop.aurora.service"
   mkdir -p "$XDG_DATA_HOME/applications" "$preview/bin"
   ln -s "$bin/debug/aurora-clipboard" "$preview/bin/aurora-clipboard"
+  ln -s "$bin/debug/aurora-welcome" "$preview/bin/aurora-welcome"
+  mkdir -p "$XDG_DATA_HOME/icons/hicolor/scalable/apps"
+  cp "$root"/icons/hicolor/scalable/apps/*.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/"
+  cp "$root/services/settings/org.aurora.Welcome.desktop" "$XDG_DATA_HOME/applications/"
   ln -s "$bin/debug/aurora-settings" "$preview/bin/aurora-settings"
   for app in files terminal system-monitor; do
     ln -s "$bin/debug/aurora-$app" "$preview/bin/aurora-$app"

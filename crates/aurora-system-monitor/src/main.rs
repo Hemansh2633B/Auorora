@@ -82,6 +82,17 @@ fn window(app: &gtk::Application) {
     body.append(&gtk::Label::new(Some(
         "History · CPU (solid)   Memory (dashed)   Swap (dotted)   Network (relative)",
     )));
+    graph.set_focusable(true);
+    let toggle = pause.downgrade();
+    aurora_ui::item_menu(
+        &graph,
+        &[("pause", "Pause or resume sampling")],
+        move |_| {
+            if let Some(b) = toggle.upgrade() {
+                b.set_active(!b.is_active());
+            }
+        },
+    );
     body.append(&graph);
     let cores = gtk::Label::new(None);
     cores.set_wrap(true);

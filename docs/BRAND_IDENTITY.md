@@ -32,7 +32,7 @@ The visual language takes broad inspiration from the expressive pixel-art atmosp
 
 - `branding/aurora-mark.svg` — standalone pixel mark.
 - `branding/aurora-wordmark.svg` — pixel-letter wordmark and tagline.
-- `icons/hicolor/scalable/apps/org.aurora.*.svg` — ten native app and component icons.
+- `icons/hicolor/scalable/apps/org.aurora.*.svg` — native app and component icons.
 - `icons/README.md` — installation and naming contract.
 
 ## Application family
@@ -49,6 +49,7 @@ The visual language takes broad inspiration from the expressive pixel-art atmosp
 | Notifications | Bell |
 | Compositor | Layered windows |
 | Portal | Pixel archway |
+| Welcome | Open guide and star |
 
 ## Accessibility and consistency
 

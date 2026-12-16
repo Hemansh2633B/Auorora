@@ -117,6 +117,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     command = ["scripts/run-integrated-preview.sh"]
     if args.shell_review:
         env["AURORA_GTK_SHELL"] = "1"
+        desktop = home / "desktop-fixture"
+        desktop.mkdir(mode=0o700)
+        env["AURORA_DESKTOP_DIR"] = str(desktop)
         config = Path("examples/desktop.toml")
         if args.contrast_bottom:
             env.update(GTK_THEME="HighContrast", GDK_DPI_SCALE="1.35")

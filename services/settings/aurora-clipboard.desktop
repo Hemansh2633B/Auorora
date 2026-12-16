@@ -4,4 +4,4 @@ Comment=Keep selected plain text and restore it explicitly
 Type=Application
 Exec=/usr/libexec/aurora/aurora-clipboard
 Icon=org.aurora.Clipboard
-OnlyShowIn=Aurora;
+OnlyShowIn=X-Aurora;

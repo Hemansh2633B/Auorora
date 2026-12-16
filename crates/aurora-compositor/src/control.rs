@@ -85,6 +85,11 @@ impl Control {
                     let Ok(cmd) = std::str::from_utf8(&buf[..n]) else {
                         continue;
                     };
+                    if cmd == "3 input-info" {
+                        let report = state.input_report();
+                        let _ = sock.send_to(report.as_bytes(), peer);
+                        continue;
+                    }
                     if cmd == "2 info" {
                         let info = state.session_info();
                         let _ = sock.send_to(info.as_bytes(), peer);
@@ -106,6 +111,87 @@ impl Control {
                     }
                     if cmd == "3 dismiss-panel" && state.visual_switcher {
                         state.panel_keyboard = None;
+                        continue;
+                    }
+                    if let Some((op, n)) =
+                        cmd.strip_prefix("3 space ").and_then(|s| s.split_once(' '))
+                    {
+                        if state.visual_switcher && matches!(op, "add" | "remove") {
+                            if let Ok(id @ 1..=9) = n.parse::<u8>() {
+                                state.change_space(id, op == "add");
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(request) = cmd.strip_prefix("3 task ") {
+                        let mut fields = request.split(' ');
+                        let parsed = (
+                            fields
+                                .next()
+                                .and_then(|v| v.parse::<u64>().ok())
+                                .map(OutputId),
+                            fields.next().and_then(|v| v.parse::<u64>().ok()),
+                            fields.next(),
+                            fields.next(),
+                        );
+                        if let (Some(out), Some(raw), Some(op), None) = parsed {
+                            if state.visual_switcher && state.launcher == Some(out) {
+                                if let Some(id) = state.resolve_task(out, raw) {
+                                    let act = match op {
+                                        "focus" => None,
+                                        op if op.starts_with("send-")
+                                            || op.starts_with("follow-") =>
+                                        {
+                                            let Some((kind, n)) = op.split_once('-') else {
+                                                continue;
+                                            };
+                                            let Some(dest) = n
+                                                .parse::<u8>()
+                                                .ok()
+                                                .map(WorkspaceId)
+                                                .filter(|id| state.valid_workspace(*id))
+                                            else {
+                                                continue;
+                                            };
+                                            Some(Action::Move(dest, kind == "follow"))
+                                        }
+                                        "snap-left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::Left))
+                                        }
+                                        "snap-right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::Right))
+                                        }
+                                        "snap-top-left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::TopLeft))
+                                        }
+                                        "snap-top-right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::TopRight))
+                                        }
+                                        "snap-bottom-left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::BottomLeft))
+                                        }
+                                        "snap-bottom-right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::BottomRight))
+                                        }
+                                        "minimize" => Some(Action::Minimize),
+                                        "maximize" => Some(Action::Maximize),
+                                        "fullscreen" => Some(Action::Fullscreen),
+                                        "float" => Some(Action::Float),
+                                        "output" if state.topology.iter().count() > 1 => {
+                                            Some(Action::MoveOutput)
+                                        }
+                                        _ => continue,
+                                    };
+                                    state.shortcut(
+                                        Action::Activate(id),
+                                        SERIAL_COUNTER.next_serial(),
+                                    );
+                                    if let Some(act) = act {
+                                        state.shortcut(act, SERIAL_COUNTER.next_serial());
+                                    }
+                                }
+                            }
+                        }
                         continue;
                     }
                     if let Some((out, raw)) = cmd
@@ -179,6 +265,11 @@ impl Control {
         }
         if sub.v2 {
             use std::fmt::Write;
+            if state.visual_switcher {
+                for (n, name, empty) in state.space_rows() {
+                    let _ = write!(msg, "\nspace\t{n}\t{name}\t{}", u8::from(empty));
+                }
+            }
             if let Some(out) = state.panel_keyboard {
                 let _ = write!(msg, "\npanel-focus\t{}", out.0);
             }

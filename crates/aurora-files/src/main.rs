@@ -1,7 +1,7 @@
-mod clipboard;
+use aurora_ui::file_clipboard as clipboard;
 mod listing;
 mod manager;
-mod transfer;
+use aurora_ui::transfer;
 use gtk::{gio, glib, prelude::*};
 use std::{
     cell::{Cell, RefCell},
@@ -199,7 +199,7 @@ impl View {
             v.rendering.set(false);
         });
     }
-    fn draw(&self, result: listing::Page) {
+    fn draw(self: &Rc<Self>, result: listing::Page) {
         while let Some(c) = self.grid.first_child() {
             self.grid.remove(&c)
         }
@@ -222,13 +222,17 @@ impl View {
                 },
                 8,
             );
-            row.append(&gtk::Image::from_icon_name(if i.link {
+            let image = gtk::Image::from_icon_name(if i.link {
                 "emblem-symbolic-link"
             } else if i.dir {
                 "folder"
             } else {
                 "text-x-generic"
-            }));
+            });
+            if !i.dir && !i.link && !i.mime.is_empty() {
+                image.set_from_gicon(&gio::content_type_get_icon(&i.mime));
+            }
+            row.append(&image);
             let l = gtk::Label::new(Some(&i.name));
             l.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             l.set_max_width_chars(if icons { 16 } else { 60 });
@@ -237,7 +241,45 @@ impl View {
                 row.append(&gtk::Label::new(Some(&format!("{} B", i.bytes))))
             }
             row.set_tooltip_text(Some(&i.name));
-            self.grid.insert(&row, -1)
+            let child = gtk::FlowBoxChild::new();
+            child.set_child(Some(&row));
+            self.grid.insert(&child, -1);
+            clipboard::drag_file(&child, i.file.clone());
+            let file = i.file.clone();
+            let weak = Rc::downgrade(self);
+            let target = child.downgrade();
+            aurora_ui::item_menu(
+                &child,
+                &[
+                    ("copy", "Copy"),
+                    ("cut", "Cut"),
+                    ("rename", "Rename…"),
+                    ("trash", "Move to trash…"),
+                    ("properties", "Properties"),
+                ],
+                move |action| {
+                    if let (Some(v), Some(c)) = (weak.upgrade(), target.upgrade()) {
+                        if c.index() < 0
+                            || !v
+                                .visible
+                                .borrow()
+                                .get(c.index() as usize)
+                                .is_some_and(|i| i.file.equal(&file))
+                        {
+                            return;
+                        }
+                        v.grid.unselect_all();
+                        v.grid.select_child(&c);
+                        match action {
+                            "copy" => v.cmd("copy"),
+                            "cut" => v.cmd("cut"),
+                            "rename" => v.cmd("rename"),
+                            "trash" => v.cmd("trash"),
+                            _ => v.cmd("properties"),
+                        }
+                    }
+                },
+            );
         }
         let mut focused = false;
         for (i, item) in rows.iter().enumerate() {
@@ -786,12 +828,20 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
         .selection_mode(gtk::SelectionMode::Multiple)
         .min_children_per_line(1)
         .build();
-    middle.append(
-        &gtk::ScrolledWindow::builder()
-            .hexpand(true)
-            .child(&grid)
-            .build(),
-    );
+    let scroller = gtk::ScrolledWindow::builder()
+        .hexpand(true)
+        .child(&grid)
+        .build();
+    middle.append(&scroller);
+    let bg = gio::Menu::new();
+    for (label, action) in [
+        ("Create folder…", "win.folder"),
+        ("Paste", "win.paste"),
+        ("Refresh", "win.refresh"),
+    ] {
+        bg.append(Some(label), Some(action));
+    }
+    aurora_ui::context_menu(&scroller, &bg);
     let opts = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     body.append(&opts);
     let toggles = ["Hidden", "Icons", "Sort by size", "Keep both on conflict"]
@@ -835,6 +885,29 @@ fn open_at(app: &gtk::Application, dir: gio::File, reveal: Vec<gio::File>) {
     VIEWS.with_borrow_mut(|views| {
         views.retain(|w| w.strong_count() > 0);
         views.push(Rc::downgrade(&v));
+    });
+    let weak = Rc::downgrade(&v);
+    clipboard::drop_files(&scroller, move |files| {
+        let Some(v) = weak.upgrade() else {
+            return false;
+        };
+        let Some(dest) = v.cwd.borrow().path() else {
+            return false;
+        };
+        if v.queue.borrow().len() + files.len() > 256 {
+            v.status.set_text("Transfer queue full");
+            return false;
+        }
+        for src in files {
+            v.queue.borrow_mut().push_back(Job {
+                src,
+                dest: dest.clone(),
+                cut: false,
+                both: v.both.is_active(),
+            });
+        }
+        v.start_queue();
+        true
     });
     let menu = gio::Menu::new();
     for (key, label, keys) in [

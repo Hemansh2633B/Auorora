@@ -19,6 +19,7 @@ impl Default for Keybindings {
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    System(&'static str),
     Launcher,
     Panel,
     Displays,
@@ -34,6 +35,8 @@ pub enum Action {
     Float,
     Fullscreen,
     Maximize,
+    Minimize,
+    Snap(crate::snap::Snap),
     Close,
     Cancel,
     Previous,
@@ -54,7 +57,23 @@ fn chord(s: &str, primary: u8) -> Result<(u8, u32), String> {
     let mut parts = lower.split('+').collect::<Vec<_>>();
     let last = parts.pop().unwrap();
     let key = match last {
-        "f10" => 0xffc7,
+        "home" => 0xff50,
+        "end" => 0xff57,
+        "insert" => 0xff63,
+        "delete" => 0xffff,
+        "pageup" | "page_up" | "prior" => 0xff55,
+        "pagedown" | "page_down" | "next" => 0xff56,
+        f if f.starts_with('f') && f.len() > 1 => f[1..]
+            .parse::<u32>()
+            .ok()
+            .filter(|n| f == format!("f{n}"))
+            .and_then(crate::function_row::function)
+            .ok_or_else(|| format!("unknown key symbol in {s}"))?,
+        k if k.starts_with("xf86") => crate::function_row::SPECIAL
+            .iter()
+            .find(|v| v.name.eq_ignore_ascii_case(k))
+            .map(|v| v.symbol)
+            .ok_or_else(|| format!("unknown key symbol in {s}"))?,
         "tab" => 0xff09,
         "escape" => 0xff1b,
         "space" => 32,
@@ -122,6 +141,37 @@ impl Keybindings {
             ("up", "mod+shift+k", Action::Reorder(false)),
             ("float", "mod+shift+space", Action::Float),
             ("fullscreen", "mod+f", Action::Fullscreen),
+            (
+                "snap_left",
+                "mod+left",
+                Action::Snap(crate::snap::Snap::Left),
+            ),
+            (
+                "snap_right",
+                "mod+right",
+                Action::Snap(crate::snap::Snap::Right),
+            ),
+            (
+                "snap_top_left",
+                "",
+                Action::Snap(crate::snap::Snap::TopLeft),
+            ),
+            (
+                "snap_top_right",
+                "",
+                Action::Snap(crate::snap::Snap::TopRight),
+            ),
+            (
+                "snap_bottom_left",
+                "",
+                Action::Snap(crate::snap::Snap::BottomLeft),
+            ),
+            (
+                "snap_bottom_right",
+                "",
+                Action::Snap(crate::snap::Snap::BottomRight),
+            ),
+            ("minimize", "mod+h", Action::Minimize),
             ("maximize", "mod+m", Action::Maximize),
             ("close", "ctrl+q", Action::Close),
             ("cancel", "escape", Action::Cancel),
@@ -129,6 +179,14 @@ impl Keybindings {
             ("populated", "", Action::Populated),
         ] {
             bind(name, key, act)?;
+        }
+        for k in crate::function_row::SPECIAL {
+            if let Some(name) = k.binding {
+                bind(name, k.name, Action::System(name))?;
+            }
+        }
+        for name in ["wifi_toggle", "session_lock", "suspend"] {
+            bind(name, "", Action::System(name))?;
         }
         if let Some(key) = overrides.keys().next() {
             return Err(format!("unknown binding action {key}"));
@@ -148,5 +206,42 @@ mod tests {
         assert!(k.compile().unwrap_err().contains("conflicting"));
         k.bindings.insert("next".into(), "mod+boat".into());
         assert!(k.compile().unwrap_err().contains("unknown key"));
+    }
+}
+
+#[cfg(test)]
+mod function_tests {
+    use super::*;
+    #[test]
+    fn function_chords() {
+        let mut k = Keybindings::default();
+        let d = k.compile().unwrap();
+        for n in 1..=24 {
+            let sym = crate::function_row::function(n).unwrap();
+            assert_eq!(chord(&format!("F{n}"), 1), Ok((0, sym)));
+            assert!(!d.contains_key(&(0, sym)));
+        }
+        assert_eq!(d[&(1, 0xffc7)], Action::Panel);
+        for s in ["f0", "f01", "f25", "f-1", "ctrl+ctrl+f5", "xf86bogus"] {
+            assert!(chord(s, 1).is_err());
+        }
+        for s in [
+            "ctrl+F5",
+            "shift+f10",
+            "alt+f4",
+            "super+f12",
+            "Home",
+            "End",
+            "Insert",
+            "Delete",
+            "Page_Up",
+            "PageDown",
+        ] {
+            assert!(chord(s, 1).is_ok());
+        }
+        k.bindings.insert("next".into(), "xf86audiomute".into());
+        assert!(k.compile().is_err());
+        k.bindings.insert("mute".into(), String::new());
+        assert_eq!(k.compile().unwrap()[&(0, 0x1008ff12)], Action::Focus(true));
     }
 }

@@ -11,9 +11,11 @@ use std::{
 };
 pub struct App {
     pub name: String,
+    pub id: String,
     pub description: String,
     pub search: String,
     pub icon: Option<Pixbuf>,
+    icon_name: String,
     argv: Vec<String>,
     entry: PathBuf,
     cwd: Option<PathBuf>,
@@ -217,13 +219,14 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         }
     }
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
+    let aurora = |name: &str| matches!(name, "Aurora" | "X-Aurora");
     if get("Type") != "Application"
         || ["Hidden", "NoDisplay", "Terminal"]
             .iter()
             .any(|k| get(k) == "true")
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
-        || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(|d| d == "Aurora"))
-        || get("NotShowIn").split(';').any(|d| d == "Aurora")
+        || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
+        || get("NotShowIn").split(';').any(aurora)
     {
         return None;
     }
@@ -245,7 +248,6 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         return None;
     }
     let icon_name = unescape(get("Icon"))?;
-    let icon = load_icon(&icon_name);
     let argv = args(get("Exec"), &name, &icon_name, path)?;
     let desc = unescape(localized("Comment"))?;
     let wd = unescape(get("Path"))?;
@@ -257,14 +259,16 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         )
         .to_lowercase(),
         name,
+        id: String::new(),
         description: desc,
-        icon,
+        icon: None,
+        icon_name,
         argv,
         entry: path.to_owned(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
-pub fn discover() -> Vec<App> {
+pub fn discover(favorites: &str) -> Vec<App> {
     let mut roots = vec![];
     if let Some(home) = env::var_os("XDG_DATA_HOME")
         .filter(|v| !v.is_empty())
@@ -278,7 +282,24 @@ pub fn discover() -> Vec<App> {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
-    scan(roots)
+    let mut apps = scan(roots);
+    let pinned: Vec<_> = favorites.split_whitespace().take(32).collect();
+    apps.sort_by_key(|a| {
+        pinned
+            .iter()
+            .position(|id| *id == a.id)
+            .unwrap_or(usize::MAX)
+    });
+    apps
+}
+/// The SCTK renderer needs pixel buffers; GTK resolves GIcons in its selected
+/// theme instead and must not rasterize a second catalogue.
+pub fn discover_with_icons(favorites: &str) -> Vec<App> {
+    let mut apps = discover(favorites);
+    for a in &mut apps {
+        a.icon = load_icon(&a.icon_name);
+    }
+    apps
 }
 fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     let mut seen = HashSet::new();
@@ -311,7 +332,7 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                     .unwrap()
                     .to_string_lossy()
                     .replace('/', "-");
-                if !seen.insert(id) {
+                if !seen.insert(id.clone()) {
                     continue;
                 }
                 let mut text = String::new();
@@ -320,7 +341,8 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                     .is_ok()
                     && text.len() <= 65536
                 {
-                    if let Some(app) = parse(&text, &p) {
+                    if let Some(mut app) = parse(&text, &p) {
+                        app.id = id;
                         apps.push(app);
                     }
                 }
@@ -331,6 +353,9 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
     apps
 }
 impl App {
+    pub fn path(&self) -> &Path {
+        &self.entry
+    }
     pub fn matches_entry(&self, name: &str) -> bool {
         self.entry.file_name().and_then(|s| s.to_str()) == Some(name)
     }
@@ -375,6 +400,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registered_and_legacy_desktop_filters() {
+        for (key, visible) in [
+            ("OnlyShowIn=X-Aurora;", true),
+            ("OnlyShowIn=Aurora;", true),
+            ("OnlyShowIn=GNOME;", false),
+            ("NotShowIn=X-Aurora;", false),
+        ] {
+            let entry =
+                format!("[Desktop Entry]\nType=Application\nName=Example\nExec=/bin/true\n{key}\n");
+            assert_eq!(
+                parse(&entry, Path::new("example.desktop")).is_some(),
+                visible,
+                "{key}"
+            );
+        }
+    }
     #[test]
     fn precedence_and_metadata() {
         let root = env::temp_dir().join(format!("aurora-entries-{}", std::process::id()));

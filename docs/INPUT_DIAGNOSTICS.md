@@ -1,0 +1,16 @@
+# Diagnose a function-row key without recording typing
+
+1. In the actual native session, run `aurora-session-info --input`. This requests a snapshot from the compositor in the user's private runtime directory; it neither opens an input node nor starts services. Compare internal and external keyboards, advertised special evdev codes, XKB configuration and active layout, and configured actions. A device advertising a key does **not** prove a particular press arrived. Nested sessions have no native inventory.
+2. In Settings → Keyboard choose **Test a physical function key…**. Wait for **Ready** before pressing the key. This explicitly focused dialog shows the last recognized function/navigation/media symbol, modifiers and GDK hardware code only. Close it before trying the real action. No trace or normal typing is saved. The recorder can't see keys consumed by firmware, a host compositor or a different focused application. No observation is not proof of a bad keyboard.
+3. In normal focus use an application with a known F-key operation. Check press and release, hold, switch focus, then try the configured global chord. An unassigned key should reach the client. A successfully queued global shortcut is intercepted; a service error after interception does not replay the original press. An ordinary F-key reaching a client is not a service error.
+4. Choose **Check laptop controls**. Compare returned values with the visible hardware before/after a press. The keyboard slider and **Test media play/pause** perform real operations only on request. Check both the sound output and input endpoints, and distinguish an unavailable provider from a recognized key with no assignment. No notification alone proves neither success nor failure: notifications can be muted.
+
+| Boundary | What distinguishes a failure |
+|---|---|
+| Firmware/embedded controller → kernel/ACPI | Compare Fn held/released, documented action-key mode, LEDs/shutter and hardware level. Some changes have no OS event. No universal Linux Fn-lock setter exists. |
+| Kernel evdev → libinput | Compare the admitted `eventN` devices and advertised `KEY_*` capabilities across unplug/reconnect. A missing device, missing capability and a key that never emits an event are different observations. |
+| libinput → Smithay → XKB | The compositor tracks presses per device; Smithay takes evdev+8 in the XKB namespace. Compare the active keymap and the symbol in the focused probe. Do not use the printed legend or a GDK code as an evdev binding. |
+| XKB → binding → client | Check modifiers, duplicate config entries, next-login state, focused recorder and defaults. An unknown vendor symbol is not a reason to consume an event. Repeat is not another global press. |
+| Binding → service → hardware | Check logind authorization, unique panel backlight, UPower range, active PipeWire endpoints, player capabilities and libinput mode. Read actual state; denial, absence, ambiguity, hardware rfkill and an unplug race are not zero/off. |
+
+Share only the revision, kernel/compositor version, non-unique model, tested layout, named special key and observed result. Do not attach passwords, raw input logs, full device serials or recordings of normal typing. Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification).

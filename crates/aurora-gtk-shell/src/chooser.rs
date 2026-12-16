@@ -63,20 +63,29 @@ pub(super) fn chooser(
         ));
     }
     if !switch {
-        let mut apps = gio::AppInfo::all();
-        apps.retain(|a| a.should_show());
-        apps.sort_by_cached_key(|a| {
+        let favorites = &shell.config.shell.favorites;
+        let pinned: Vec<_> = favorites.split_whitespace().collect();
+        let mut apps = aurora_shell_common::apps::discover(favorites);
+        apps.sort_by_key(|a| {
             (
+                pinned
+                    .iter()
+                    .position(|id| *id == a.id)
+                    .unwrap_or(usize::MAX),
                 shell
                     .recent
                     .borrow()
                     .iter()
-                    .position(|r| Some(r.as_str()) == a.id().as_deref())
+                    .position(|id| *id == a.id)
                     .unwrap_or(usize::MAX),
-                a.display_name().to_lowercase(),
             )
         });
-        for app in apps {
+        for entry in apps {
+            let Some(app) = gio::DesktopAppInfo::from_filename(entry.path())
+                .map(|a| a.upcast::<gio::AppInfo>())
+            else {
+                continue;
+            };
             let categories = app
                 .downcast_ref::<gio::DesktopAppInfo>()
                 .and_then(|a| a.categories())
@@ -93,6 +102,7 @@ pub(super) fn chooser(
     }
     let actions = Rc::new(RefCell::new(Vec::new()));
     let populate = {
+        let peer = Rc::downgrade(shell);
         let list = list.clone();
         let actions = actions.clone();
         move |text: &str| {
@@ -141,6 +151,11 @@ pub(super) fn chooser(
                     gtk::accessible::Property::Label(name),
                     gtk::accessible::Property::Description(detail),
                 ]);
+                if let Action::Task(id) = action {
+                    if let Some(shell) = peer.upgrade() {
+                        task_menu(&item, &shell, output, *id);
+                    }
+                }
                 list.append(&item);
                 actions.push(action.clone());
                 if actions.len() == 128 {
@@ -165,7 +180,7 @@ pub(super) fn chooser(
             Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
             Some(Action::App(a)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
                 Ok(()) => {
-                    if let Some(id) = a.id() {
+                    if let Some(id) = a.id().filter(|_| shell.config.privacy.remember_launches) {
                         let mut recent = shell.recent.borrow_mut();
                         recent.retain(|r| r != id.as_str());
                         recent.push_front(id.to_string());
@@ -225,4 +240,67 @@ pub(super) fn chooser(
         search.grab_focus();
     }
     w
+}
+
+fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, output: u64, id: u64) {
+    let group = gio::SimpleActionGroup::new();
+    let invoke = gio::SimpleAction::new("perform", Some(glib::VariantTy::STRING));
+    let weak = Rc::downgrade(shell);
+    invoke.connect_activate(move |_, v| {
+        if let (Some(shell), Some(op)) = (weak.upgrade(), v.and_then(|v| v.str())) {
+            shell.send(&format!("3 task {output} {id} {op}"));
+        }
+    });
+    group.add_action(&invoke);
+    widget.insert_action_group("task", Some(&group));
+    let menu = gio::Menu::new();
+    let add = |m: &gio::Menu, label: &str, op: &str| {
+        let item = gio::MenuItem::new(Some(label), None);
+        item.set_action_and_target_value(Some("task.perform"), Some(&op.to_variant()));
+        m.append_item(&item);
+    };
+    for (label, op) in [
+        ("Raise or restore", "focus"),
+        ("Minimize", "minimize"),
+        ("Toggle maximize", "maximize"),
+        ("Toggle fullscreen", "fullscreen"),
+        ("Tile or float", "float"),
+    ] {
+        add(&menu, label, op);
+    }
+    let snap = gio::Menu::new();
+    for op in [
+        "left",
+        "right",
+        "top-left",
+        "top-right",
+        "bottom-left",
+        "bottom-right",
+    ] {
+        add(&snap, &op.replace('-', " "), &format!("snap-{op}"));
+    }
+    menu.append_submenu(Some("Snap to…"), &snap);
+    let state = shell.state.borrow();
+    if state.ids.len() > 1 {
+        add(&menu, "Move to other output", "output");
+    }
+    for (label, prefix) in [
+        ("Move to workspace…", "send"),
+        ("Move and follow…", "follow"),
+    ] {
+        let spaces = gio::Menu::new();
+        for (n, name, _) in &state.spaces {
+            if *n != state.ws {
+                add(
+                    &spaces,
+                    &format!("Workspace {name}"),
+                    &format!("{prefix}-{n}"),
+                );
+            }
+        }
+        if spaces.n_items() > 0 {
+            menu.append_submenu(Some(label), &spaces);
+        }
+    }
+    aurora_ui::context_menu(widget, &menu);
 }

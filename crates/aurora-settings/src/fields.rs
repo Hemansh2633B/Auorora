@@ -15,6 +15,36 @@ struct Field(&'static str, &'static str, &'static str, Kind);
 use Kind::*;
 const FIELDS: &[Field] = &[
     Field(
+        "Windows",
+        "Workspace names (1 to 9, separated by semicolons)",
+        "shell.workspace_names",
+        Text(""),
+    ),
+    Field(
+        "Appearance",
+        "Favorite apps (space-separated desktop IDs)",
+        "shell.favorites",
+        Text(""),
+    ),
+    Field(
+        "Privacy",
+        "Remember GTK launcher choices until logout",
+        "privacy.remember_launches",
+        Bool(true),
+    ),
+    Field(
+        "Appearance",
+        "Desktop shell (next login)",
+        "shell.client",
+        Choice(&["sctk", "gtk"], "sctk"),
+    ),
+    Field(
+        "Appearance",
+        "Desktop folder (absolute path, empty for default)",
+        "shell.desktop_directory",
+        Text(""),
+    ),
+    Field(
         "Displays",
         "Primary output for new windows",
         "outputs.primary_output",
@@ -125,6 +155,18 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Mouse",
+        "Three-finger system swipes (native)",
+        "native.input.gestures",
+        Bool(true),
+    ),
+    Field(
+        "Mouse",
+        "Swipe distance threshold",
+        "native.input.swipe_threshold",
+        Int(80, 24, 400),
+    ),
+    Field(
+        "Mouse",
         "Pointer speed",
         "native.input.pointer_speed",
         Int(0, -100, 100),
@@ -209,6 +251,138 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Keyboard",
+        "Focus panel shortcut",
+        "keybindings.bindings.focus_panel",
+        Text("mod+f10"),
+    ),
+    Field(
+        "Keyboard",
+        "Close shortcut",
+        "keybindings.bindings.close",
+        Text("ctrl+q"),
+    ),
+    Field(
+        "Keyboard",
+        "Wifi toggle shortcut",
+        "keybindings.bindings.wifi_toggle",
+        Text(""),
+    ),
+    Field(
+        "Keyboard",
+        "Session lock shortcut",
+        "keybindings.bindings.session_lock",
+        Text(""),
+    ),
+    Field(
+        "Keyboard",
+        "Suspend shortcut",
+        "keybindings.bindings.suspend",
+        Text(""),
+    ),
+    Field(
+        "Keyboard",
+        "Brightness up shortcut",
+        "keybindings.bindings.brightness_up",
+        Text("XF86MonBrightnessUp"),
+    ),
+    Field(
+        "Keyboard",
+        "Brightness down shortcut",
+        "keybindings.bindings.brightness_down",
+        Text("XF86MonBrightnessDown"),
+    ),
+    Field(
+        "Keyboard",
+        "Brightness cycle shortcut",
+        "keybindings.bindings.brightness_cycle",
+        Text("XF86MonBrightnessCycle"),
+    ),
+    Field(
+        "Keyboard",
+        "Keyboard light toggle shortcut",
+        "keybindings.bindings.keyboard_light_toggle",
+        Text("XF86KbdLightOnOff"),
+    ),
+    Field(
+        "Keyboard",
+        "Keyboard light up shortcut",
+        "keybindings.bindings.keyboard_light_up",
+        Text("XF86KbdBrightnessUp"),
+    ),
+    Field(
+        "Keyboard",
+        "Keyboard light down shortcut",
+        "keybindings.bindings.keyboard_light_down",
+        Text("XF86KbdBrightnessDown"),
+    ),
+    Field(
+        "Keyboard",
+        "Volume up shortcut",
+        "keybindings.bindings.volume_up",
+        Text("XF86AudioRaiseVolume"),
+    ),
+    Field(
+        "Keyboard",
+        "Volume down shortcut",
+        "keybindings.bindings.volume_down",
+        Text("XF86AudioLowerVolume"),
+    ),
+    Field(
+        "Keyboard",
+        "Mute shortcut",
+        "keybindings.bindings.mute",
+        Text("XF86AudioMute"),
+    ),
+    Field(
+        "Keyboard",
+        "Mic mute shortcut",
+        "keybindings.bindings.mic_mute",
+        Text("XF86AudioMicMute"),
+    ),
+    Field(
+        "Keyboard",
+        "Media play shortcut",
+        "keybindings.bindings.media_play",
+        Text("XF86AudioPlay"),
+    ),
+    Field(
+        "Keyboard",
+        "Media pause shortcut",
+        "keybindings.bindings.media_pause",
+        Text("XF86AudioPause"),
+    ),
+    Field(
+        "Keyboard",
+        "Media stop shortcut",
+        "keybindings.bindings.media_stop",
+        Text("XF86AudioStop"),
+    ),
+    Field(
+        "Keyboard",
+        "Media next shortcut",
+        "keybindings.bindings.media_next",
+        Text("XF86AudioNext"),
+    ),
+    Field(
+        "Keyboard",
+        "Media previous shortcut",
+        "keybindings.bindings.media_previous",
+        Text("XF86AudioPrev"),
+    ),
+    Field(
+        "Keyboard",
+        "Touchpad toggle shortcut",
+        "keybindings.bindings.touchpad_toggle",
+        Text("XF86TouchpadToggle"),
+    ),
+    Field(
+        "Keyboard",
+        "Display switch shortcut",
+        "keybindings.bindings.display_switch",
+        Text("XF86Display"),
+    ),
+    Field(
+        "Keyboard",
         "Open launcher",
         "keybindings.bindings.launcher",
         Text("mod+d"),
@@ -224,6 +398,12 @@ const FIELDS: &[Field] = &[
         "Cycle layout",
         "keybindings.bindings.layout",
         Text("mod+space"),
+    ),
+    Field(
+        "Keyboard",
+        "Minimize window",
+        "keybindings.bindings.minimize",
+        Text("mod+h"),
     ),
     Field(
         "Keyboard",
@@ -295,6 +475,20 @@ impl Input {
                 row.append(&label);
                 widget.set_halign(gtk::Align::Start);
                 row.append(widget);
+                if spec.2.starts_with("keybindings.bindings.") {
+                    if let (Control::Text(entry), Text(default)) = (&control, spec.3) {
+                        let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                        let record = gtk::Button::with_label("Record shortcut…");
+                        let field = entry.clone();
+                        record.connect_clicked(move |_| super::recorder::open(&field));
+                        buttons.append(&record);
+                        let reset = gtk::Button::with_label("Reset shortcut");
+                        let field = entry.clone();
+                        reset.connect_clicked(move |_| field.set_text(default));
+                        buttons.append(&reset);
+                        row.append(&buttons);
+                    }
+                }
                 add(spec.0, &row);
                 Self { spec, control }
             })

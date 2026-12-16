@@ -115,6 +115,7 @@ with tempfile.TemporaryDirectory(
         "xdpyinfo",
         "Xwayland",
         "xwayland-satellite",
+        "aurora-welcome",
         "aurora-settings",
         "aurora-terminal",
         "aurora-files",
@@ -229,6 +230,10 @@ with tempfile.TemporaryDirectory(
             raise AssertionError("isolated domain admits dconf writer")
     config = root / "session.toml"
     gtk_shell = os.environ.get("AURORA_GTK_SHELL") == "1"
+    if gtk_shell:
+        desktop = home / "desktop-fixture"
+        desktop.mkdir(mode=0o700)
+        env["AURORA_DESKTOP_DIR"] = str(desktop)
     config.write_text(
         "[outputs]\nvirtual_pair=true\n" if gtk_shell else "xwayland=true\n"
     )

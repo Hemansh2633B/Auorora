@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Welcome to Aurora
+Comment=Get started with the Aurora desktop
+Type=Application
+Exec=aurora-welcome
+Icon=org.aurora.Welcome
+OnlyShowIn=X-Aurora;
+Categories=Settings;

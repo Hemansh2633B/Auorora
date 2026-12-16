@@ -100,6 +100,34 @@ pub fn run(
     c: &AtomicBool,
     bytes: &AtomicU64,
 ) -> io::Result<PathBuf> {
+    transfer(src, dir, cut, keep_both, c, bytes, None)
+}
+/// A desktop copy must still resolve to the descriptor admitted by the desktop
+/// manager, not simply the directory that happened to exist when work started.
+pub fn desktop_copy(
+    src: &Path,
+    dir: &crate::desktop_dir::Directory,
+    c: &AtomicBool,
+) -> io::Result<PathBuf> {
+    transfer(
+        src,
+        &dir.path,
+        false,
+        false,
+        c,
+        &AtomicU64::new(0),
+        Some(dir),
+    )
+}
+fn transfer(
+    src: &Path,
+    dir: &Path,
+    cut: bool,
+    keep_both: bool,
+    c: &AtomicBool,
+    bytes: &AtomicU64,
+    expected: Option<&crate::desktop_dir::Directory>,
+) -> io::Result<PathBuf> {
     check(c)?;
     let name = src
         .file_name()
@@ -120,6 +148,12 @@ pub fn run(
         Mode::empty(),
     )?;
     let pinned = PathBuf::from(format!("/proc/self/fd/{}", dest_dir.as_raw_fd()));
+    if let Some(expected) = expected {
+        same_directory(&expected.pinned().join("."), &pinned)?;
+        if !expected.current() {
+            return Err(io::Error::other("Desktop folder changed"));
+        }
+    }
     let stage;
     if !cut
         && fs::symlink_metadata(&source)?.is_dir()
@@ -140,6 +174,9 @@ pub fn run(
     check(c)?;
     same_directory(parent, &pinned_parent)?;
     same_directory(dir, &pinned)?;
+    if expected.is_some_and(|d| !d.current()) {
+        return Err(io::Error::other("Desktop folder changed"));
+    }
     for i in 0..=999 {
         let n = if i == 0 {
             name.to_owned()
