@@ -10,6 +10,7 @@ from PIL import ImageChops, ImageGrab
 parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
+parser.add_argument("--panel-count", type=int,choices=(1,2))
 parser.add_argument("--shell-review", action="store_true")
 parser.add_argument(
     "--contrast-bottom",
@@ -130,6 +131,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             config = root / "bottom.toml"
             config.write_text(text)
         command.extend(["--config", str(config)])
+    if args.panel_count:
+        text=Path('examples/panels.toml').read_text()
+        if args.panel_count==1:text=text.rsplit('[[shell.panels]]',1)[0]
+        config=root/'panels.toml';config.write_text(text);command.extend(['--config',str(config)])
     supervisor = sp.Popen(command, env=env, start_new_session=True)
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
@@ -184,6 +189,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         check=True,
         timeout=5,
     )
+    if args.panel_count:
+        import panel_review
+        panel_review.run(out,bin_dir,supervisor,descendants,wait,key,sample,args.panel_count)
+        supervisor.terminate();assert supervisor.wait(timeout=20)==143 and not list(r.iterdir())
+        raise SystemExit(0)
     if args.shell_review:
         import shell_review
 

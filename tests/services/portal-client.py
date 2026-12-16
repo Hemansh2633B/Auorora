@@ -51,11 +51,11 @@ def wait(message, check):
 wayland = os.environ.get('AURORA_TEST_NESTED_PORTAL') == '1'
 xdotool = '/usr/bin/xdotool'
 
-def accessibles(max_depth=None):
+def accessibles(max_depth=None, subtree=None):
     # Fedora's pyatspi.findAllDescendants recursively iterates a NULL child
     # when GTK destroys a dialog between GetChildCount and GetChildAtIndex.
     # Examine the live tree, not a stale child array; bound work per poll.
-    pending = [(pyatspi.Registry.getDesktop(0), 0)]
+    pending = [(subtree if subtree is not None else pyatspi.Registry.getDesktop(0), 0)]
     visited = 0
     while pending:
         node, depth = pending.pop()
@@ -207,8 +207,7 @@ if wayland:
     def chooser_focus():
         for dialog in window():
             try:
-                if dialog.getState().contains(pyatspi.STATE_ACTIVE) and pyatspi.findDescendant(
-                    dialog, lambda n: n.getState().contains(pyatspi.STATE_FOCUSED)):
+                if any(n.getState().contains(pyatspi.STATE_FOCUSED) for n in accessibles(subtree=dialog)):
                     return True
             except (LookupError, RuntimeError):
                 pass

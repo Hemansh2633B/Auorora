@@ -198,6 +198,17 @@ pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
     if panels.len() > 8 {
         return Err(bad("at most eight panel definitions"));
     }
+    // Eight admitted outputs, four panels each, plus their backgrounds. Leave
+    // room under the compositor’s 48-role ceiling for overlays and toasts.
+    let all = panels.iter().filter(|p| p.output == "*").count();
+    if all > 4
+        || panels
+            .iter()
+            .filter(|p| p.output != "*")
+            .any(|p| all + panels.iter().filter(|q| q.output == p.output).count() > 4)
+    {
+        return Err(bad("at most four panels per output"));
+    }
     let mut ids = HashSet::new();
     for p in panels {
         if !valid_id(&p.id.0) || !ids.insert(&p.id) {
