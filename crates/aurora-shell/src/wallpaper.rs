@@ -1,6 +1,5 @@
 //! Paint the session's chosen image onto a background layer, not into the compositor.
 use super::paint::Canvas;
-pub(super) use aurora_shell_common::wallpaper as load;
 use gdk_pixbuf::{Colorspace, InterpType, Pixbuf};
 pub(super) fn draw(image: &Pixbuf, canvas: &mut Canvas<'_>, background: u32) -> bool {
     let (w, h) = (canvas.w, canvas.h);

@@ -2,6 +2,7 @@
 mod chooser;
 mod desktop;
 mod media;
+mod trash;
 mod tray;
 use aurora_core::{
     config::Config,
@@ -30,6 +31,7 @@ struct State {
     ws: u8,
     spaces: Vec<(u8, String, bool)>,
     panel_keyboard: Option<u64>,
+    peeking: bool,
     open: u64,
     switch: bool,
     backward: bool,
@@ -57,6 +59,7 @@ impl State {
         for line in lines {
             let f: Vec<_> = line.split('\t').collect();
             match f.as_slice() {
+                ["peek-desktop"] => s.peeking = true,
                 ["panel-focus", out] => s.panel_keyboard = Some(out.parse().ok()?),
                 ["switch", dir] => {
                     s.switch = true;
@@ -117,10 +120,13 @@ struct PanelView {
     explicit: bool,
     panel: gtk::Window,
     hour12: bool,
+    peek: gtk::Button,
+    _trash_status: Option<Rc<trash::Status>>,
     volume: gtk::Button,
     battery: gtk::Button,
     spaces: gtk::ComboBoxText,
     space_rows: Vec<(u8, String, bool)>,
+    numbers_only: bool,
     space_admin: gtk::MenuButton,
     first: Option<gtk::Widget>,
     listening: Rc<std::cell::Cell<bool>>,
@@ -148,11 +154,34 @@ struct Shell {
     popup: RefCell<Option<(u64, gtk::Window)>>,
     recent: RefCell<VecDeque<String>>,
     desktop: Rc<desktop::Desktop>,
-    wallpaper: Option<gdk::Texture>,
+    wallpaper: RefCell<Option<gdk::Texture>>,
+    artwork: aurora_shell_common::wallpaper::Loader,
+    colors: gtk::CssProvider,
     network: gio::NetworkMonitor,
     service_status: RefCell<String>,
+    trash_status: RefCell<std::rc::Weak<trash::Status>>,
+}
+fn set_picture(backdrop: &gtk::Overlay, image: Option<&gdk::Texture>) {
+    if let Some(image) = image {
+        let picture = gtk::Picture::for_paintable(image);
+        picture.set_can_shrink(true);
+        picture.set_content_fit(gtk::ContentFit::Cover);
+        backdrop.set_child(Some(&picture));
+    } else {
+        backdrop.set_child(None::<&gtk::Widget>);
+    }
+}
+fn set_colors(css: &gtk::CssProvider, shell: &aurora_core::config::ShellConfig) {
+    css.load_from_data(&format!("window.wallpaper {{background-color: #{:06x};}} window.accent-panel {{background-color: #{:06x};}}",shell.background,shell.accent));
 }
 impl Shell {
+    fn set_wallpaper(&self, image: Option<gdk::Texture>) {
+        for h in self.heads.borrow().values() {
+            set_picture(&h.backdrop, image.as_ref());
+        }
+        self.wallpaper.replace(image);
+    }
+
     fn send(&self, text: &str) {
         if let Err(e) = self.ctl.send(text.as_bytes()) {
             eprintln!("shell control: {e}")
@@ -172,12 +201,7 @@ impl Shell {
         bg.set_exclusive_zone(-1);
         let backdrop = gtk::Overlay::new();
         bg.set_child(Some(&backdrop));
-        if let Some(image) = &self.wallpaper {
-            let picture = gtk::Picture::for_paintable(image);
-            picture.set_can_shrink(true);
-            picture.set_content_fit(gtk::ContentFit::Cover);
-            backdrop.set_child(Some(&picture));
-        }
+        set_picture(&backdrop, self.wallpaper.borrow().as_ref());
         bg.add_tick_callback(|_, _| {
             aurora_shell_common::autostart::session::shell_ready();
             gtk::glib::ControlFlow::Break
@@ -199,16 +223,26 @@ impl Shell {
         }
     }
     fn update_layout(self: &Rc<Self>, cfg: aurora_core::config::ShellConfig) {
-        {
-            let old = self.panel_settings.borrow();
-            if old.panels == cfg.panels
-                && old.panel_height == cfg.panel_height
-                && old.panel_edge == cfg.panel_edge
-            {
-                return;
-            }
+        let old = self.panel_settings.replace(cfg.clone());
+        if old.show_desktop_files != cfg.show_desktop_files {
+            self.desktop.show_files(cfg.show_desktop_files);
         }
-        self.panel_settings.replace(cfg);
+        if old.desktop_icon_size != cfg.desktop_icon_size {
+            self.desktop.resize_icons(i32::from(cfg.desktop_icon_size));
+        }
+        if old.wallpaper != cfg.wallpaper {
+            self.set_wallpaper(None);
+            self.artwork.select(&cfg.wallpaper);
+        }
+        if old.background != cfg.background || old.accent != cfg.accent {
+            set_colors(&self.colors, &cfg);
+        }
+        if old.panels == cfg.panels
+            && old.panel_height == cfg.panel_height
+            && old.panel_edge == cfg.panel_edge
+        {
+            return;
+        }
         let explicit = self.panel_settings.borrow().panels.is_some();
         for (id, h) in self.heads.borrow_mut().iter_mut() {
             let mut prior = std::mem::take(&mut h.panels);
@@ -311,6 +345,29 @@ impl Shell {
                 }
             }
         });
+        let pager = spec
+            .widgets
+            .iter()
+            .find(|w| w.kind == WidgetKind::Pager)
+            .map(|w| w.pager)
+            .unwrap_or_default();
+        let scroll = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
+        );
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |_, dx, dy| {
+            if let Some(shell) = weak.upgrade() {
+                let state = shell.state.borrow();
+                let ids: Vec<_> = state.spaces.iter().map(|r| r.0).collect();
+                let delta = if dy != 0. { dy } else { dx };
+                if let Some(n) = pager.scroll_target(&ids, state.ws, delta as i32) {
+                    shell.send(&format!("1 workspace {n}"));
+                }
+            }
+            glib::Propagation::Stop
+        });
+        spaces.add_controller(scroll);
         spaces.update_property(&[gtk::accessible::Property::Label("Current workspace")]);
         let title = gtk::Label::new(None);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -399,6 +456,13 @@ impl Shell {
                 s.send("2 minimize-all");
             }
         });
+        let peek = gtk::Button::with_label("Peek at desktop");
+        let weak = Rc::downgrade(self);
+        peek.connect_clicked(move |_| {
+            if let Some(shell) = weak.upgrade() {
+                shell.send("2 peek-desktop");
+            }
+        });
         let trash = gtk::Button::with_label("Trash");
         let files = gtk::Button::with_label("Files");
         let terminal = gtk::Button::with_label("Terminal");
@@ -457,6 +521,7 @@ impl Shell {
                 WidgetKind::Trash => trash.upcast_ref(),
                 WidgetKind::Battery => battery.upcast_ref(),
                 WidgetKind::MinimizeAll => minimize_all.upcast_ref(),
+                WidgetKind::PeekDesktop => peek.upcast_ref(),
                 WidgetKind::Clipboard => clipboard.upcast_ref(),
                 WidgetKind::Files => files.upcast_ref(),
                 WidgetKind::Terminal => terminal.upcast_ref(),
@@ -526,11 +591,18 @@ impl Shell {
             explicit,
             panel,
             hour12,
+            _trash_status: spec
+                .widgets
+                .iter()
+                .any(|w| w.kind == WidgetKind::Trash)
+                .then(|| trash::Status::attach(&self.trash_status, &trash)),
+            peek,
             battery,
             volume,
             spaces,
             space_admin,
             space_rows: vec![],
+            numbers_only: pager.numbers_only,
             first,
             listening,
             title,
@@ -644,6 +716,11 @@ impl Shell {
             }
             let selected = h.keyboard_panel.as_ref();
             for h in &mut h.panels {
+                h.peek.set_label(if state.peeking {
+                    "Restore windows"
+                } else {
+                    "Peek at desktop"
+                });
                 let focus = selected == Some(&h.spec.id);
                 if h.listening.replace(focus) != focus {
                     eprintln!(
@@ -674,7 +751,7 @@ impl Shell {
                         let (label, op) = if let Some((_, name, empty)) =
                             state.spaces.iter().find(|r| r.0 == n)
                         {
-                            let title = if name == &n.to_string() {
+                            let title = if h.numbers_only || name == &n.to_string() {
                                 format!("Workspace {n}")
                             } else {
                                 format!("{n}: {name}")
@@ -791,12 +868,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     let monitors = gdk::Display::default().ok_or("no display")?.monitors();
-    let wallpaper = aurora_shell_common::wallpaper().map(|p| gdk::Texture::for_pixbuf(&p));
+    let (artwork, images) = aurora_shell_common::wallpaper::Loader::start(|| {})?;
+    artwork.select(&cfg.shell.wallpaper);
     let css = gtk::CssProvider::new();
-    css.load_from_data(&format!(
-        "window.wallpaper {{ background-color: #{:06x}; }} window.accent-panel {{ background-color: #{:06x}; }}",
-        cfg.shell.background,cfg.shell.accent
-    ));
+    set_colors(&css, &cfg.shell);
     gtk::style_context_add_provider_for_display(
         &gdk::Display::default().unwrap(),
         &css,
@@ -812,19 +887,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         heads: Default::default(),
         popup: Default::default(),
         recent: Default::default(),
-        wallpaper,
+        wallpaper: Default::default(),
+        artwork,
+        colors: css,
         network: gio::NetworkMonitor::default(),
         service_status: Default::default(),
+        trash_status: Default::default(),
     });
     if std::env::var("AURORA_SNI_SESSION").as_deref() == Ok("1") {
         tray::session();
     }
     let weak = Rc::downgrade(&shell);
     let live_layout = args.is_empty();
+    let peer = Rc::downgrade(&shell);
+    glib::spawn_future_local(async move {
+        while let Ok((key, image)) = images.recv().await {
+            let Some(s) = peer.upgrade() else {
+                break;
+            };
+            if s.panel_settings.borrow().wallpaper == key {
+                s.set_wallpaper(image.map(|i| gdk::Texture::for_pixbuf(&i.pixbuf())));
+            }
+        }
+    });
     let _profile = aurora_ui::watch_profile(move |profile| {
         let Some(c) = profile else { return };
-        chrome.configure(&c.shell);
         if let Some(s) = weak.upgrade().filter(|_| live_layout) {
+            chrome.configure(&c.shell);
             s.update_layout(c.shell);
         }
     });

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.1 — Personal desktop (candidate, not a stable tag)
+
+- Checkout sessions now register Aurora Terminal for **Super+D** in both shells, using the same desktop entry as the Fedora Terminal package. Installing the Fedora login session also pulls in Terminal; the nested-only base remains independent.
+- Settings → Appearance previews personal photos and offers three original landscapes, a solid background and three editable color palettes. Saving a default profile updates both shells without logging out. See [personalization and recovery](docs/PERSONALIZATION.md).
+- Per-panel workspace labels and scrolling, a GTK Trash count, and Peek at Desktop without minimizing windows. Welcome links to the panel editor. **Save profile** distinguishes saving edits from switching shell at the next login.
+- Both source archives and Fedora candidate RPMs ship only the curated Aurora wallpaper set. Candidate version and upgrade/install tooling now handle the 0.x → 1.x boundary. No stable tag, signed artifacts, hardware or manual accessibility qualification is implied.
+
 ## 0.11.0-dev.1 — panel and widget foundation (draft)
 
 Validated panel collections and built-in widget instances in both shell clients; Settings panel editor, schema-1 compatibility and revision-checked schema-2 writes. See the [panel guide](docs/PANEL_SYSTEM.md) and [reference matrix](docs/PLASMA_FEATURE_PARITY.md). Not a Plasma dependency or a parity release.

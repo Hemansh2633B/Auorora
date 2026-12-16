@@ -1,8 +1,16 @@
-# Sourced only by the checkout's native supervisor. The installed session uses
-# RPM-owned launchers and normal D-Bus activation, never this overlay.
+# Checkout supervisors only. Stage launchers under the supervisor-owned runtime;
+# never install into the user's applications directory or change a host bus.
+aurora_stage_checkout_terminal(){
+  local root=$1 bin=$2 work=$3
+  [[ -x $bin/aurora-terminal ]] || { echo 'Aurora Terminal was not built for this checkout.' >&2; return 1; }
+  mkdir -p -- "$work/bin" "$work/share/applications" "$work/share/icons/hicolor/scalable/apps"
+  ln -s -- "$bin/aurora-terminal" "$work/bin/aurora-terminal"
+  cp -- "$root/crates/aurora-terminal/org.aurora.Terminal.desktop" "$work/share/applications/"
+  cp -- "$root/icons/hicolor/scalable/apps/org.aurora.Terminal.svg" "$work/share/icons/hicolor/scalable/apps/"
+}
 aurora_checkout_controls(){
   local root=$1 bin=$2 work=$3
-  mkdir -p -- "$work/bin" "$work/share/applications" "$work/share/icons/hicolor/scalable/apps"
+  aurora_stage_checkout_terminal "$root" "$bin" "$work"
   ln -s -- "$bin/aurora-settings" "$work/bin/aurora-settings"
   ln -s -- "$bin/aurora-session-info" "$work/bin/aurora-session-info"
   cp -- "$root/services/settings/aurora-settings.desktop" "$work/share/applications/"

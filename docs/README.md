@@ -2,10 +2,12 @@
 
 This index separates day-to-day instructions from implementation notes and historical qualification records. Read the status note on each versioned document before using its commands or results.
 
-> **Repository status:** the current workspace version is \`0.11.0-dev.1\`. These documents describe a development tree. They do not constitute a 1.0.1 release or certify a hardware configuration.
+> **Repository status:** the candidate workspace version is `1.0.0-rc.1`. These documents describe a development tree. They do not constitute a 1.0.1 release or certify a hardware configuration.
 
 ## Start here
 
+- [First session: open Terminal with Super+D](USER_GUIDE.md)
+- [Personalize wallpaper, colors, and desktop icons](PERSONALIZATION.md)
 - [Project overview and nested preview](../README.md)
 - [First run and Welcome](FIRST_RUN.md)
 - [User guide — 0.9 integrated baseline](USER_GUIDE_0.9.md)

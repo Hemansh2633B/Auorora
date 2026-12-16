@@ -1,4 +1,5 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
+mod appearance;
 mod devices;
 mod fields;
 mod panel_editor;
@@ -75,7 +76,7 @@ impl Page {
         }
         let original = self.inputs.iter().map(|v| v.value().to_string()).collect();
         self.note.set_text(if s.valid {
-            "Per-user profile · save for the next login"
+            "Per-user profile · save to apply appearance and panels; session changes take effect at next login"
         } else {
             "Invalid profile. Reset or restore a backup to recover."
         });
@@ -480,7 +481,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     root.append(&actions);
     let buttons = [
         "Reload profile",
-        "Save for next login",
+        "Save profile",
         "Reset profile",
         "Restore backup",
     ]
@@ -534,6 +535,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         loaded: RefCell::default(),
         pending: RefCell::default(),
     });
+    appearance::palettes(&pages["Appearance"], &p);
     for (i, b) in p.buttons.iter().enumerate() {
         let weak = Rc::downgrade(&p);
         b.connect_clicked(move |_| {

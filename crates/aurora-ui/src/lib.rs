@@ -272,5 +272,6 @@ pub fn item_menu(
 
 pub mod file_clipboard;
 pub mod transfer;
+pub mod trash;
 
 pub mod icon_order;

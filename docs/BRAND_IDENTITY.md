@@ -28,6 +28,10 @@ The visual language takes broad inspiration from the expressive pixel-art atmosp
 - Use a common night tile and stepped frame, but give each app a distinct silhouette.
 - The launcher uses nearest-neighbour pixel sampling when resizing icons. Shell selection tiles and GTK controls use square corners and crisp focus outlines.
 
+## Desktop landscapes
+
+Polar Lights, Alpine Lake, and Ember Ridge are original GPL-3.0-only pixel landscapes. The [offline generator](../branding/landscapes/render.py) reproduces the shipped PNGs without network or third-party image assets. Other images in a developer checkout are not part of the release artwork collection.
+
 ## Canonical artwork
 
 - `branding/aurora-mark.svg` — standalone pixel mark.

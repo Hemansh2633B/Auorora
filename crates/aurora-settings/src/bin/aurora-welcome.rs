@@ -42,7 +42,7 @@ fn activate(app: &gtk::Application) {
         .ok()
         .and_then(|c| aurora_ui::desktop_dir::location(&c.shell.desktop_directory).ok())
         .map_or_else(|| "Not configured".into(), |p| p.display().to_string());
-    let pages=["Choose your desktop\n\nIn Settings → Appearance, choose the basic SCTK shell or the experimental GTK shell, then save for next login. This guide does not change your profile.".into(),format!("Your desktop folder\n\n{path}\n\nThe GTK desktop shows files from this folder. Change it in Appearance. Use Files for transfers and trash."),"Find your way\n\nWith the default shortcuts, Super+D opens the launcher, Alt+Tab switches tasks and Super+1 through Super+9 switch workspaces. Settings → Keyboard lists your bindings.".into(),"Recovery\n\nIf the experimental session fails, select your usual desktop at login. You can relaunch this guide from the application launcher.".into()];
+    let pages=["Choose your desktop\n\nIn Settings → Appearance, pick a landscape or your own photo, choose a color palette, then select Save profile. Change the desktop shell for your next login here, too. This guide does not change your profile.".into(),format!("Your desktop folder\n\n{path}\n\nThe GTK desktop shows files from this folder. Change it in Appearance. Use Files for transfers and trash."),"Find your way\n\nWith the default shortcuts, Super+D opens the launcher, Alt+Tab switches tasks and Super+1 through Super+9 switch workspaces. Settings → Keyboard lists your bindings.".into(),"Recovery\n\nIf the experimental session fails, select your usual desktop at login. You can relaunch this guide from the application launcher.".into()];
     let text = gtk::Label::builder()
         .wrap(true)
         .xalign(0.)
@@ -61,6 +61,16 @@ fn activate(app: &gtk::Application) {
         }
     });
     body.append(&settings);
+    let layouts = gtk::Button::with_label("Customize panels");
+    let err = note.clone();
+    layouts.connect_clicked(move |_| {
+        if let Some(app) = gio::DesktopAppInfo::new("aurora-settings.desktop") {
+            app.launch_action("Panels", None::<&gio::AppLaunchContext>)
+        } else {
+            err.set_text("Settings is unavailable");
+        }
+    });
+    body.append(&layouts);
     body.append(&note);
     let nav = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     body.append(&nav);

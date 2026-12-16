@@ -118,6 +118,7 @@ pub struct WindowManager {
     spaces: BTreeMap<WorkspaceId, Workspace>,
     active: WorkspaceId,
     previous: Option<WorkspaceId>,
+    peeking: bool,
 }
 
 impl WindowManager {
@@ -136,6 +137,7 @@ impl WindowManager {
                 .collect(),
             active: WorkspaceId(1),
             previous: None,
+            peeking: false,
         }
     }
 
@@ -193,6 +195,11 @@ impl WindowManager {
         let index = self.index(id)?;
         match self.windows[index].state {
             WindowState::Configured => {
+                if self.windows[index].workspace == self.active
+                    && self.windows[index].output.is_some()
+                {
+                    self.peeking = false;
+                }
                 self.windows[index].state = WindowState::Mapped;
                 self.raise(id)
             }
@@ -210,6 +217,7 @@ impl WindowManager {
         if self.windows[index].workspace != self.active {
             return Err(WindowError::InvalidTransition);
         }
+        self.peeking = false;
         self.windows[index].minimized = false;
         self.windows[index].batch_minimized = false;
         self.raise(id)
@@ -229,6 +237,7 @@ impl WindowManager {
     /// Toggle only windows this action hid on the active workspace. Keep the
     /// stacking order, and never resurrect a manually minimized or closed role.
     pub fn toggle_minimize_all(&mut self) {
+        self.peeking = false;
         let ws = self.active;
         let restore = self
             .windows
@@ -249,6 +258,13 @@ impl WindowManager {
                 w.minimized = true;
             }
         }
+    }
+    /// A scene and focus filter, not a change to the stack, minimized flags or tile slots.
+    pub fn peeking(&self) -> bool {
+        self.peeking
+    }
+    pub fn toggle_peek(&mut self) {
+        self.peeking = !self.peeking;
     }
     fn raise(&mut self, id: WindowId) -> Result<(), WindowError> {
         let index = self.index(id)?;
@@ -295,7 +311,8 @@ impl WindowManager {
             .iter()
             .rev()
             .filter(|w| {
-                w.state == WindowState::Mapped
+                !self.peeking
+                    && w.state == WindowState::Mapped
                     && w.workspace == self.active
                     && w.output.is_some()
                     && !w.hidden
@@ -347,6 +364,9 @@ impl WindowManager {
     /// Return the currently focused window, if any.
     #[must_use]
     pub fn focused(&self) -> Option<WindowId> {
+        if self.peeking {
+            return None;
+        }
         self.windows
             .iter()
             .rev()
@@ -413,6 +433,7 @@ impl WindowManager {
     pub fn switch(&mut self, id: WorkspaceId) -> Result<(), WindowError> {
         self.workspace(id)?;
         if id != self.active {
+            self.peeking = false;
             self.previous = Some(self.active);
             self.active = id;
         }
@@ -593,6 +614,9 @@ impl WindowManager {
         )
     }
     pub fn focused_on(&self, output: OutputId) -> Option<WindowId> {
+        if self.peeking {
+            return None;
+        }
         self.windows
             .iter()
             .rev()
@@ -778,6 +802,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn peek_preserves_task_order_geometry_and_minimized_state() {
+        use crate::output::OutputId;
+        let mut m = WindowManager::new(4);
+        let mut ids = Vec::new();
+        for out in [1, 2, 2] {
+            let id = m.create_on(Rect::default(), Some(OutputId(out))).unwrap();
+            m.configure(id).unwrap();
+            m.map(id).unwrap();
+            ids.push(id);
+        }
+        m.minimize(ids[1]).unwrap();
+        let before: Vec<_> = m.visible().collect();
+        let tasks: Vec<_> = m.mapped_tasks().collect();
+        m.toggle_peek();
+        assert_eq!(m.focused(), None);
+        assert_eq!(m.focused_on(OutputId(1)), None);
+        assert_eq!(m.visible().count(), 0);
+        assert_eq!(m.mapped_tasks().collect::<Vec<_>>(), tasks);
+        m.map(ids[2]).unwrap(); // ordinary content commits are not new windows
+        assert!(m.peeking());
+        m.toggle_peek();
+        assert_eq!(m.visible().collect::<Vec<_>>(), before);
+        assert!(m.minimized(ids[1]));
+        assert_eq!(m.focused(), Some(ids[2]));
+        m.toggle_peek();
+        m.close(ids[2]).unwrap();
+        m.toggle_peek();
+        assert_eq!(m.focused(), Some(ids[0]));
+        m.toggle_peek();
+        m.focus(ids[1]).unwrap();
+        assert!(!m.peeking());
+        assert_eq!(m.focused(), Some(ids[1]));
+    }
     #[test]
     fn minimized_content_remains_mapped_and_restorable() {
         use crate::output::OutputId;

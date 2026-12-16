@@ -97,7 +97,9 @@ struct Shell {
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
     wallpaper: Option<gdk_pixbuf::Pixbuf>,
+    artwork: aurora_shell_common::wallpaper::Loader,
     workspace: u8,
+    peeking: bool,
     spaces: Vec<(u8, String)>,
     tasks: HashMap<u64, String>,
     running_tasks: Vec<(u64, String, String)>,
@@ -240,6 +242,9 @@ fn session(
     )?;
     let shm = Shm::bind(&globals, &qh)?;
     let apps = apps::discover_with_icons(&settings.favorites, &settings.icon_theme);
+    let signal = ev.get_signal();
+    let (artwork, images) = aurora_shell_common::wallpaper::Loader::start(move || signal.wakeup())?;
+    artwork.select(&settings.wallpaper);
     let mut app = Shell {
         activation: globals.bind(&qh, 1..=1, ()).ok(),
         keyboard_seat: None,
@@ -257,9 +262,11 @@ fn session(
         ctl,
         palette: settings.chrome_palette(),
         font: paint::font(&settings.font_family),
-        wallpaper: wallpaper::load(),
+        wallpaper: None,
+        artwork,
         settings,
         workspace: 1,
+        peeking: false,
         spaces: Vec::new(),
         tasks: HashMap::new(),
         running_tasks: Vec::new(),
@@ -284,6 +291,12 @@ fn session(
     while running.load(Ordering::Relaxed) {
         if let Some(cfg) = profile.as_ref().and_then(profile::Watch::take) {
             app.update_layout(cfg, &qh);
+        }
+        if let Ok((key, image)) = images.try_recv() {
+            if key == app.settings.wallpaper {
+                app.wallpaper = image.map(|i| i.pixbuf());
+                app.invalidate(Kind::Background);
+            }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if app.minute != now / 60 {
@@ -326,6 +339,29 @@ fn session(
 }
 impl Shell {
     fn update_layout(&mut self, cfg: ShellConfig, qh: &QueueHandle<Self>) {
+        if self.settings.wallpaper != cfg.wallpaper {
+            self.settings.wallpaper.clone_from(&cfg.wallpaper);
+            self.wallpaper = None;
+            self.artwork.select(&cfg.wallpaper);
+            self.invalidate(Kind::Background);
+        }
+        if self.settings.background != cfg.background
+            || self.settings.accent != cfg.accent
+            || self.settings.theme != cfg.theme
+            || self.settings.font_family != cfg.font_family
+        {
+            if self.settings.font_family != cfg.font_family {
+                self.font = paint::font(&cfg.font_family);
+                self.settings.font_family.clone_from(&cfg.font_family);
+            }
+            self.settings.background = cfg.background;
+            self.settings.accent = cfg.accent;
+            self.settings.theme = cfg.theme;
+            self.palette = cfg.chrome_palette();
+            for kind in [Kind::Panel, Kind::Launcher, Kind::Background] {
+                self.invalidate(kind);
+            }
+        }
         if self.settings.favorites != cfg.favorites || self.settings.icon_theme != cfg.icon_theme {
             self.settings.favorites.clone_from(&cfg.favorites);
             self.settings.icon_theme.clone_from(&cfg.icon_theme);
@@ -375,7 +411,12 @@ impl Shell {
         let mut tasks = HashMap::new();
         let mut running_tasks = Vec::new();
         let mut spaces = Vec::new();
+        let mut peeking = false;
         for line in lines.take(64) {
+            if line == "peek-desktop" {
+                peeking = true;
+                continue;
+            }
             if let Some(row) = line.strip_prefix("space\t") {
                 let mut f = row.splitn(3, '\t');
                 if let (Some(id @ 1..=9), Some(name)) =
@@ -438,6 +479,10 @@ impl Shell {
         }
         if self.spaces != spaces {
             self.spaces = spaces;
+            self.invalidate(Kind::Panel);
+        }
+        if self.peeking != peeking {
+            self.peeking = peeking;
             self.invalidate(Kind::Panel);
         }
         if self.workspace != ws {
@@ -670,6 +715,10 @@ impl Shell {
                             (start, 0, end - start)
                         };
                         let caption = match widget.kind {
+                            WidgetKind::PeekDesktop if self.peeking => "Restore windows".into(),
+                            WidgetKind::Pager if widget.pager.numbers_only => {
+                                format!("WS {}", self.workspace)
+                            }
                             WidgetKind::Pager => self
                                 .spaces
                                 .iter()
@@ -1238,6 +1287,29 @@ impl PointerHandler for Shell {
                 };
                 let index =
                     ((pos.max(0.) as usize) * spec.widgets.len()) / (extent.max(1) as usize);
+                if let PointerEventKind::Axis {
+                    vertical,
+                    horizontal,
+                    ..
+                } = &e.kind
+                {
+                    if let Some(widget) = spec
+                        .widgets
+                        .get(index)
+                        .filter(|w| w.kind == WidgetKind::Pager)
+                    {
+                        let delta = if vertical.discrete != 0 {
+                            vertical.discrete
+                        } else {
+                            horizontal.discrete
+                        };
+                        let ids: Vec<_> = self.spaces.iter().map(|r| r.0).collect();
+                        if let Some(n) = widget.pager.scroll_target(&ids, self.workspace, delta) {
+                            self.send(format!("1 workspace {n}"));
+                        }
+                        continue;
+                    }
+                }
                 match spec.widgets.get(index).map(|w| w.kind) {
                     Some(WidgetKind::Launcher) => 0,
                     Some(WidgetKind::Tasks) => -2,
@@ -1258,6 +1330,7 @@ impl PointerHandler for Shell {
                     Some(WidgetKind::Clipboard) => -10,
                     Some(WidgetKind::Battery) => -11,
                     Some(WidgetKind::MinimizeAll) => -12,
+                    Some(WidgetKind::PeekDesktop) => -14,
                     _ => 10,
                 }
             } else if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
@@ -1284,7 +1357,9 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(-12) {
+                    if hover == Some(-14) {
+                        self.send("2 peek-desktop".into());
+                    } else if hover == Some(-12) {
                         self.send("2 minimize-all".into());
                     } else if let Some(code @ (-6..=-3 | -10 | -13)) = hover {
                         let entry = if code == -13 {

@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.11.0-dev.1
+%global upstream 1.0.0-rc.1
 Name:           aurora-desktop
-Version:        0.11.0~dev.1
+Version:        1.0.0~rc.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
@@ -25,9 +25,11 @@ session subpackage to register the chooser entry without setting a default.
 %package session
 Summary: Selectable experimental Wayland session for Aurora
 Requires: %{name} = %{version}-%{release}
+Requires: %{name}-terminal = %{version}-%{release}
 
 %description session
-Installs a session descriptor without changing any display-manager defaults.
+Registers the session and includes Aurora Terminal in its application launcher
+without changing any display-manager defaults.
 
 %package suite
 Summary: Everyday Aurora desktop and applications
@@ -120,7 +122,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 install -Dm755 target/release/aurora-welcome %{buildroot}%{_bindir}/aurora-welcome
 install -Dm644 services/settings/org.aurora.Welcome.desktop %{buildroot}%{_datadir}/applications/org.aurora.Welcome.desktop
 install -d %{buildroot}%{_datadir}/aurora/wallpapers
-install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
+install -m644 wallpapers/aurora-polar.png wallpapers/aurora-alpine.png wallpapers/aurora-ember.png %{buildroot}%{_datadir}/aurora/wallpapers/
 install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -m644 icons/hicolor/scalable/apps/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 install -Dm644 services/session/aurora-login@.target %{buildroot}%{_prefix}/lib/systemd/user/aurora-login@.target

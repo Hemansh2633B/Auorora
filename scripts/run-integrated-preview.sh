@@ -20,7 +20,7 @@ mkdir -p -- "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/xdg-desktop-portal" "$XDG_STATE
 if [[ -x $here/run-nested-session.sh ]]; then
   nested=$here/run-nested-session.sh
   root=$(cd "$here/.." && pwd)
-  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor -p aurora-clipboard -p aurora-portal -p aurora-system-services -p aurora-notifications -p aurora-settings -p aurora-files -p aurora-terminal -p aurora-system-monitor)
+  (cd "$root" && cargo build --locked -p aurora-config-service -p aurora-display-editor -p aurora-clipboard -p aurora-portal -p aurora-system-services -p aurora-notifications -p aurora-settings -p aurora-files -p aurora-system-monitor)
   bin=${CARGO_TARGET_DIR:-$root/target}; [[ $bin == /* ]] || bin=$root/$bin
   cp "$bin/debug/aurora-configd" "$preview/"
   # Use D-Bus Exec quoting for paths with spaces. Fail closed on ambiguous metacharacters.
@@ -36,7 +36,8 @@ if [[ -x $here/run-nested-session.sh ]]; then
   cp "$root"/icons/hicolor/scalable/apps/*.svg "$XDG_DATA_HOME/icons/hicolor/scalable/apps/"
   cp "$root/services/settings/org.aurora.Welcome.desktop" "$XDG_DATA_HOME/applications/"
   ln -s "$bin/debug/aurora-settings" "$preview/bin/aurora-settings"
-  for app in files terminal system-monitor; do
+  # The nested checkout supervisor builds and registers Terminal for both preview modes.
+  for app in files system-monitor; do
     ln -s "$bin/debug/aurora-$app" "$preview/bin/aurora-$app"
     cp "$root/crates/aurora-$app/"*.desktop "$XDG_DATA_HOME/applications/"
   done

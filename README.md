@@ -6,14 +6,14 @@
 
 Aurora is a modular Linux desktop project built around a Rust/Smithay compositor, independent shell clients and standalone desktop applications. It is designed to work with existing Linux services and protocols rather than replacing the system's authorization, session or device-management infrastructure.
 
-> **Development status:** the workspace currently declares \`0.11.0-dev.1\`. This is a development snapshot, not a stable 1.0.1 release. The [1.0.1 release-preparation guide](docs/RELEASE_1.0.1.md) records the remaining release decisions and evidence requirements. Do not treat a feature description, nested preview or CI build as proof of hardware qualification.
+> **Development status:** the workspace declares `1.0.0-rc.1`. This is a development snapshot, not a stable 1.0.1 release. The [1.0.1 release-preparation guide](docs/RELEASE_1.0.1.md) records the remaining release decisions and evidence requirements. Do not treat a feature description, nested preview or CI build as proof of hardware qualification.
 
 ## Project at a glance
 
 | Area | Components | Responsibility |
 |---|---|---|
-| Compositor | \`aurora-core\`, \`aurora-compositor\` | Wayland protocol handling, focus, window policy, workspaces, seat input and outputs. |
-| Shell | \`aurora-shell\`, \`aurora-gtk-shell\` | Separate Wayland clients for panels, launcher, desktop and shell controls. |
+| Compositor | `aurora-core`, `aurora-compositor` | Wayland protocol handling, focus, window policy, workspaces, seat input and outputs. |
+| Shell | `aurora-shell`, `aurora-gtk-shell` | Separate Wayland clients for panels, launcher, desktop and shell controls. |
 | Applications | Files, Terminal, System Monitor, Settings and Welcome | Independent GTK applications for everyday desktop tasks. |
 | Integration | Portals, profiles and session services | Connects to existing Linux services and exposes bounded user-session interfaces. |
 
@@ -28,17 +28,19 @@ The compositor owns window policy, focus and seat decisions. Shells and applicat
 
 Start from an existing Linux graphical session. Install the [build prerequisites](docs/FEDORA_INSTALLATION.md#build), then run the preview as your normal user from the repository checkout:
 
-\`\`\`bash
+```bash
 preview_files=$(mktemp -d -- "$HOME/aurora-preview-files.XXXXXXXX")
 AURORA_DESKTOP_DIR="$preview_files" AURORA_GTK_SHELL=1 \
   scripts/run-integrated-preview.sh --config examples/desktop.toml
-\`\`\`
+```
 
-The preview opens one host window with two virtual outputs. Press **Super+D**, type **Aurora Files**, then press **Enter**. Right-click an empty area of the GTK desktop to open its context menu. Files created during the preview are stored in \`$preview_files\`.
+The preview opens one host window with two virtual outputs. Press **Super+D**, type **Aurora Terminal**, then press **Enter**. Right-click an empty area of the GTK desktop to open its context menu. Files created during the preview are stored in `$preview_files`.
 
 Stop the preview with **Ctrl+C** in the terminal that launched it. The temporary runtime and profile are disposable; files in the preview directory are not. This preview is not a filesystem sandbox and does not isolate applications from the logged-in user.
 
-Set \`AURORA_GTK_SHELL=0\` to try the SCTK shell instead.
+For live wallpaper and panel changes, omit `--config examples/desktop.toml`; the explicit file pins the shell configuration. See the [first-session guide](docs/USER_GUIDE.md), [personalization guide](docs/PERSONALIZATION.md), and [Terminal troubleshooting](docs/TERMINAL.md#if-terminal-is-missing-from-superd).
+
+Set `AURORA_GTK_SHELL=0` to try the SCTK shell instead.
 
 ## Installation
 
@@ -50,7 +52,7 @@ The [Fedora installation guide](docs/FEDORA_INSTALLATION.md) explains the packag
 
 Use a current stable Rust toolchain, the committed lockfile and the native system dependencies described in the [development guide](docs/DEVELOPMENT.md) and [Fedora build instructions](docs/FEDORA_INSTALLATION.md#build).
 
-\`\`\`bash
+```bash
 # Winit-only compositor build
 cargo build --locked --no-default-features -p aurora-compositor
 
@@ -59,7 +61,7 @@ cargo build --locked --workspace
 
 # Documentation link validation
 python3 scripts/check-doc-links.py
-\`\`\`
+```
 
 Run the relevant tests and CI workflows for the exact commit being reviewed. A successful build does not establish a working native login, readable physical scanout, suspend recovery, device support or screen-reader usability. See [testing and qualification](docs/README.md#release-preparation-and-qualification).
 

@@ -1,36 +1,34 @@
-# Start a nested desktop
+# Start an Aurora session
 
-For the current Fedora chooser entry, first-run behavior and fallback login, see [native session](NATIVE_SESSION.md) and [Welcome](FIRST_RUN.md). Earlier startup contracts follow.
+Choose the **integrated preview** to try the desktop and apps, the **nested session** to work on the compositor and shell, or the **native session** to evaluate a physical seat. Run all three as your normal user.
 
-## 0.4 lifecycle
+## Integrated preview: try the desktop
 
-The notifications supervisor waits for the exact child PID to own its bus name, logs attempts/exits, retains an existing owner, and caps attempts at four. TERM stops the worker and child. Set `AURORA_PREVIEW_LOG_DIR` to opt into retaining component logs outside the disposable runtime. User applications are not restarted on close. `aurora-session-info` probes the live compositor and bus without starting optional services.
+Follow the [preview instructions](../README.md#try-the-gtk-desktop-without-changing-your-login). The integrated preview starts a private session bus and uses temporary configuration, state, and data directories. With the GTK shell selected, you can try the file desktop, search for **Aurora Terminal** with **Super+D**, and edit your appearance in Settings. The preview does not isolate your filesystem: use a disposable desktop folder when experimenting with file operations.
 
-## Session wallpaper
+## Nested session: run the shell in a host window
 
-Starting a nested preview or native session picks one JPEG or PNG at random from the bundled `wallpapers/` collection (`/usr/share/aurora/wallpapers` in the Fedora base RPM). All outputs show that image, scaled to fill and cropped at the center without stretching. Resizing, changing workspace, or restarting the shell keeps the same choice. Starting a new session draws again; consecutive sessions can pick the same image. If no usable image is available, the shell paints the configured `shell.background` color.
-
-## Experimental native startup
-
-`aurora-compositor --backend drm --diagnose` is read-only. For an actual modeset, leave the existing graphical desktop alone and start from an active local Linux VT using `scripts/run-native-session.sh --config examples/native.toml`. This is a different supervisor from Winit: it preserves the login runtime, acquires a seat, waits for its child's first completed scanout before starting the shell and does not set a host display. See [Fedora installation](FEDORA_INSTALLATION.md), [session lifecycle](SESSION_LIFECYCLE.md) and [hardware preconditions](HARDWARE_VALIDATION.md).
-
-In a normal graphical Linux user session, install the native dependencies listed in [Development](DEVELOPMENT.md) and run:
+From a graphical session with the [build dependencies](FEDORA_INSTALLATION.md#build) installed, run from the checkout:
 
 ```sh
 scripts/run-nested-session.sh --config examples/desktop.toml
 ```
 
-The supervisor builds the locked workspace binaries, creates a **new private subdirectory** under your existing `XDG_RUNTIME_DIR`, resolves the host Wayland socket before changing directories (or uses X11), then starts the compositor and a separate shell on the new display. It prints a command for connecting `weston-terminal` plus the nested runtime/log directory. Copy both environment assignments into the terminal where you launch a test client; changing `WAYLAND_DISPLAY` alone targets the wrong directory. Inspect `compositor.log` and `shell.log` there while the preview is running. If the shell process exits the supervisor retries it up to three times, then leaves the compositor and its application clients running. Ctrl+C stops both owned children and deletes only the temporary directory. Without `--config`, both executables read `$XDG_CONFIG_HOME/aurora/config.toml` (default `~/.config/aurora/config.toml`); an absent file uses built-in defaults. The bare compositor still works without the shell. Do not run as root or install this as a display-manager session.
+The example provides two virtual outputs inside one host window. The supervisor creates a private directory under `XDG_RUNTIME_DIR`, starts the compositor on a new Wayland socket, and starts the selected shell. The checkout supervisor also builds Terminal and stages its launcher in that private directory. A Fedora **base-only** install uses installed desktop entries instead; install the [Terminal package](TERMINAL.md) if needed.
 
-For unattended checks on Ubuntu use the packages from [CI](../.github/workflows/ci.yml), including `xvfb`, `weston`, `xdotool`, `wayland-protocols`, Python Pillow and Mesa software EGL:
+- **Connect another client:** copy both `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` assignments printed by the supervisor. Setting only the display name is not sufficient.
+- **Choose the configuration:** `--config FILE` pins the shell to that file. Without it, Aurora reads `$XDG_CONFIG_HOME/aurora/config.toml` (normally `~/.config/aurora/config.toml`), or uses defaults if the file is absent. Unlike the integrated preview, the plain nested session does not create a disposable profile.
+- **Inspect or stop the session:** the supervisor prints the directory containing `compositor.log` and `shell.log`. Press **Ctrl+C** in the host terminal to stop the preview and remove its temporary runtime. Set `AURORA_PREVIEW_LOG_DIR` to a private directory before startup if you need to retain component logs.
+- **Recover from a shell exit:** the supervisor retries the shell up to three times. An application can survive a shell restart; a compositor restart disconnects Wayland clients.
 
-```sh
-PYTHON=/usr/bin/python3 AURORA_IDLE_SECONDS=125 scripts/test-nested-compositor.sh
-PYTHON=/usr/bin/python3 scripts/soak-nested-session.sh   # 1800s idle; max 3600
-```
+## Wallpaper and login applications
 
-Set `AURORA_EVIDENCE_DIR` to keep host framebuffer PNGs and `AURORA_TEST_LOG_DIR` for logs. Temporary clients, display sockets and the Xvfb instance are not global services. A compositor restart disconnects ordinary Wayland clients; shell reconnect does not restore those applications.
+**Session artwork** picks one of three original landscapes at login. Every output uses that choice, including after a shell restart. Select a particular landscape, a personal photo, or **Solid color** in [Settings → Appearance](PERSONALIZATION.md) to override it. If the selected image cannot be loaded, Aurora uses the configured background color.
 
-## 0.11 native login applications
+Nested previews do not run host login entries. For a native login, [Startup Applications](AUTOSTART.md) explains which XDG entries are eligible, how Aurora avoids launching them twice, and how to inspect the outcome.
 
-[Startup Applications](AUTOSTART.md) documents the post-shell worker, the systemd ownership decision, exact XDG and KDE rules, bounds and debugging. Session identity is `Aurora:X-Aurora` / `Aurora` / `wayland`; the descriptor still advertises `DesktopNames=Aurora;X-Aurora;`. The login's runtime, bus, XDG search roots and PATH remain authoritative. Nested previews never start host login entries.
+## Native session: evaluate physical hardware
+
+Read [native session and recovery](NATIVE_SESSION.md) and [hardware preconditions](HARDWARE_VALIDATION.md) first. `aurora-compositor --backend drm --diagnose` is read-only. Starting the DRM session is not: it acquires a seat and changes the display mode. Keep a working fallback login. For Fedora package ownership and chooser behavior, see [Fedora installation](FEDORA_INSTALLATION.md).
+
+For unattended nested checks rather than an interactive session, use the [development guide](DEVELOPMENT.md) and the [Rust CI workflow](../.github/workflows/ci.yml).

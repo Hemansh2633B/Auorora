@@ -1,4 +1,4 @@
-# Aurora implementation status — 0.11.0-dev.1
+# Aurora implementation status — 1.0.0-rc.1
 
 This page separates code that exists from automated and physical/manual evidence. Its historical sections remain tied to their original revisions. The 0.11 panel host is under development: [panel system](PANEL_SYSTEM.md), [implementation boundaries](PLASMA_PARITY_ARCHITECTURE.md), and [open parity contracts](PLASMA_FEATURE_PARITY.md).
 

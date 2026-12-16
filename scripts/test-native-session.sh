@@ -34,7 +34,8 @@ if ((installed)); then
   diagnose=(/usr/bin/aurora-compositor)
   rpm -qf "$supervisor" "${diagnose[0]}" /usr/bin/aurora-session-info >/dev/null || exit 1
   build=$(/usr/bin/aurora-session-info --compositor-only | sed -n '1p')
-  [[ $build == "Aurora 0.11.0-dev.1 build $(git rev-parse HEAD)" ]] || { echo 'Installed build must match this operator checkout; no seat opened.' >&2; exit 1; }
+  version=$(python3 scripts/release-version.py)
+  [[ $build == "Aurora $version build $(git rev-parse HEAD)" ]] || { echo 'Installed build must match this operator checkout; no seat opened.' >&2; exit 1; }
 else
   check_build_deps; supervisor=scripts/run-native-session.sh; diagnose=(cargo run --locked -p aurora-compositor --)
 fi

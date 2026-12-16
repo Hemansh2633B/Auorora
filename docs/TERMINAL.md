@@ -1,17 +1,33 @@
 # Aurora Terminal
 
-Install `aurora-desktop-terminal` and launch `aurora-terminal`. Each tab has a VTE terminal and PTY. The first starts in the launching working directory. New tabs use a reported local current-directory URI when available, otherwise Home. Shell selection prefers absolute `$SHELL`, then the local passwd entry, then `/bin/sh`. VTE receives an executable and login `argv[0]`, not `sh -c` text. Locale and home are inherited; the child gets `TERM=xterm-256color` and `COLORTERM=truecolor`.
+Press **Super+D**, type **Aurora Terminal**, select it, and press **Enter**. You can also run `aurora-terminal` from an existing graphical session. If Terminal is already open, launching it again brings its window forward; use **Ctrl+Shift+T** for another tab.
 
-| Shortcut | Action |
+## Work with tabs and text
+
+| Task | Shortcut |
 |---|---|
-| Ctrl+Shift+T / W | New / close tab |
-| Ctrl+Shift+C / V | Copy selection / paste |
-| Ctrl+Shift+F | Focus literal search; Enter advances |
-| Ctrl+Plus / Minus | Increase / decrease terminal font size |
-| Ctrl+Shift+R | Restart an exited or failed shell |
+| Open a tab | **Ctrl+Shift+T** |
+| Close the current tab | **Ctrl+Shift+W** |
+| Copy selected text / paste | **Ctrl+Shift+C** / **Ctrl+Shift+V** |
+| Search the current tab | **Ctrl+Shift+F**, type literal text, then **Enter** |
+| Next / previous match | **F3** / **Shift+F3** |
+| Increase / decrease text size | **Ctrl+Plus** / **Ctrl+Minus** |
+| Restart an exited or failed shell | **Ctrl+Shift+R** |
 
-Ctrl+C is PTY interrupt, not Copy. EOF exits the shell; the tab displays exit status instead of a respawn loop. Closing drops the terminal/PTy; independently daemonized jobs are not a supervised application tree. Aurora does not record commands, terminal contents or scrollback. Search is bounded to 4 KiB input. GTK4/VTE, locale, a reachable graphical session and an executable login shell are required. Missing or invalid shells produce a tab error. No custom escape parser, remote shell facility or persistent transcript.
+**Ctrl+C is not Copy.** It sends an interrupt to the foreground job. Closing a tab can terminate its shell and interrupt work, so save or stop running jobs first. When a shell exits normally, its tab shows the exit status rather than restarting in a loop.
 
-The **Actions** menu also exposes restart, clipboard, text sizing, previous/next search match and per-tab scrollback limits (1,000 or 10,000 lines). **F3 / Shift+F3** step through matches. Escape from the search entry returns focus to the terminal. Changing the scrollback limit can discard older output; no output is written to disk.
+The **Actions** menu includes search, text size, clipboard controls, and a per-tab scrollback limit of 1,000 or 10,000 lines. Reducing that limit can discard older output. Terminal does not save a transcript; your shell can still maintain its own command history.
 
-**Check function-key forwarding:** with the terminal tab focused, use a foreground program with a known function-key shortcut. Close the Settings recorder before trying it. If a media symbol was emitted instead, the printed F-key legend does not identify the event; see [input diagnostics](INPUT_DIAGNOSTICS.md).
+## If Terminal is missing from Super+D
+
+| Where you are running Aurora | What to check |
+|---|---|
+| **Fedora login session or desktop suite** | Both include `aurora-desktop-terminal`. Run `rpm -q aurora-desktop-terminal` to check the package and `rpm -ql aurora-desktop-terminal` to list its files. Expect `/usr/bin/aurora-terminal` and `/usr/share/applications/org.aurora.Terminal.desktop`. |
+| **Fedora base-only install** | Terminal is a separate package. With a matching candidate repository configured, install it with `sudo dnf install aurora-desktop-terminal`. For downloaded RPMs, follow the [local package instructions](FEDORA_INSTALLATION.md#install-the-suite). Reopen the launcher. |
+| **Checkout session or preview** | Use `scripts/run-nested-session.sh`, `scripts/run-integrated-preview.sh`, or the native supervisor as appropriate. The checkout supervisors build Terminal and make its launcher available in that session. Starting only the compositor or shell binary does not register checkout apps. After updating an older checkout, stop the preview and start it again. |
+
+If the package or checkout binary is present but the result is still missing, check for a user override at `${XDG_DATA_HOME:-$HOME/.local/share}/applications/org.aurora.Terminal.desktop`. An entry with `Hidden=true` or `NoDisplay=true` can intentionally remove it from search. Inspect the file before changing it; a package reinstall should not erase a personal choice. Do not run the desktop as root or create a second launcher to bypass the override.
+
+## If the window opens but there is no prompt
+
+Each tab runs a real shell through GTK4/VTE. Terminal prefers an absolute `$SHELL`, then the local account’s shell, then `/bin/sh`. A **Shell unavailable** message is a shell startup problem, not a missing launcher entry. Check that the selected shell exists and is executable. New tabs use the current tab’s reported local directory when available, otherwise your home directory.

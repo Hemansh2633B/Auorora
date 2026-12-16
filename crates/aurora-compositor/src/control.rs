@@ -133,6 +133,10 @@ impl Control {
                         }
                         continue;
                     }
+                    if cmd == "2 peek-desktop" && sub.v2 {
+                        state.shortcut(Action::PeekDesktop, SERIAL_COUNTER.next_serial());
+                        continue;
+                    }
                     if cmd == "2 minimize-all" && sub.v2 {
                         state.shortcut(Action::MinimizeAll, SERIAL_COUNTER.next_serial());
                         continue;
@@ -334,6 +338,9 @@ impl Control {
             use std::fmt::Write;
             for (n, name, empty) in state.space_rows() {
                 let _ = write!(msg, "\nspace\t{n}\t{name}\t{}", u8::from(empty));
+            }
+            if state.peeking() {
+                msg.push_str("\npeek-desktop");
             }
             if let Some(out) = state.panel_keyboard {
                 let _ = write!(msg, "\npanel-focus\t{}", out.0);

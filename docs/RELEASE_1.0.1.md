@@ -1,9 +1,14 @@
 # Aurora 1.0.1 stable-release preparation
 
-**Status:** preparation guide only — not a release sign-off.  
-**Audit date:** 16 December 2026.  
-**Requested target:** 1.0.1 stable.  
-**Current repository version:** 0.11.0-dev.1.
+**Status:** preparation guide only — not a release sign-off.
+
+**Audit date:** 16 December 2026.
+
+**Requested target:** 1.0.1 stable.
+
+**Version at audit:** 0.11.0-dev.1.
+
+**Proposed workspace version on this branch:** `1.0.0-rc.1` (not a stable tag).
 
 This document defines the work required before Aurora can be published as a stable 1.0.1 release. It intentionally distinguishes the requested release target from the state of the repository today. The documentation work does not change package versions, qualify hardware, create release artifacts or publish a tag.
 
@@ -61,6 +66,17 @@ Do not silently publish `1.0.1` as the first stable release. If the project has 
 - [ ] Confirm that build scripts do not fetch unpinned executable content or depend on undeclared machine-local files.
 
 Use the commands in [Development](DEVELOPMENT.md) and the workflows in [`.github/workflows`](../.github/workflows). A workflow result from another commit is not a substitute.
+
+### Launcher acceptance before promotion
+
+Run this on the proposed release revision, not on a previous successful build. Record the SHA, package versions (or checkout command), shell, and observed result.
+
+- [ ] In both the default SCTK shell and the GTK shell, press **Super+D**, search for **Aurora Terminal**, press **Enter**, and run `pwd`. A matching row alone does not prove the app can launch.
+- [ ] Repeat in a checkout session without a system-installed Aurora Terminal, then on the installed Fedora login session and desktop suite without the checkout on `PATH`.
+- [ ] Verify the base-only install does not advertise an uninstalled Terminal. Install just `aurora-desktop-terminal`, reopen the launcher, and repeat the launch check.
+- [ ] Verify a user `Hidden=true` override suppresses the packaged entry; perform this check only in a disposable XDG data directory.
+
+**Decision:** retain candidate status until the exact-build software, hardware, and accessibility gates have recorded results. Version consistency and successful documentation checks are not release sign-off.
 
 ## Gate 3 — Packaging, install, upgrade and removal
 

@@ -324,6 +324,34 @@ impl Editor {
                 self.button(&row, "Remove widget", true, move |v| {
                     v[i].widgets.remove(j);
                 });
+                if w.kind == Kind::Pager {
+                    self.button(
+                        &row,
+                        if w.pager.numbers_only {
+                            "Show workspace names"
+                        } else {
+                            "Show workspace numbers only"
+                        },
+                        true,
+                        move |v| {
+                            let p = &mut v[i].widgets[j].pager;
+                            p.numbers_only = !p.numbers_only;
+                        },
+                    );
+                    self.button(
+                        &row,
+                        if w.pager.wrap_scroll {
+                            "Stop scrolling at workspace edges"
+                        } else {
+                            "Wrap workspace scrolling"
+                        },
+                        true,
+                        move |v| {
+                            let p = &mut v[i].widgets[j].pager;
+                            p.wrap_scroll = !p.wrap_scroll;
+                        },
+                    );
+                }
                 if w.kind == Kind::Clock {
                     self.button(
                         &row,

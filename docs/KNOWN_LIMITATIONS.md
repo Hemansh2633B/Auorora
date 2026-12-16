@@ -1,4 +1,4 @@
-# Aurora limitations — 0.11.0-dev.1 development snapshot
+# Aurora limitations — 1.0.0-rc.1 candidate
 
 A missing provider is different from a missing implementation. This register describes the development snapshot; it is not a 1.0.1 support statement. Recheck every entry against the exact release candidate before publishing a stable support matrix. An implemented and tested software path can still be unqualified on a physical machine.
 

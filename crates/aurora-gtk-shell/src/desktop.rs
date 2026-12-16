@@ -22,6 +22,8 @@ enum Order {
 pub(super) struct Desktop {
     pub widget: gtk::Overlay,
     grid: gtk::FlowBox,
+    files_view: gtk::ScrolledWindow,
+    icons: RefCell<Vec<gtk::Image>>,
     note: gtk::Label,
     folder: Option<Arc<Directory>>,
     copying: Cell<bool>,
@@ -60,6 +62,7 @@ impl Desktop {
             .child(&grid)
             .vexpand(true)
             .build();
+        scroll.set_visible(cfg.show_desktop_files);
         content.append(&scroll);
         let note = gtk::Label::new(None);
         note.set_xalign(0.);
@@ -71,6 +74,8 @@ impl Desktop {
         let d = Rc::new(Self {
             widget,
             grid,
+            files_view: scroll,
+            icons: Default::default(),
             note,
             copying: Cell::new(false),
             reading_clip: Cell::new(false),
@@ -87,7 +92,7 @@ impl Desktop {
             saved: Default::default(),
             layout_busy: Default::default(),
             layout_generation: Default::default(),
-            size: Cell::new(40),
+            size: Cell::new(i32::from(cfg.desktop_icon_size)),
             items: Default::default(),
             capped: Cell::new(false),
         });
@@ -180,6 +185,18 @@ impl Desktop {
         }
         d
     }
+    pub(super) fn show_files(&self, visible: bool) {
+        if !visible {
+            self.grid.unselect_all();
+        }
+        self.files_view.set_visible(visible);
+    }
+    pub(super) fn resize_icons(&self, size: i32) {
+        self.size.set(size);
+        for icon in self.icons.borrow().iter() {
+            icon.set_pixel_size(size);
+        }
+    }
     fn action(self: &Rc<Self>, name: &str) {
         if name == "settings" {
             if !gio::DesktopAppInfo::new("aurora-settings.desktop")
@@ -250,7 +267,10 @@ impl Desktop {
             "prev" => self.page.set(self.page.get().saturating_sub(1)),
             "next" => self.page.set(self.page.get() + 1),
             "hidden" => self.hidden.set(!self.hidden.get()),
-            "size" => self.size.set(if self.size.get() == 40 { 64 } else { 40 }),
+            "size" => {
+                self.resize_icons(if self.size.get() <= 40 { 64 } else { 40 });
+                return;
+            }
             "saved" => self.order.set(Order::Saved),
             "name" => self.order.set(Order::Name),
             "type" => self.order.set(Order::Type),
@@ -458,6 +478,7 @@ impl Desktop {
         items
     }
     fn draw(self: &Rc<Self>) {
+        self.icons.borrow_mut().clear();
         while let Some(c) = self.grid.first_child() {
             self.grid.remove(&c)
         }
@@ -475,6 +496,7 @@ impl Desktop {
             label.set_max_width_chars(15);
             label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
             item.append(&img);
+            self.icons.borrow_mut().push(img);
             item.append(&label);
             let c = gtk::FlowBoxChild::new();
             c.set_child(Some(&item));

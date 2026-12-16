@@ -6,7 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 args=()
 if [[ $# == 2 && $1 == --config ]]; then args=(--config "$(realpath -- "$2")"); elif [[ $# != 0 ]]; then echo 'usage: scripts/run-nested-session.sh [--config PATH]' >&2; exit 2; fi
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
+  target=${CARGO_TARGET_DIR:-target}; [[ $target == /* ]] || target=$here/../$target
+  bin=$(realpath -m -- "$target/debug")
   (cd "$here/.." && cargo build --locked -p aurora-core --bin aurora-session-info)
 else bin=$here; fi
 case ${AURORA_GTK_SHELL-} in
@@ -16,7 +17,7 @@ case ${AURORA_GTK_SHELL-} in
 esac
 [[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --no-default-features -p aurora-compositor -p "$shell_program" -p aurora-xwayland)
+  (cd "$here/.." && cargo build --locked --no-default-features -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-terminal)
 fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
@@ -56,6 +57,11 @@ cleanup(){
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  source "$here/checkout-controls.sh"
+  aurora_stage_checkout_terminal "$here/.." "$bin" "$work"
+  export PATH="$work/bin:$PATH" XDG_DATA_DIRS="$work/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+fi
 host=${WAYLAND_DISPLAY:-wayland-0}
 if [[ $host != /* ]]; then host=$parent/$host; fi
 export XDG_RUNTIME_DIR=$work

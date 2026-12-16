@@ -28,7 +28,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 |---|---|---|---|---|---|---|
 | W01 | Application Launcher and Application Menu | R: desktop-entry launcher | PARTIAL | shell clients | registry + provider snapshots | Choose compact/category presentation and activate by keyboard. |
 | W02 | Task Manager and grouped Task Manager | R: compositor tasks | PARTIAL | shell clients | registry + provider snapshots | Group two windows, restore one by stable identity. |
-| W03 | Workspace pager and Activity switcher | R: workspace control only | PARTIAL | shell clients | registry + provider snapshots | Switch workspace without changing activity and vice versa. |
+| W03 | Workspace pager and Activity switcher | R: workspace control with per-pager number/name display; discrete wheel navigation and optional wrap | PARTIAL | shell clients | registry + provider snapshots | Switch workspace without changing activity and vice versa. |
 | W04 | Digital clock, calendar, multiple zones and alternate calendars | R: GTK calendar | PARTIAL | shell clients | registry + provider snapshots | Compare zones and choose Vietnamese lunar or Bikram Sambat calendar. |
 | W05 | System tray and notifications | S: notification center and GTK activation-only SNI menu | PARTIAL | shell clients | registry + provider snapshots | Open real tray actions separately from history. |
 | W06 | Battery/power and battery health | S: UPower summary | PARTIAL | shell clients | registry + provider snapshots | Missing health remains unknown, never zero. |
@@ -36,7 +36,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | W08 | Network, Bluetooth and removable devices | S: NM/BlueZ pages | PARTIAL | shell clients | registry + provider snapshots | Toggle known radio and safely eject a real volume from panel. |
 | W09 | Clipboard, desktop search and quick settings | R: history and launcher | PARTIAL | shell clients | registry + provider snapshots | Operate from panel without exposing history to third parties. |
 | W10 | Weather | X: opt-in forecast | MISSING | shell clients | registry + provider snapshots | Choose location without tracking and show stale timestamp offline. |
-| W11 | Show Desktop | R: peek widget | MISSING | shell clients | registry + provider snapshots | Restore prior focus and stacking without minimizing apps permanently. |
+| W11 | Show Desktop | R: compositor peek, both shell buttons and launcher | PARTIAL | core + compositor + shells | scene/focus filter | Toggle `peek_desktop` (default Mod+Ctrl+D) across outputs; restore prior stacking and focus without changing minimized state. Upstream drag-hover and session qualification outstanding. |
 | W12 | CPU, RAM, swap, storage and network throughput graphs | R: Monitor sampler | PARTIAL | shell clients | registry + provider snapshots | Widgets share one sampler and skip invalid deltas. |
 | W13 | GPU, VRAM percentage and temperature | S: driver data | MISSING | shell clients | registry + provider snapshots | Unavailable readings never presented as zero. |
 | W14 | System information, process activity and disk usage | R: Monitor data | PARTIAL | shell clients | registry + provider snapshots | Select a real process safely across PID reuse. |
@@ -48,7 +48,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | W20 | Command shortcuts and user-defined launchers | R: explicit desktop entries | PARTIAL | shell clients | registry + provider snapshots | Preview executable/argv, never evaluate typed search as shell. |
 | W21 | Image frame and desktop information widgets | R: bounded image decoding | MISSING | shell clients | registry + provider snapshots | Remove widget and release all file monitors and textures. |
 | W22 | Global menu panel and application menu bar | S: menu exporter and focused task | MISSING | shell + app integration | verified task/exporter identity | Change focus and invoke an item only on the current exporter; clear on disconnect. |
-| W23 | Trash widget | S: bounded GIO trash view in Files | PARTIAL | shell + Files | trash URI support | Open and confirm emptying real trash; unavailable is not empty. |
+| W23 | Trash widget | S: GTK panel item count and bounded GIO trash view in Files | PARTIAL | shell + Files | trash URI support | GTK shares one count across panels (256+ cap); Files confirms emptying. Unavailable is not empty. Fallback panel count and drop-to-trash outstanding. |
 | W24 | Minimize all and restore batch | R: per-workspace compositor batch | PARTIAL | compositor + shells | task identity, D07 | Preserve previously minimized windows and ignore retired IDs during restore. |
 
 ## Launcher and Runner
@@ -96,7 +96,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | D06 | Floating, master/stack, monocle, gaps and tiling | R: layout policy | PARTIAL | core + compositor | stable output/window IDs | Reflow after client exit without stale geometry. |
 | D07 | Half/quarter snap, maximize/minimize/fullscreen/restore | R: desktop geometry | PARTIAL | core + compositor | stable output/window IDs | Restore original rect on surviving output below panels. |
 | D08 | Above/below, shading, decoration buttons and borders | R: decoration negotiation | MISSING | core + compositor | stable output/window IDs | Respect CSD, never inject into client buffers. |
-| D09 | Task switching, Present Windows, grid and peek | R: metadata-only overview | PARTIAL | core + compositor | stable output/window IDs | Keyboard selects window on inactive workspace, no captured frames. |
+| D09 | Task switching, Present Windows, grid and peek | R: metadata-only overview and desktop peek | PARTIAL | core + compositor | stable output/window IDs | Keyboard selects window on inactive workspace, no captured frames. |
 | D10 | Focus-follows-mouse, prevention and attention | R: seat policy | PARTIAL | core + compositor | stable output/window IDs | Background client cannot silently steal focus. |
 | D11 | Window rules by app/title/class, priority and conflicts | R: validated rules | MISSING | core + compositor | stable output/window IDs | Preview matching rules, treat client metadata as untrusted. |
 | D12 | Placement, output, workspace/activity, size, state and opacity rules | R: initial-map policy | MISSING | core + compositor | stable output/window IDs | Missing output falls back without moving an unrelated task. |
@@ -110,9 +110,9 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 |---|---|---|---|---|---|---|
 | A01 | Global theme, application and widget style | R: shared Pixel World tokens | PARTIAL | settings + ui | Settings1 revision check | Apply across GTK and SCTK, retain high contrast. |
 | A02 | Theme creation/import/export and scheduled light/dark | R: validated asset manifest | MISSING | settings + ui | Settings1 revision check | No scripts, path traversal or unbounded assets. |
-| A03 | Color schemes, accents, font family and scaling | R: appearance fields | PARTIAL | settings + ui | Settings1 revision check | Changes retain contrast and focus visibility. |
+| A03 | Color schemes, accents, font family and scaling | R: staged palettes and individual color fields | PARTIAL | settings + ui | Settings1 revision check | Changes retain contrast and focus visibility. |
 | A04 | Icon/cursor themes and decoration preferences | R: theme negotiation | PARTIAL | settings + ui | Settings1 revision check | Missing asset falls back to a named accessible control. |
-| A05 | Per-output/activity/desktop wallpaper, scaling and slideshow | R: shell wallpaper | PARTIAL | settings + ui | Settings1 revision check | Preserve independent images and release old textures. |
+| A05 | Per-output/activity/desktop wallpaper, scaling and slideshow | R: session-wide solid color, landscapes or bounded local photo in both shells | PARTIAL | settings + ui | Settings1 revision check | Preserve independent images and release old textures. |
 | A06 | Sound themes, splash and login appearance | S: optional greeter integration | MISSING | settings + ui | Settings1 revision check | No system-wide greeter change without authorization. |
 | A07 | Module search, categories, descriptions and deep links | R: Settings pages | PARTIAL | settings + ui | Settings1 revision check | Search keywords and navigate to the exact control without a mouse. |
 | A08 | Apply, revert, restore/default and errors | S: Settings1 | PARTIAL | settings + ui | Settings1 revision check | Stale revision rejected, prior profile recoverable. |

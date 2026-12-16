@@ -47,7 +47,7 @@ impl AppState {
             self.cancel_drag(id)
         }
         self.cancel_popup_grab();
-        if action == Action::Cancel {
+        if action == Action::Cancel && !self.windows.peeking() {
             return;
         }
         // Balance an implicit click grab before hiding or moving its target. Winit's
@@ -120,6 +120,13 @@ impl AppState {
                     let _ = self.windows.snap(id, cell);
                 }
             }
+            Action::Cancel | Action::PeekDesktop => {
+                self.panel_keyboard = None;
+                self.launcher = None;
+                self.switch_direction = None;
+                self.windows.toggle_peek();
+                self.revoke_activations();
+            }
             Action::MinimizeAll => {
                 self.panel_keyboard = None;
                 self.windows.toggle_minimize_all();
@@ -163,7 +170,7 @@ impl AppState {
                     );
                 }
             }
-            Action::Cancel | Action::Close => unreachable!(),
+            Action::Close => unreachable!(),
         }
         if self.windows.active() != origin {
             self.revoke_activations();
