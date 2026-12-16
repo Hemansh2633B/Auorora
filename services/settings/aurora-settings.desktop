@@ -3,6 +3,6 @@ Name=Aurora Settings
 Comment=Edit your Aurora profile and manage system devices
 Type=Application
 Exec=aurora-settings
-Icon=preferences-system
+Icon=org.aurora.Settings
 OnlyShowIn=Aurora;
 Categories=Settings;
