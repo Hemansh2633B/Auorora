@@ -1,5 +1,4 @@
-//! On-demand host for an existing SNI watcher. No bus name replacement, passive
-//! polling, pixel payload decoding or caller-supplied method names.
+//! Session-scoped StatusNotifier registry and on-demand host UI.
 use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
 const WATCH: &str = "org.kde.StatusNotifierWatcher";
@@ -30,12 +29,11 @@ async fn owner(bus: &gio::DBusConnection, name: &str) -> Option<String> {
     .get::<(String,)>()
     .map(|v| v.0)
 }
-async fn populate(body: &gtk::Box) -> Option<()> {
-    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
-    let watcher = owner(&bus, WATCH).await?;
+mod item;
+async fn registered(bus: &gio::DBusConnection, watcher: &str) -> Option<Vec<String>> {
     let reply = bus
         .call_future(
-            Some(&watcher),
+            Some(watcher),
             PATH,
             "org.freedesktop.DBus.Properties",
             "Get",
@@ -50,58 +48,121 @@ async fn populate(body: &gtk::Box) -> Option<()> {
         return None;
     }
     let (items,) = reply.get::<(glib::Variant,)>()?;
-    for item in items.get::<Vec<String>>()?.iter().take(16) {
-        let Some((service, path)) = endpoint(item) else {
+    items.get::<Vec<String>>()
+}
+#[derive(Default)]
+struct Live {
+    task: RefCell<Option<glib::JoinHandle<()>>>,
+    queued: RefCell<Option<glib::SourceId>>,
+    signals: RefCell<Vec<(gio::DBusConnection, gio::SignalSubscriptionId)>>,
+}
+impl Live {
+    fn clear(&self) {
+        if let Some(t) = self.task.take() {
+            t.abort();
+        }
+        if let Some(s) = self.queued.take() {
+            s.remove();
+        }
+        for (b, id) in self.signals.take() {
+            b.signal_unsubscribe(id);
+        }
+    }
+    fn listen(
+        self: &Rc<Self>,
+        body: &gtk::Box,
+        bus: &gio::DBusConnection,
+        sender: &str,
+        path: &str,
+        iface: &str,
+        arg0: Option<&str>,
+    ) {
+        let weak = Rc::downgrade(self);
+        let body = body.downgrade();
+        let id = bus.signal_subscribe(
+            Some(sender),
+            Some(iface),
+            None,
+            Some(path),
+            arg0,
+            gio::DBusSignalFlags::NONE,
+            move |_, _, _, _, _, _| {
+                let (Some(live), Some(body)) = (weak.upgrade(), body.upgrade()) else {
+                    return;
+                };
+                if live.queued.borrow().is_some() {
+                    return;
+                }
+                let weak = weak.clone();
+                let source = glib::timeout_add_local_once(
+                    std::time::Duration::from_millis(180),
+                    move || {
+                        if let Some(l) = weak.upgrade() {
+                            l.queued.take();
+                            l.refresh(&body);
+                        }
+                    },
+                );
+                live.queued.replace(Some(source));
+            },
+        );
+        self.signals.borrow_mut().push((bus.clone(), id));
+    }
+    fn refresh(self: &Rc<Self>, body: &gtk::Box) {
+        self.clear();
+        while let Some(c) = body.first_child() {
+            body.remove(&c);
+        }
+        let (live, body) = (self.clone(), body.clone());
+        self.task.replace(Some(glib::spawn_future_local(async move {
+            if !matches!(
+                glib::future_with_timeout(
+                    std::time::Duration::from_secs(6),
+                    populate(&body, &live)
+                )
+                .await,
+                Ok(Some(()))
+            ) {
+                body.append(&gtk::Label::new(Some(
+                    "Status notifier provider unavailable",
+                )));
+            }
+        })));
+    }
+}
+async fn populate(body: &gtk::Box, live: &Rc<Live>) -> Option<()> {
+    let bus = gio::bus_get_future(gio::BusType::Session).await.ok()?;
+    live.listen(body, &bus, BUS, "/org/freedesktop/DBus", BUS, Some(WATCH));
+    let watcher = owner(&bus, WATCH).await?;
+    live.listen(body, &bus, &watcher, PATH, WATCH, None);
+    for item in registered(&bus, &watcher).await?.into_iter().take(32) {
+        let Some((service, path)) = endpoint(&item) else {
             continue;
         };
         let Some(peer) = owner(&bus, service).await else {
             continue;
         };
-        let b = gtk::Button::with_label(service);
-        b.set_tooltip_text(Some("Activate registered status item"));
-        let (bus, path, watcher, service) = (
-            bus.clone(),
-            path.to_owned(),
-            watcher.clone(),
-            service.to_owned(),
+        live.listen(body, &bus, &peer, path, "org.kde.StatusNotifierItem", None);
+        live.listen(
+            body,
+            &bus,
+            &peer,
+            path,
+            "org.freedesktop.DBus.Properties",
+            Some("org.kde.StatusNotifierItem"),
         );
-        b.connect_clicked(move |b| {
-            let (bus, path, peer, watcher, service) = (
-                bus.clone(),
-                path.clone(),
-                peer.clone(),
-                watcher.clone(),
-                service.clone(),
-            );
-            let b = b.clone();
-            b.set_sensitive(false);
-            glib::spawn_future_local(async move {
-                if owner(&bus, WATCH).await.as_ref() != Some(&watcher)
-                    || owner(&bus, &service).await.as_ref() != Some(&peer)
-                {
-                    b.set_label("Status item disconnected");
-                    return;
-                }
-                let reply = bus
-                    .call_future(
-                        Some(&peer),
-                        &path,
-                        "org.kde.StatusNotifierItem",
-                        "Activate",
-                        Some(&(0i32, 0i32).to_variant()),
-                        None,
-                        gio::DBusCallFlags::NO_AUTO_START,
-                        1200,
-                    )
-                    .await;
-                if reply.is_err() {
-                    b.set_label("Item could not activate");
-                } else {
-                    b.set_sensitive(true);
-                }
-            });
+        let p = Rc::new(item::Peer {
+            busy: Default::default(),
+            bus: bus.clone(),
+            watcher: watcher.clone(),
+            service: service.to_owned(),
+            path: path.to_owned(),
+            peer,
+            registration: item,
         });
-        body.append(&b);
+        if let Some(row) = p.row().await {
+            body.append(&row);
+        }
     }
     if body.first_child().is_none() {
         body.append(&gtk::Label::new(Some("No registered status items")))
@@ -111,48 +172,17 @@ async fn populate(body: &gtk::Box) -> Option<()> {
 pub fn button() -> gtk::MenuButton {
     let b = gtk::MenuButton::builder().label("System tray").build();
     let pop = gtk::Popover::new();
-    let task = Rc::new(RefCell::new(None::<glib::JoinHandle<()>>));
-    let pending = task.clone();
+    let live = Rc::new(Live::default());
+    let opened = live.clone();
     pop.connect_map(move |p| {
         let body = gtk::Box::new(gtk::Orientation::Vertical, 3);
         p.set_child(Some(&body));
-        pending.replace(Some(glib::spawn_future_local(async move {
-            if populate(&body).await.is_none() {
-                body.append(&gtk::Label::new(Some(
-                    "Status notifier watcher unavailable",
-                )));
-            }
-        })));
+        opened.refresh(&body);
     });
-    pop.connect_unmap(move |_| {
-        if let Some(t) = task.take() {
-            t.abort();
-        }
-    });
+    pop.connect_unmap(move |_| live.clear());
     b.set_popover(Some(&pop));
     b
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn endpoints_are_data_not_commands() {
-        assert_eq!(endpoint(":1.13/Tray"), Some((":1.13", "/Tray")));
-        assert_eq!(
-            endpoint("org.example.Tray"),
-            Some(("org.example.Tray", "/StatusNotifierItem"))
-        );
-        for bad in [
-            "/x",
-            "org.example.App/../x",
-            "not a service",
-            "org.example.Bad/bad name",
-        ] {
-            assert_eq!(endpoint(bad), None);
-        }
-    }
-}
-
 mod watcher;
 pub(super) fn run_watcher() -> Result<(), glib::Error> {
     let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)?;
@@ -211,4 +241,73 @@ pub(super) fn session() {
             },
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn endpoints_are_data_not_commands() {
+        assert_eq!(endpoint(":1.13/Tray"), Some((":1.13", "/Tray")));
+        assert_eq!(
+            endpoint("org.example.Tray"),
+            Some(("org.example.Tray", "/StatusNotifierItem"))
+        );
+        for bad in [
+            "/x",
+            "org.example.App/../x",
+            "not a service",
+            "org.example.Bad/bad name",
+        ] {
+            assert_eq!(endpoint(bad), None);
+        }
+    }
+    #[test]
+    #[ignore = "independent session bus item, menu provider and Xvfb required"]
+    fn host_ui() {
+        fn wait<T>(mut read: impl FnMut() -> Option<T>) -> T {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            loop {
+                while glib::MainContext::default().iteration(false) {}
+                if let Some(value) = read() {
+                    return value;
+                }
+                assert!(
+                    std::time::Instant::now() < end,
+                    "tray widget did not converge"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+        }
+        gtk::init().unwrap();
+        let w = gtk::Window::new();
+        let tray = button();
+        w.set_child(Some(&tray));
+        w.present();
+        tray.popup();
+        let popup = tray.popover().unwrap();
+        let item = |expected: &str| {
+            let row = popup.child()?.first_child()?;
+            let b = row.first_child()?.downcast::<gtk::Button>().ok()?;
+            let text = b.child()?.last_child()?.downcast::<gtk::Label>().ok()?;
+            (text.text() == expected).then_some((row, b))
+        };
+        let (_, activate) = wait(|| item("Fixture"));
+        assert!(activate.has_css_class("suggested-action"));
+        activate.emit_clicked();
+        let (row, _) = wait(|| item("Updated"));
+        let menu = row
+            .last_child()
+            .unwrap()
+            .downcast::<gtk::MenuButton>()
+            .unwrap();
+        menu.popup();
+        let pop = menu.popover().unwrap();
+        let action = wait(|| pop.child()?.first_child()?.downcast::<gtk::Button>().ok());
+        assert_eq!(action.label().as_deref(), Some("Fixture action"));
+        action.emit_clicked();
+        // Await delivery by querying a public property that changes only on Event.
+        wait(|| item("Completed"));
+        w.close();
+    }
 }
