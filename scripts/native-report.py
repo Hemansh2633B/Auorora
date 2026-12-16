@@ -104,6 +104,7 @@ def summarize(directory, rc):
             "orca_announcements",
             "no_input_or_flips_while_inactive",
             "all_outputs_lost_restored",
+            "function_row",
             "keyboard_hotplug",
             "pointer_hotplug",
             "shell_restart",
@@ -247,7 +248,7 @@ def annotate(report, observed):
         not isinstance(checks, dict)
         or set(checks) - allowed
         or any(
-            v not in ("PASS", "FAIL", "NOT RUN", "NOT AVAILABLE")
+            v not in ("PASS", "FAIL", "PARTIAL", "NOT RUN", "NOT AVAILABLE")
             for v in checks.values()
         )
     ):

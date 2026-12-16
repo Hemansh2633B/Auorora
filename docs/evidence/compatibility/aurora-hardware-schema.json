@@ -1,0 +1,447 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "distribution": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "kernel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "mesa": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 96,
+      "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+    },
+    "session_type": {
+      "const": "native"
+    },
+    "seat_provider": {
+      "enum": [
+        "logind",
+        "seatd",
+        "builtin",
+        "unknown"
+      ]
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "package_version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "test_date": {
+          "type": "string",
+          "format": "date"
+        },
+        "gpu_vendor_class": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "driver": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "input_classes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "keyboard",
+              "touchpad",
+              "pointer",
+              "touch",
+              "other"
+            ]
+          },
+          "maxItems": 8
+        },
+        "keyboard_layout": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "power_provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "audio_provider": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        },
+        "operator_notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+        }
+      },
+      "required": [
+        "package_version",
+        "test_date",
+        "gpu_vendor_class",
+        "driver",
+        "input_classes",
+        "keyboard_layout",
+        "power_provider",
+        "audio_provider",
+        "operator_notes"
+      ],
+      "additionalProperties": false
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "connector_class": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16384
+          },
+          "refresh_mhz": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "scale": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          }
+        },
+        "required": [
+          "connector_class",
+          "width",
+          "height",
+          "refresh_mhz",
+          "scale"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 8
+    },
+    "checks": {
+      "type": "object",
+      "properties": {
+        "startup": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "shutdown": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "visible_pixels": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "input": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "hotplug": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "preview_rollback": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "seat_resume": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "suspend_resume": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "multi_monitor_start": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "mixed_timing_scale_transform": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "preview_keep": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "editor_death_rollback": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "touchpad_turnover": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "popup_unplug": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "panel_keyboard_top": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "panel_keyboard_bottom": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "orca_announcements": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "no_input_or_flips_while_inactive": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "all_outputs_lost_restored": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "keyboard_hotplug": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "pointer_hotplug": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "shell_restart": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "repeat_start_stop": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "failed_configuration_recovery": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        },
+        "function_row": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "PARTIAL",
+            "NOT RUN",
+            "NOT AVAILABLE"
+          ]
+        }
+      },
+      "required": [
+        "startup",
+        "shutdown",
+        "visible_pixels",
+        "input",
+        "hotplug",
+        "preview_rollback",
+        "seat_resume",
+        "suspend_resume",
+        "multi_monitor_start",
+        "mixed_timing_scale_transform",
+        "preview_keep",
+        "editor_death_rollback",
+        "touchpad_turnover",
+        "popup_unplug",
+        "panel_keyboard_top",
+        "panel_keyboard_bottom",
+        "orca_announcements",
+        "no_input_or_flips_while_inactive",
+        "all_outputs_lost_restored",
+        "keyboard_hotplug",
+        "pointer_hotplug",
+        "shell_restart",
+        "repeat_start_stop",
+        "failed_configuration_recovery",
+        "function_row"
+      ],
+      "additionalProperties": false
+    },
+    "artifact": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+\\.json$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "commit",
+    "distribution",
+    "kernel",
+    "mesa",
+    "session_type",
+    "seat_provider",
+    "metadata",
+    "outputs",
+    "checks",
+    "artifact"
+  ],
+  "additionalProperties": false
+}
