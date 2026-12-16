@@ -25,13 +25,16 @@ def client():
     window.set_wmclass('fixture-instance', 'AuroraStartupClass')
     window.set_default_size(160, 80)
     window.add(Gtk.Label(label='Startup notification recipient'))
-    window.realize()
-    window.get_display().sync()
     d = display.Display()
-    x = d.create_resource_object('window', GdkX11.X11Window.get_xid(window.get_window()))
-    assert x.get_wm_class() == ('fixture-instance', 'AuroraStartupClass')
-    x.change_property(d.intern_atom('_NET_STARTUP_ID'), d.intern_atom('UTF8_STRING'), 8, seq.encode())
-    d.sync()
+    def identify(widget, _event):
+        xid = GdkX11.X11Window.get_xid(widget.get_window())
+        x = d.create_resource_object('window', xid)
+        assert x.get_wm_class() == ('fixture-instance', 'AuroraStartupClass')
+        assert x.get_attributes().map_state == X.IsViewable
+        x.change_property(d.intern_atom('_NET_STARTUP_ID'), d.intern_atom('UTF8_STRING'), 8, seq.encode())
+        d.sync()
+        return False
+    window.connect('map-event', identify)
     window.show_all()
     # Run a rendering toolkit event loop: an X MapNotify is not proof of a
     # committed buffer on the XWM's corresponding Wayland toplevel.
@@ -75,7 +78,7 @@ def drive(binary):
                         chunks[sender].extend(bytes(e.data[1]))
                         if 0 in chunks[sender]: messages.append((sender, bytes(chunks.pop(sender)).split(b'\0')[0]))
                 assert seen, f'WM_CLASS did not reach native task; wire messages={len(messages)}, launcher={p.poll()}, states={snapshots[-3:]!r}'
-                assert len(messages)==2, f'expected new/remove before expiry; observed {len(messages)}'
+                assert len(messages)==2, f'expected new/remove before expiry; observed {len(messages)}, launcher={p.poll()}'
                 seq = re.fullmatch(rb'new: ID=(aurora-[0-9a-f]{16}_TIME\d+) NAME=Aurora SCREEN=\d+',messages[0][1])
                 assert seq and messages[1]==(messages[0][0], b'remove: ID='+seq[1]), 'startup sequence did not retire on mapped ID'
                 assert p.wait(timeout=3)==0

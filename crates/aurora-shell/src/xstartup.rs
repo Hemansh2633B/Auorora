@@ -2,6 +2,7 @@
 //! sequence is public to that X server: it is NEVER the Wayland focus token.
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
+    collections::HashSet,
     env,
     io::Read,
     path::PathBuf,
@@ -84,8 +85,14 @@ impl Wire<'_> {
                 if i == 0 { self.begin } else { self.more },
                 buf,
             );
-            self.c
+            let sent = self
+                .c
                 .send_event(false, self.root, EventMask::PROPERTY_CHANGE, event)?;
+            if (i + 1) * 20 >= bytes.len() {
+                // In particular, do not drop the source connection until the
+                // server processed the last fragment of the remove message.
+                sent.check()?;
+            }
         }
         self.c.flush()?;
         Ok(())
@@ -146,6 +153,7 @@ fn track(display: &str, ready: mpsc::SyncSender<String>) -> Result<()> {
     wire.send(&format!("new: ID={id} NAME=Aurora SCREEN={index}"))?;
     let end = Instant::now() + Duration::from_secs(4);
     let mut matched = false;
+    let mut watched = HashSet::new();
     if ready.send(id.clone()).is_ok() {
         while Instant::now() < end && !matched {
             // Bound work even when an unrelated X client floods the root with events.
@@ -155,19 +163,37 @@ fn track(display: &str, ready: mpsc::SyncSender<String>) -> Result<()> {
                     drained = true;
                     break;
                 };
-                if let Event::MapNotify(e) = event {
-                    if let Ok(value) = c
-                        .get_property(false, e.window, startup, utf8, 0, 128)?
-                        .reply()
-                    {
-                        if value.format == 8
-                            && value.bytes_after == 0
-                            && value.value.strip_suffix(&[0]).unwrap_or(&value.value)
-                                == id.as_bytes()
-                        {
-                            matched = true;
-                            break;
+                let window = match event {
+                    Event::MapNotify(e) => {
+                        // Clients can publish the ID immediately *after* mapping.
+                        // Subscribe before reading it so the check cannot miss a change.
+                        if watched.len() < 64 && watched.insert(e.window) {
+                            let mask = ChangeWindowAttributesAux::new()
+                                .event_mask(EventMask::PROPERTY_CHANGE);
+                            let _ = c.change_window_attributes(e.window, &mask)?.check();
                         }
+                        e.window
+                    }
+                    Event::PropertyNotify(e)
+                        if e.atom == startup && watched.contains(&e.window) =>
+                    {
+                        e.window
+                    }
+                    _ => continue,
+                };
+                if let Ok(value) = c
+                    .get_property(false, window, startup, utf8, 0, 128)?
+                    .reply()
+                {
+                    if value.format == 8
+                        && value.bytes_after == 0
+                        && value.value.strip_suffix(&[0]).unwrap_or(&value.value) == id.as_bytes()
+                        && c.get_window_attributes(window)?
+                            .reply()
+                            .is_ok_and(|a| a.map_state == MapState::VIEWABLE)
+                    {
+                        matched = true;
+                        break;
                     }
                 }
             }
