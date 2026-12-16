@@ -22,7 +22,7 @@ Affected components and interfaces:
 
 ## AI assistance — required disclosure
 
-Did an AI tool generate or materially modify code, tests, scripts, build configuration or packaging content in this pull request?
+Did an AI tool generate or materially modify code, tests, scripts, build configuration or packaging content in this pull request? Select exactly one option below.
 
 - [ ] No AI-generated or materially AI-modified code is included.
 - [ ] Yes — disclosure completed below.
