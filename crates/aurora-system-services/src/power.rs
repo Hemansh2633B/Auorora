@@ -99,3 +99,94 @@ mod profile_tests {
         ]))
     }
 }
+
+// Query the unique owner without authorization or side effects. Only the later
+// confirmed invocation may prompt. Old-owner callbacks are cancelled by Endpoint.
+pub(super) fn session_actions(s: Rc<State>, ep: Endpoint, mut view: View, index: usize) {
+    let actions = [
+        ("Suspend", "Suspend", "CanSuspend"),
+        ("Restart", "Reboot", "CanReboot"),
+        ("Shut down", "PowerOff", "CanPowerOff"),
+    ];
+    let Some(&(title, method, query)) = actions.get(index) else {
+        s.finish(Ok(view));
+        return;
+    };
+    let next = ep.clone();
+    ep.call(LOGIN_PATH, MANAGER, query, None, false, move |r| {
+        if r.ok()
+            .and_then(|v| v.get::<(String,)>())
+            .is_some_and(|(v,)| matches!(v.as_str(), "yes" | "challenge"))
+        {
+            view.commands.push(Command {
+                label: title.into(),
+                confirmation: Some("This affects your running session.".into()),
+                path: LOGIN_PATH.into(),
+                iface: MANAGER,
+                method,
+                params: Some((true,).to_variant()),
+            });
+        }
+        session_actions(s, next, view, index + 1);
+    });
+}
+pub(super) const KBD: &str = "org.freedesktop.UPower.KbdBacklight";
+const KBD_PATH: &str = "/org/freedesktop/UPower/KbdBacklight";
+fn light_view(max: i32, level: i32) -> View {
+    let mut v = View::default();
+    if max < 1 || !(0..=max).contains(&level) {
+        v.label("Keyboard backlight: NOT AVAILABLE");
+        return v;
+    }
+    v.label(format!("Keyboard backlight: {level} of {max}"));
+    let mut seen = Vec::new();
+    for (label, n) in [
+        ("Turn backlight off", 0),
+        ("Dimmer", level.saturating_sub(1)),
+        ("Half brightness", max / 2),
+        ("Brighter", level.saturating_add(1)),
+        ("Full brightness", max),
+    ] {
+        if n != level && (0..=max).contains(&n) && !seen.contains(&n) {
+            seen.push(n);
+            v.action(
+                label,
+                KBD_PATH,
+                KBD,
+                "SetBrightness",
+                Some((n,).to_variant()),
+            );
+        }
+    }
+    v
+}
+pub(super) fn keyboard(s: Rc<State>, ep: Endpoint) {
+    let next = ep.clone();
+    ep.call(KBD_PATH, KBD, "GetMaxBrightness", None, false, move |r| {
+        let Some((max,)) = r.ok().and_then(|v| v.get::<(i32,)>()).filter(|(m,)| *m > 0) else {
+            s.finish(Ok(light_view(0, 0)));
+            return;
+        };
+        next.call(KBD_PATH, KBD, "GetBrightness", None, false, move |r| {
+            s.finish(Ok(light_view(
+                max,
+                r.ok().and_then(|v| v.get::<(i32,)>()).map_or(-1, |(n,)| n),
+            )))
+        });
+    });
+}
+#[cfg(test)]
+mod light_tests {
+    use super::*;
+    #[test]
+    fn never_offer_phantom_levels() {
+        assert!(light_view(0, 0).commands.is_empty());
+        assert!(light_view(2, 3).commands.is_empty());
+        let view = light_view(1, 0);
+        assert_eq!(view.commands.len(), 1);
+        assert_eq!(
+            view.commands[0].params.as_ref().unwrap().get::<(i32,)>(),
+            Some((1,))
+        );
+    }
+}

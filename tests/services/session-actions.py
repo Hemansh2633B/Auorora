@@ -12,11 +12,13 @@ import pyatspi
 assert os.environ['DBUS_SYSTEM_BUS_ADDRESS']==os.environ['DBUS_SESSION_BUS_ADDRESS']
 name='org.freedesktop.login1';iface=name+'.Manager';path='/org/freedesktop/login1'
 xml=f'''<node><interface name="{iface}"><method name="Suspend"><arg type="b" direction="in"/></method>
-<method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method></interface></node>'''
+<method name="CanSuspend"><arg type="s" direction="out"/></method><method name="CanPowerOff"><arg type="s" direction="out"/></method><method name="Inhibit"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="h" direction="out"/></method></interface></node>'''
 ctx=GLib.MainContext.default();attempts=[];pipes=[]
 
 def dispatch(_,sender,p,i,method,args,inv):
     assert sender.startswith(':') and p==path and i==iface
+    if method.startswith('Can'):
+        inv.return_value(GLib.Variant('(s)',('challenge' if method=='CanSuspend' else 'no',)));return
     if method=='Suspend':
         attempts.append(args.unpack());inv.return_dbus_error('org.freedesktop.DBus.Error.AccessDenied','fixture');return
     what,_,_,mode=args.unpack();assert what=='idle' and mode=='block'
@@ -52,7 +54,7 @@ with ExitStack() as stack:
     stack.callback(conn.unregister_object,conn.register_object(path,info.interfaces[0],dispatch,None,None))
     def own():return Gio.bus_own_name_on_connection(conn,name,Gio.BusNameOwnerFlags.DO_NOT_QUEUE,None,None)
     token=own();child=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),os.environ['TEST_SETTINGS_BIN']],stdin=sp.DEVNULL);stack.callback(child.wait,4);stack.callback(child.terminate)
-    click('Session');click('Suspend');click('Cancel',True);assert not attempts
+    click('Session');click('Suspend');click('Cancel',True);assert not attempts and not node('Shut down') and not node('Restart')
     click('Suspend');click('Suspend',True);wait('interactive denial',lambda:attempts==[(True,)])
     click('Inhibit idle sleep while Settings is open');wait('returned fd',lambda:len(pipes)==1)
     wait('received inhibitor',lambda:node('Release idle sleep inhibitor'));assert not select.select(pipes,[],[],0)[0]

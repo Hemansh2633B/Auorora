@@ -35,6 +35,7 @@ pub enum Service {
     Network,
     Bluetooth,
     Profiles,
+    KeyboardLight,
     Power,
     Session,
 }
@@ -43,7 +44,7 @@ impl Service {
         match self {
             Self::Network => NM,
             Self::Bluetooth => BLUE,
-            Self::Power => UP,
+            Self::Power | Self::KeyboardLight => UP,
             Self::Profiles => PPD,
             Self::Session => LOGIN,
         }
@@ -372,21 +373,9 @@ impl State {
                 "Inhibit",
                 None,
             );
-            for (title, method) in [
-                ("Suspend", "Suspend"),
-                ("Restart", "Reboot"),
-                ("Shut down", "PowerOff"),
-            ] {
-                v.commands.push(Command {
-                    label: title.into(),
-                    confirmation: Some("This affects your running session.".into()),
-                    path: LOGIN_PATH.into(),
-                    iface: MANAGER,
-                    method,
-                    params: Some((true,).to_variant()),
-                })
-            }
-            self.finish(Ok(v));
+            power::session_actions(s, ep, v, 0);
+        } else if matches!(self.service, Service::KeyboardLight) {
+            power::keyboard(s, ep);
         } else if matches!(self.service, Service::Profiles) {
             ep.call(
                 PPD_PATH,
@@ -557,7 +546,10 @@ pub fn watch_interactive(
                     move |_, _, _, iface, signal, _| {
                         if matches!(
                             (iface, signal),
-                            (PROPS, "PropertiesChanged")
+                            (
+                                power::KBD,
+                                "BrightnessChanged" | "BrightnessChangedWithSource"
+                            ) | (PROPS, "PropertiesChanged")
                                 | (OM, "InterfacesAdded" | "InterfacesRemoved")
                         ) {
                             if let Some(s) = weak.upgrade() {

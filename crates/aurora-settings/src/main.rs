@@ -427,6 +427,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ("Bluetooth", aurora_system_services::Service::Bluetooth),
         ("Power", aurora_system_services::Service::Power),
         ("Power", aurora_system_services::Service::Profiles),
+        ("Keyboard", aurora_system_services::Service::KeyboardLight),
         ("Session", aurora_system_services::Service::Session),
     ]
     .into_iter()
