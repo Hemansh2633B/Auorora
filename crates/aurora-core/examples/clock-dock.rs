@@ -1,5 +1,15 @@
 //! Data-only panel extension: preview stdout, do not write the user's profile.
-use aurora_core::panels::{encode, Align, Edge, Kind, Panel, PanelId, Visibility, Widget};
+use aurora_core::panels::{validate, Align, Edge, Kind, Panel, PanelId, Visibility, Widget};
+use serde::Serialize;
+#[derive(Serialize)]
+struct Profile {
+    schema_version: u32,
+    shell: Shell,
+}
+#[derive(Serialize)]
+struct Shell {
+    panels: Vec<Panel>,
+}
 fn main() {
     let panel = Panel {
         id: PanelId("office-dock".into()),
@@ -10,8 +20,13 @@ fn main() {
         widgets: vec![Widget::new(Kind::Clock), Widget::new(Kind::Launcher)],
         ..Default::default()
     };
-    println!(
-        "schema_version = 2\n[shell]\n{}",
-        encode(&[panel]).expect("valid panel")
-    );
+    let panels = vec![panel];
+    validate(&panels).expect("valid panel");
+    let text = toml::to_string(&Profile {
+        schema_version: 2,
+        shell: Shell { panels },
+    })
+    .unwrap();
+    aurora_core::config::Config::parse(&text).expect("valid profile");
+    print!("{text}");
 }

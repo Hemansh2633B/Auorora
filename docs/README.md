@@ -1,5 +1,7 @@
 # Aurora documentation
 
+**0.11 desktop foundation:** [capability inventory](PLASMA_FEATURE_PARITY.md) · [architecture](PLASMA_PARITY_ARCHITECTURE.md) · [programme](PLASMA_PARITY_ROADMAP.md) · [panels](PANEL_SYSTEM.md) · [widgets](WIDGET_API.md).
+
 **First time?** [Start Aurora in a window](../README.md#try-the-gtk-desktop-without-changing-your-login), then follow the [everyday user guide](USER_GUIDE_0.9.md). **Testing a laptop?** Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification), not a nested screenshot. **Contributing?** Start with [development](DEVELOPMENT.md) and [the source-of-truth policy](DOCUMENTATION_POLICY.md).
 
 ## Getting started

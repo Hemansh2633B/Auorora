@@ -10,7 +10,8 @@ from PIL import ImageChops, ImageGrab
 parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
-parser.add_argument("--panel-count", type=int,choices=(1,2))
+parser.add_argument("--panel-count", type=int, choices=(1, 2))
+parser.add_argument("--portal-review", action="store_true")
 parser.add_argument("--shell-review", action="store_true")
 parser.add_argument(
     "--contrast-bottom",
@@ -23,9 +24,9 @@ assert args.seconds in (0, 1800) and (not args.contrast_bottom or args.shell_rev
 out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=True)
 bin_dir = Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "debug"
-assert os.environ.get("DISPLAY") and not os.environ.get(
-    "WAYLAND_DISPLAY"
-), "requires isolated Xvfb"
+assert os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"), (
+    "requires isolated Xvfb"
+)
 
 
 def wait(f, what, timeout=12):
@@ -132,9 +133,12 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
             config.write_text(text)
         command.extend(["--config", str(config)])
     if args.panel_count:
-        text=Path('examples/panels.toml').read_text()
-        if args.panel_count==1:text=text.rsplit('[[shell.panels]]',1)[0]
-        config=root/'panels.toml';config.write_text(text);command.extend(['--config',str(config)])
+        text = Path("examples/panels.toml").read_text()
+        if args.panel_count == 1:
+            text = text.rsplit("[[shell.panels]]", 1)[0]
+        config = root / "panels.toml"
+        config.write_text(text)
+        command.extend(["--config", str(config)])
     supervisor = sp.Popen(command, env=env, start_new_session=True)
     cleanup.callback(stop, supervisor)
     sock = wait(lambda: next(r.glob("*/runtime/*/bus"), None), "private bus", 100)
@@ -189,10 +193,28 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         check=True,
         timeout=5,
     )
+    if args.portal_review:
+        sp.run(
+            ["/usr/bin/python3", "tests/services/portal-client.py"],
+            env=dict(
+                env,
+                AURORA_TEST_NESTED_PORTAL="1",
+                AURORA_PORTAL_TEST_BACKEND=str(bin_dir / "aurora-portal"),
+            ),
+            check=True,
+            timeout=120,
+        )
+        supervisor.terminate()
+        assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
+        raise SystemExit(0)
     if args.panel_count:
         import panel_review
-        panel_review.run(out,bin_dir,supervisor,descendants,wait,key,sample,args.panel_count)
-        supervisor.terminate();assert supervisor.wait(timeout=20)==143 and not list(r.iterdir())
+
+        panel_review.run(
+            out, bin_dir, supervisor, descendants, wait, key, sample, args.panel_count
+        )
+        supervisor.terminate()
+        assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
         raise SystemExit(0)
     if args.shell_review:
         import shell_review
@@ -368,8 +390,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     type_text("stty size > size-before; printf '\\316\\273' > unicode")
     key("Return")
     wait(
-        lambda: (home / "unicode").exists()
-        and (home / "unicode").read_bytes() == "λ".encode(),
+        lambda: (
+            (home / "unicode").exists()
+            and (home / "unicode").read_bytes() == "λ".encode()
+        ),
         "UTF-8 PTY input/output fixture",
     )
     key("Super_L+m")
@@ -377,8 +401,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     type_text("stty size > size-after")
     key("Return")
     wait(
-        lambda: (home / "size-after").exists()
-        and (home / "size-after").read_bytes() != (home / "size-before").read_bytes(),
+        lambda: (
+            (home / "size-after").exists()
+            and (home / "size-after").read_bytes()
+            != (home / "size-before").read_bytes()
+        ),
         "PTY resized",
     )
     key("Super_L+m")
@@ -391,15 +418,17 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     key("Return")
     key("ctrl+shift+t")
     wait(
-        lambda: len(
-            [
-                p
-                for p in descendants(term.pid)
-                if Path("/proc", str(p), "comm").exists()
-                and Path("/proc", str(p), "comm").read_text().strip() == "bash"
-            ]
-        )
-        >= 2,
+        lambda: (
+            len(
+                [
+                    p
+                    for p in descendants(term.pid)
+                    if Path("/proc", str(p), "comm").exists()
+                    and Path("/proc", str(p), "comm").read_text().strip() == "bash"
+                ]
+            )
+            >= 2
+        ),
         "two PTY shells",
     )
     type_text("sleep 30")
@@ -459,9 +488,11 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
     )
     dialog = wait(
         lambda: node(
-            lambda n: n.getRole() in (pyatspi.ROLE_ALERT, pyatspi.ROLE_DIALOG)
-            and pyatspi.findDescendant(
-                n, lambda c: c.name == f"Terminate sleep (PID {fixture.pid})?"
+            lambda n: (
+                n.getRole() in (pyatspi.ROLE_ALERT, pyatspi.ROLE_DIALOG)
+                and pyatspi.findDescendant(
+                    n, lambda c: c.name == f"Terminate sleep (PID {fixture.pid})?"
+                )
             )
         ),
         "confirmed fixture identity",
@@ -567,8 +598,10 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
                 type_text(f"seq 1 1500; printf {iteration} > activity-ack")
                 key("Return")
                 wait(
-                    lambda: (home / "activity-ack").exists()
-                    and (home / "activity-ack").read_text() == str(iteration),
+                    lambda: (
+                        (home / "activity-ack").exists()
+                        and (home / "activity-ack").read_text() == str(iteration)
+                    ),
                     "activity PTY completion",
                 )
             elif iteration % 3 == 2:
@@ -610,7 +643,9 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         snapshot(
             "idle"
             if elapsed < 300
-            else "activity" if elapsed < 300 + args.activity_seconds else "soak"
+            else "activity"
+            if elapsed < 300 + args.activity_seconds
+            else "soak"
         )
     if args.seconds == 0 or expected_shell == "aurora-gtk-shell":
         import monitor_decay

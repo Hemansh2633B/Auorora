@@ -27,7 +27,7 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | W02 | Task Manager and grouped Task Manager | R: compositor tasks | PARTIAL | shell clients | registry + provider snapshots | Group two windows, restore one by stable identity. |
 | W03 | Workspace pager and Activity switcher | R: workspace control only | PARTIAL | shell clients | registry + provider snapshots | Switch workspace without changing activity and vice versa. |
 | W04 | Digital clock, calendar, multiple zones and alternate calendars | R: GTK calendar | PARTIAL | shell clients | registry + provider snapshots | Compare zones and choose Vietnamese lunar or Bikram Sambat calendar. |
-| W05 | System tray and notifications | S: notification center, no SNI host | PARTIAL | shell clients | registry + provider snapshots | Open real tray actions separately from history. |
+| W05 | System tray and notifications | S: notification center and GTK activation-only SNI menu | PARTIAL | shell clients | registry + provider snapshots | Open real tray actions separately from history. |
 | W06 | Battery/power and battery health | S: UPower summary | PARTIAL | shell clients | registry + provider snapshots | Missing health remains unknown, never zero. |
 | W07 | Volume, microphone and push-to-talk | S: PipeWire-Pulse mixer | PARTIAL | shell clients | registry + provider snapshots | Adjust current sink/source, confirm after replacement. |
 | W08 | Network, Bluetooth and removable devices | S: NM/BlueZ pages | PARTIAL | shell clients | registry + provider snapshots | Toggle known radio and safely eject a real volume from panel. |
@@ -70,7 +70,7 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | T03 | Filter by workspace, output and activity | R: overview membership checks | PARTIAL | shell + notifications | compositor task IDs, session bus | Do not act on a window moved since snapshot. |
 | T04 | Close/move/follow and application actions | R: context menu | PARTIAL | shell + notifications | compositor task IDs, session bus | Closing a stale row must not close its replacement. |
 | T05 | Attention, per-app sound, hover controls | S: activation and audio | MISSING | shell + notifications | compositor task IDs, session bus | Scroll volume affects only the identified app. |
-| T06 | SNI, DBusMenu, tooltips, icons and attention | S: host/watcher | MISSING | shell + notifications | compositor task IDs, session bus | Unique-owner turnover retires menu items and stale callbacks. |
+| T06 | SNI, DBusMenu, tooltips, icons and attention | S: GTK watcher inventory + activation; no DBusMenu | PARTIAL | shell + notifications | compositor task IDs, session bus | Unique-owner turnover retires menu items and stale callbacks. |
 | T07 | Hidden items, overflow, background apps and device actions | S: tray host | MISSING | shell + notifications | compositor task IDs, session bus | Keyboard reaches hidden item and returns focus on dismissal. |
 | T08 | History, clear all, grouping, expiry, urgency | R: notification center | PARTIAL | shell + notifications | compositor task IDs, session bus | Bound history, group separately and clear via keyboard. |
 | T09 | DND, timed suppression, app rules, sounds | R: profile preferences | PARTIAL | shell + notifications | compositor task IDs, session bus | Suppress popup without falsely clearing delivered history. |
@@ -183,4 +183,4 @@ Reference: Plasma 6.8 generation. The [desktop tour](https://kde.org/plasma-desk
 | R05 | Companion discovery/pairing/encrypted transfer | X: paired devices | BLOCKED | portal + compositor security review | consent and revocable sessions | Authenticate peers, explicit destination, secure unpair erases grants. |
 | R06 | Device notifications, clipboard, media and presentation control | X: per-peer grants | BLOCKED | portal + compositor security review | consent and revocable sessions | Approve each capability, revoke without enabling arbitrary input. |
 
-**Inventory totals:** BLOCKED 9, MISSING 44, NOT_APPLICABLE 2, PARTIAL 74 (129 contracts).
+**Inventory totals:** BLOCKED 9, MISSING 43, NOT_APPLICABLE 2, PARTIAL 75 (129 contracts).

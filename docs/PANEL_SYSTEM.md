@@ -1,0 +1,29 @@
+# Configure panels in Aurora
+
+Open **Aurora Settings → Panels**, `aurora-settings Panels`, or **Desktop → Edit panels** in the GTK panel menu. The editor operates on a draft. Add or remove a panel, enter the compositor's connector name (or `*`), pick an edge and size, then arrange widgets with **Earlier**, **Later**, **Remove widget** and **Add …**. A clock can be set to 12-hour display. Lock prevents accidental edits/removal in the editor; it is not a security boundary. Unlock before restoring defaults. Use **Save for next login** to commit, **Reload profile** to abandon the draft. The ordinary profile backup/restore controls remain available. GTK applies panel changes after a successful transaction; SCTK reads them next login. A session launched with explicit `--config FILE` intentionally keeps that file's layout rather than following the default Settings1 profile.
+
+Try the [two-panel example](../examples/panels.toml) in an isolated nested session:
+
+```sh
+AURORA_GTK_SHELL=1 scripts/run-integrated-preview.sh --config "$PWD/examples/panels.toml"
+# After closing that session, repeat with AURORA_GTK_SHELL=0.
+```
+
+The first virtual output gets a top launcher and right clock rail; the second has no panel. A missing connector remains configured, not silently reassigned to the primary. Use `aurora-session-info --compositor-only` from a terminal inside Aurora to inspect actual `work=`, committed layer rectangles, anchors and zones. Surface mapping is not evidence of visible hardware scanout.
+
+| Profile field | Meaning and bounds |
+|---|---|
+| `schema_version = 2`, `[[shell.panels]]` | Ordered panel definitions. Up to 8 definitions, no more than 4 matching any one head. An explicit empty list is allowed; Super+D still opens the launcher. |
+| `id`, `output` | Unique panel ID, 1–48 ASCII letters/digits/`-`/`_`. Connector name in the same alphabet, or wildcard `*`. Never persist a Wayland object ID. |
+| `edge`, `thickness` | `top`, `bottom`, `left`, `right`; logical pixels 24–128. GTK requisitions may increase the surface's actual minimum. GTK reserves the **actual** thickness, not a nominal height. |
+| `length`, `align` | 0 fills the edge; otherwise 64–4096 logical pixels. `center` by default. `start`/`end` require a fixed-length overlay: a corner anchor does not identify one exclusive edge in the supported protocol. |
+| `visibility`, `style` | `reserve` subtracts the committed zone from usable space. `overlay` reserves zero space. `chrome` and `accent` use Aurora theme colors. Overlay is not intelligent hide. |
+| `widgets`, `locked` | Ordered typed records (see [Widget API](WIDGET_API.md)). Lock is an editor convenience. |
+
+### Migration and recovery
+
+Reading a v1 or unversioned file does **not** rewrite it. Both shells project its existing `panel_edge` and `panel_height` to one full-width panel per output. SCTK keeps the classic painter on this path. A panel edit upgrades the saved document to v2 with explicit records; unrelated fields are retained. In v2, explicit records take precedence and the two legacy controls are disabled. `config.toml.bak` contains the previous bytes. Invalid proposals, stale revisions, unsupported widget kinds or invalid dimensions must not change the working file. Reload after another writer wins. Older binaries do not understand schema 2: restore the v1 backup before downgrading.
+
+### Differences and open work
+
+GTK uses actual GTK controls, a calendar, live profile reconciliation and a text SNI item menu if a watcher is available. SCTK draws configured widgets into its existing bounded SHM surfaces; pointer activation opens the launcher, task chooser or settings section. It has no AT-SPI widget tree, tray UI or equivalent calendar popup. Clock uses UTC on SCTK, local time on GTK. Current keyboard panel-focus protocol addresses an output, not every panel ID. Full keyboard cycling between panels, desktop widget placement, true floating margins, autohide, intelligent hide, opacity, independent profile switching and live SCTK transactions are **not complete**. No DRM or device access is granted to a widget.

@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.10.0-dev.1 — reliability work in progress
+## 0.11.0-dev.1 — panel and widget foundation (draft)
+
+Validated panel collections and built-in widget instances in both shell clients; Settings panel editor, schema-1 compatibility and revision-checked schema-2 writes. See the [panel guide](docs/PANEL_SYSTEM.md) and [reference matrix](docs/PLASMA_FEATURE_PARITY.md). Not a Plasma dependency or a parity release.
+
+## 0.10.0-dev.1 — reliability development milestone
 
 Request-specific portal concurrency checks, a metadata-only GTK task overview, native input turnover regressions and an installed upgrade gate from the merged 0.9 workspace. This development series does not expand the qualified hardware scope or declare 1.0 ready.
 
