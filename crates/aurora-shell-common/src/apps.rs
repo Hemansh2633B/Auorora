@@ -5,17 +5,26 @@ use std::{
     collections::{HashMap, HashSet},
     env, fs,
     io::Read,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::{Child, Command},
 };
+#[derive(Clone)]
 pub struct App {
     pub name: String,
     pub id: String,
     pub description: String,
     pub search: String,
     pub icon: Option<Pixbuf>,
-    icon_name: String,
+    pub icon_name: String,
+    pub categories: Vec<String>,
+    pub mime_types: Vec<String>,
+    pub actions: Vec<String>,
+    pub startup_wm_class: String,
+    pub startup_notify: bool,
+    pub dbus_activatable: bool,
+    pub terminal: bool,
+    pub extensions: std::collections::BTreeMap<String, String>,
     argv: Vec<String>,
     entry: PathBuf,
     cwd: Option<PathBuf>,
@@ -121,7 +130,7 @@ fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
             }
         }
     }
-    let program = Path::new(&argv[0]).file_name()?.to_str()?;
+    let program = Path::new(argv.first()?).file_name()?.to_str()?;
     // This launcher deliberately supports direct programs, not command-string
     // interpreters or env's split-string mode. Entries are not a sandbox.
     if matches!(
@@ -221,9 +230,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
     let aurora = |name: &str| matches!(name, "Aurora" | "X-Aurora");
     if get("Type") != "Application"
-        || ["Hidden", "NoDisplay", "Terminal"]
-            .iter()
-            .any(|k| get(k) == "true")
+        || ["Hidden", "NoDisplay"].iter().any(|k| get(k) == "true")
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
         || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
         || get("NotShowIn").split(';').any(aurora)
@@ -234,13 +241,11 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         .iter()
         .find_map(|k| env::var(k).ok().filter(|v| !v.is_empty()))
         .unwrap_or_default();
-    let locale = locale.split('.').next().unwrap_or("");
-    let lang = locale.split(['_', '@']).next().unwrap_or("");
+    let variants = locale_candidates(&locale);
     let localized = |key: &str| {
-        fields
-            .get(format!("{key}[{locale}]").as_str())
-            .or_else(|| fields.get(format!("{key}[{lang}]").as_str()))
-            .copied()
+        variants
+            .iter()
+            .find_map(|tag| fields.get(format!("{key}[{tag}]").as_str()).copied())
             .unwrap_or_else(|| get(key))
     };
     let name = unescape(localized("Name"))?;
@@ -248,30 +253,79 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         return None;
     }
     let icon_name = unescape(get("Icon"))?;
-    let argv = args(get("Exec"), &name, &icon_name, path)?;
+    let dbus_activatable = get("DBusActivatable") == "true";
+    let argv = if get("Exec").is_empty() && dbus_activatable {
+        vec![]
+    } else {
+        args(get("Exec"), &name, &icon_name, path)?
+    };
+    if !dbus_activatable && !argv.first().is_some_and(|arg| executable(arg)) {
+        return None;
+    }
+    let list = |k: &str| {
+        get(k)
+            .split(';')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     let desc = unescape(localized("Comment"))?;
     let wd = unescape(get("Path"))?;
     Some(App {
         search: format!(
-            "{name} {} {} {desc}",
+            "{name} {} {} {desc} {} {} {}",
             localized("GenericName"),
-            localized("Keywords")
+            localized("Keywords"),
+            get("Categories"),
+            get("StartupWMClass"),
+            format_args!("{} {}", localized("X-KDE-Keywords"), get("X-KDE-AliasFor"))
         )
         .to_lowercase(),
         name,
         id: String::new(),
         description: desc,
         icon: None,
+        categories: list("Categories"),
+        mime_types: list("MimeType"),
+        actions: list("Actions"),
+        startup_wm_class: get("StartupWMClass").into(),
+        startup_notify: get("StartupNotify") == "true",
+        terminal: get("Terminal") == "true",
+        dbus_activatable,
+        extensions: fields
+            .iter()
+            .filter(|(k, _)| k.starts_with("X-KDE-"))
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
         icon_name,
         argv,
         entry: path.to_owned(),
         cwd: (!wd.is_empty()).then(|| PathBuf::from(wd)),
     })
 }
-pub fn discover(favorites: &str) -> Vec<App> {
+fn locale_candidates(locale: &str) -> Vec<String> {
+    let (base, modifier) = locale
+        .split_once('@')
+        .map_or((locale, None), |(a, b)| (a, Some(b)));
+    let base = base.split('.').next().unwrap_or("");
+    let lang = base.split('_').next().unwrap_or(base);
+    let mut names = vec![];
+    if let Some(m) = modifier {
+        names.push(format!("{base}@{m}"));
+    }
+    names.push(base.into());
+    if base != lang {
+        if let Some(m) = modifier {
+            names.push(format!("{lang}@{m}"));
+        }
+        names.push(lang.into());
+    }
+    names
+}
+fn roots() -> Vec<PathBuf> {
     let mut roots = vec![];
     if let Some(home) = env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
+        .filter(|v| Path::new(v).is_absolute())
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
     {
@@ -282,7 +336,64 @@ pub fn discover(favorites: &str) -> Vec<App> {
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
     ));
-    let mut apps = scan(roots);
+    roots
+}
+/// Snapshot cache per UI thread. A dirty watch is discarded along with all
+/// derived data. No worker thread or permanent service is needed to stay idle.
+struct Snapshot {
+    apps: Vec<App>,
+    watch: Option<rustix::fd::OwnedFd>,
+    icons: bool,
+}
+impl Snapshot {
+    fn fresh(&self) -> bool {
+        let Some(fd) = self.watch.as_ref() else {
+            return false;
+        };
+        let mut buf = [std::mem::MaybeUninit::uninit(); 4096];
+        matches!(
+            rustix::fs::inotify::Reader::new(fd, &mut buf).next(),
+            Err(rustix::io::Errno::AGAIN)
+        )
+    }
+}
+thread_local! {static CACHE:std::cell::RefCell<Option<Snapshot>>=const {std::cell::RefCell::new(None)};}
+fn catalog(favorites: &str, icons: bool) -> Vec<App> {
+    let mut apps = CACHE.with_borrow_mut(|cache| {
+        if !cache.as_ref().is_some_and(Snapshot::fresh) {
+            use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+            let mut watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
+            let apps = scan(roots(), |p| {
+                if let Some(fd) = watch.as_ref() {
+                    let target = p.ancestors().find(|q| q.exists());
+                    let flags = WatchFlags::CREATE
+                        | WatchFlags::DELETE
+                        | WatchFlags::CLOSE_WRITE
+                        | WatchFlags::MOVED_FROM
+                        | WatchFlags::MOVED_TO
+                        | WatchFlags::ATTRIB
+                        | WatchFlags::MOVE_SELF
+                        | WatchFlags::DELETE_SELF;
+                    if !target.is_some_and(|q| inotify::add_watch(fd, q, flags).is_ok()) {
+                        watch = None;
+                    }
+                }
+            });
+            *cache = Some(Snapshot {
+                apps,
+                watch,
+                icons: false,
+            });
+        }
+        let snapshot = cache.as_mut().unwrap();
+        if icons && !snapshot.icons {
+            for a in &mut snapshot.apps {
+                a.icon = load_icon(&a.icon_name);
+            }
+            snapshot.icons = true;
+        }
+        snapshot.apps.clone()
+    });
     let pinned: Vec<_> = favorites.split_whitespace().take(32).collect();
     apps.sort_by_key(|a| {
         pinned
@@ -292,16 +403,30 @@ pub fn discover(favorites: &str) -> Vec<App> {
     });
     apps
 }
-/// The SCTK renderer needs pixel buffers; GTK resolves GIcons in its selected
-/// theme instead and must not rasterize a second catalogue.
-pub fn discover_with_icons(favorites: &str) -> Vec<App> {
-    let mut apps = discover(favorites);
-    for a in &mut apps {
-        a.icon = load_icon(&a.icon_name);
-    }
-    apps
+pub fn discover(favorites: &str) -> Vec<App> {
+    catalog(favorites, false)
 }
-fn scan(roots: Vec<PathBuf>) -> Vec<App> {
+pub fn discover_with_icons(favorites: &str) -> Vec<App> {
+    catalog(favorites, true)
+}
+/// Match exact desktop identity before trying a *unique* StartupWMClass.
+/// A class or app_id is presentation metadata, never authority to control a window.
+pub fn identify<'a>(apps: &'a [App], raw: &str) -> Option<&'a App> {
+    if raw.is_empty() {
+        return None;
+    }
+    let stem = raw.strip_suffix(".desktop").unwrap_or(raw);
+    apps.iter()
+        .find(|a| a.id.strip_suffix(".desktop") == Some(stem))
+        .or_else(|| {
+            let mut m = apps
+                .iter()
+                .filter(|a| a.startup_wm_class.eq_ignore_ascii_case(raw));
+            let first = m.next()?;
+            m.next().is_none().then_some(first)
+        })
+}
+fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     let mut seen = HashSet::new();
     let mut apps = Vec::new();
     let mut budget = 8192;
@@ -309,6 +434,7 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
         let base = root.join("applications");
         let mut todo = vec![(base.clone(), 0)];
         while let Some((dir, depth)) = todo.pop() {
+            observe(&dir);
             let Ok(rd) = dir.read_dir() else { continue };
             for e in rd.flatten() {
                 if apps.len() >= 2048 {
@@ -324,7 +450,9 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                     todo.push((p, depth + 1));
                     continue;
                 }
-                if !ty.is_file() || p.extension().map_or(true, |s| s != "desktop") {
+                if !(ty.is_file() || (ty.is_symlink() && p.is_file()))
+                    || p.extension().map_or(true, |s| s != "desktop")
+                {
                     continue;
                 }
                 let id = p
@@ -335,13 +463,28 @@ fn scan(roots: Vec<PathBuf>) -> Vec<App> {
                 if !seen.insert(id.clone()) {
                     continue;
                 }
+                if ty.is_symlink() {
+                    observe(&p);
+                }
                 let mut text = String::new();
-                if fs::File::open(&p)
+                if fs::OpenOptions::new()
+                    .read(true)
+                    .custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32)
+                    .open(&p)
+                    .and_then(|f| {
+                        if f.metadata()?.is_file() {
+                            Ok(f)
+                        } else {
+                            Err(std::io::Error::other("not a desktop file"))
+                        }
+                    })
                     .and_then(|f| f.take(65537).read_to_string(&mut text))
                     .is_ok()
                     && text.len() <= 65536
                 {
                     if let Some(mut app) = parse(&text, &p) {
+                        app.search.push(' ');
+                        app.search.push_str(&id.to_lowercase());
                         app.id = id;
                         apps.push(app);
                     }
@@ -357,27 +500,36 @@ impl App {
         &self.entry
     }
     pub fn matches_entry(&self, name: &str) -> bool {
-        self.entry.file_name().and_then(|s| s.to_str()) == Some(name)
+        self.id == name
     }
     pub fn launch(&self) -> std::io::Result<Child> {
-        self.launch_with_uri(None)
+        self.launch_files(&[])
     }
-    /// Only the Files trash widget supplies a URI; never pass typed search input.
+    /// Open the real GIO trash provider.
     pub fn open_trash(&self) -> std::io::Result<Child> {
-        self.launch_with_uri(Some("trash:///"))
+        self.launch_files(&["trash:///"])
     }
-    fn launch_with_uri(&self, uri: Option<&str>) -> std::io::Result<Child> {
-        if !executable(&self.argv[0]) {
+    pub fn launch_files(&self, targets: &[&str]) -> std::io::Result<Child> {
+        if !self.entry.is_file()
+            || (!self.dbus_activatable && !self.argv.first().is_some_and(|a| executable(a)))
+        {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "Desktop entry program unavailable",
             ));
         }
-        let mut cmd = Command::new("/usr/bin/gio");
-        cmd.arg("launch").arg(&self.entry);
-        if let Some(uri) = uri {
-            cmd.arg(uri);
+        if targets.len() > 256
+            || targets
+                .iter()
+                .any(|s| s.is_empty() || s.len() > 8192 || s.contains('\0'))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid desktop launch target",
+            ));
         }
+        let mut cmd = Command::new("/usr/bin/gio");
+        cmd.arg("launch").arg("--").arg(&self.entry).args(targets);
         // Never accidentally launch an X11 client on Winit's *host* display.
         cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");
         if let (Some(runtime), Ok(socket)) =
@@ -456,7 +608,7 @@ mod tests {
             .unwrap();
         }
         fs::write(sys.join("applications/valid.desktop"), entry).unwrap();
-        let apps = scan(vec![user, sys]);
+        let apps = scan(vec![user, sys], |_| {});
         assert_eq!(apps.len(), 1);
         assert!(apps[0].search.contains("notes"));
         assert_eq!(apps[0].argv[1], "--label=Editor");

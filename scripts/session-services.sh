@@ -115,3 +115,13 @@ aurora_start_notifications(){
     done
   ) >>"$1/notifications.log" 2>&1 & notify=$!
 }
+
+# Preserve administrator/session order. Append only documented export roots,
+# not package stores, mount points or arbitrary AppImage download directories.
+aurora_application_exports() {
+  local dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share} d
+  for d in "${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share" /var/lib/flatpak/exports/share /var/lib/snapd/desktop; do
+    if [[ $d = /* && -d $d/applications && :$dirs: != *":$d:"* ]]; then dirs+=":$d"; fi
+  done
+  export XDG_DATA_DIRS="$dirs"
+}

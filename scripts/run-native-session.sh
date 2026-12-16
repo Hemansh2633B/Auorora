@@ -69,6 +69,7 @@ for ((i=0;i<300;i++)); do
   sleep .1
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
+aurora_application_exports
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   source "$here/checkout-controls.sh"

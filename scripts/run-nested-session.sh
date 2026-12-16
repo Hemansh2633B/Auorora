@@ -81,6 +81,7 @@ for ((i=0;i<200;i++)); do
   sleep .05
 done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
+aurora_application_exports
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Launch only now: activated services inherit the *client* socket and runtime,

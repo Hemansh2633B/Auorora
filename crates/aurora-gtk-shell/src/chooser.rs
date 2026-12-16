@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 enum Action {
-    App(gio::AppInfo),
+    App(gio::AppInfo, String),
     Place(PathBuf),
     Task(u64),
     Settings(&'static str),
@@ -80,8 +80,11 @@ pub(super) fn chooser(
     }
     w.set_child(Some(&body));
     let mut entries = vec![];
+    let mut catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
     for (id, title, app) in tasks {
-        let icon = gio::DesktopAppInfo::new(&format!("{app}.desktop")).and_then(|a| a.icon());
+        let icon = aurora_shell_common::apps::identify(&catalog, app)
+            .and_then(|a| gio::DesktopAppInfo::from_filename(a.path()))
+            .and_then(|a| a.icon());
         entries.push((
             format!("{title} · {app}"),
             String::new(),
@@ -133,8 +136,8 @@ pub(super) fn chooser(
         }
         let favorites = &shell.config.shell.favorites;
         let pinned: Vec<_> = favorites.split_whitespace().collect();
-        let mut apps = aurora_shell_common::apps::discover(favorites);
-        apps.sort_by_key(|a| {
+
+        catalog.sort_by_key(|a| {
             (
                 pinned
                     .iter()
@@ -148,7 +151,7 @@ pub(super) fn chooser(
                     .unwrap_or(usize::MAX),
             )
         });
-        for entry in apps {
+        for entry in catalog {
             let Some(app) = gio::DesktopAppInfo::from_filename(entry.path())
                 .map(|a| a.upcast::<gio::AppInfo>())
             else {
@@ -164,7 +167,7 @@ pub(super) fn chooser(
                 app.display_name().to_string(),
                 detail,
                 app.icon(),
-                Action::App(app),
+                Action::App(app, entry.search),
             ));
         }
     }
@@ -221,14 +224,14 @@ pub(super) fn chooser(
                         (switch || text.starts_with('@'))
                             && format!("{name} {detail}").to_lowercase().contains(&query)
                     }
-                    Action::App(_) => {
+                    Action::App(_, index) => {
                         !switch
                             && calc.is_none()
                             && section.is_none()
                             && desktop.is_none()
                             && place.is_none()
                             && !text.starts_with('@')
-                            && format!("{name} {detail}").to_lowercase().contains(&query)
+                            && index.contains(&query)
                     }
                 };
                 if !include {
@@ -277,7 +280,7 @@ pub(super) fn chooser(
                         );
                     }
                 }
-                if let Action::App(app) = action {
+                if let Action::App(app, _) = action {
                     if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
                         app_menu(&item, desktop, peer.clone());
                     }
@@ -332,7 +335,7 @@ pub(super) fn chooser(
                 }
             }
             Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
-            Some(Action::App(a)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
+            Some(Action::App(a, _)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
                 Ok(()) => {
                     if let Some(id) = a.id().filter(|_| shell.config.privacy.remember_launches) {
                         let mut recent = shell.recent.borrow_mut();
