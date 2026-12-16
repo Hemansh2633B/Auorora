@@ -148,6 +148,23 @@ def scenario(stack, restart):
             assert qt.wait(timeout=5)==0 and b'Qt received close' in trace.read_bytes()
             samples.append(interaction.pss(aurora.pid))
         interaction.record(f'Qt widget launch/close compositor PSS KiB {samples}')
+    if not restart and os.getenv('AURORA_ACTIVATION_PROBE'):
+        env = dict(client, AURORA_ACTIVATION_FILE=str(work/'gesture-token'))
+        dest, dest_log = start(stack, 'activation-dest', [work/'pattern'], env)
+        until('activation destination mapped', lambda: b'frame\n' in dest_log.read_bytes(), dest)
+        src, src_log = start(stack, 'activation-source', [work/'pattern'], env)
+        until('activation origin has input', lambda: b'keyboard enter' in src_log.read_bytes(), src)
+        src.stdin.write(b'T'); src.stdin.flush()
+        until('token probe ready', lambda: b'armed activation' in src_log.read_bytes(), src)
+        sp.run(['xdotool','key','a'],check=True,timeout=4)
+        until('token delivered from real input', lambda: b'gesture token delivered' in src_log.read_bytes(), src)
+        before=dest_log.stat().st_size
+        dest.stdin.write(b'B'); dest.stdin.flush()
+        until('transferred token focused destination', lambda: b'keyboard enter' in dest_log.read_bytes()[before:], dest)
+        sp.run(['xdotool','key','b'],check=True,timeout=4)
+        until('destination receives input', lambda: b'key 48 1' in dest_log.read_bytes()[before:], dest)
+        for p in (src,dest):
+            p.stdin.write(b'q'); p.stdin.flush(); assert p.wait(timeout=5)==0
     if not restart and os.getenv('AURORA_TEST_KDE'):
         # A distribution KF application, not another toolkit demo. No X11
         # fallback or host bus. Exercise a real map and compositor-initiated close.

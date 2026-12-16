@@ -1,3 +1,4 @@
+mod activation;
 mod display_settings;
 mod interaction;
 mod layers;
@@ -107,6 +108,10 @@ pub struct AppState {
     pub display_handle: DisplayHandle,
     pub(crate) displays: display_settings::Displays,
     pub compositor_state: CompositorState,
+    xdg_activation: smithay::wayland::xdg_activation::XdgActivationState,
+    activation_serial: Option<Serial>,
+    activation_origin: Option<aurora_core::workspace::WorkspaceId>,
+    activation_count: u64,
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
     pub output_manager_state: OutputManagerState,
@@ -333,6 +338,7 @@ impl AppState {
             self.active_workspace()
         );
         let _ = write!(info, " protocol=2 compositor={} host_focused={} active_output={} gtk_peer={} panel_keyboard={} chooser_output={}", env!("CARGO_PKG_VERSION"),self.host_focused,self.topology.active.map_or(0,|id|id.0),self.visual_switcher,self.panel_keyboard.map_or(0,|id|id.0),self.launcher.map_or(0,|id|id.0));
+        let _ = write!(info, " xdg_activations={}", self.activation_count);
         let focused = self.keyboard.current_focus().and_then(|s| self.id_for(&s));
         let _ = write!(info, " client_keyboard={}", focused.is_some());
         for (id, m) in self.topology.iter().take(8) {
@@ -422,6 +428,12 @@ impl AppState {
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            xdg_activation: smithay::wayland::xdg_activation::XdgActivationState::new::<Self>(
+                &display_handle,
+            ),
+            activation_serial: None,
+            activation_origin: None,
+            activation_count: 0,
             shortcut_inhibit: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
             foreign: smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&display_handle),
             _viewporter: smithay::wayland::viewporter::ViewporterState::new::<Self>(
@@ -553,6 +565,9 @@ impl AppState {
         }
         let serial = SERIAL_COUNTER.next_serial();
         let pressed = key_state == KeyState::Pressed;
+        if pressed {
+            self.revoke_activations();
+        }
         let action = keyboard.input(
             self,
             keycode,
@@ -657,6 +672,9 @@ impl AppState {
         }
     }
     pub fn seat_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        if state == ButtonState::Pressed {
+            self.revoke_activations();
+        }
         if state == ButtonState::Pressed && self.outside_popup_chain() {
             self.cancel_popup_grab();
             return; // consume the dismissing click and its unmatched release
@@ -936,6 +954,7 @@ impl AppState {
         if self.host_focused == focused {
             return;
         }
+        self.revoke_activations();
         self.host_focused = focused;
         if self.native {
             self.hotkeys = if focused {
@@ -1009,6 +1028,7 @@ impl AppState {
             m.output.cleanup();
         }
         self.popup_maintenance();
+        self.expire_activations();
     }
 }
 

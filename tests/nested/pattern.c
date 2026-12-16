@@ -23,6 +23,9 @@ static int defer_ack;
 static struct xdg_surface *root_xdg;
 static struct xdg_toplevel *top;
 static struct wl_seat *input_seat;
+#ifdef AURORA_ACTIVATION_PROBE
+#include "activation-probe.h"
+#endif
 static uint32_t press_serial;
 static int request_drag, follow_size, width_hint, height_hint;
 static void paint(struct wl_surface *, int, int, uint32_t);
@@ -38,6 +41,9 @@ static void enter_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl
 static void leave_key(void *d, struct wl_keyboard *k, uint32_t serial, struct wl_surface *s) { puts("keyboard leave"); }
 static void key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t ms, uint32_t code, uint32_t state) {
     assert(serial);
+#ifdef AURORA_ACTIVATION_PROBE
+    if(state && arm_activation){arm_activation=0;issue(serial);}
+#endif
     printf("key %u %u\n", code, state);
 }
 static void mods(void *d, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t group) {}
@@ -76,6 +82,9 @@ static const struct wl_seat_listener seat_listener = {.capabilities=caps};
 
 #include "outputs.h"
 static void global(void *d, struct wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
+#ifdef AURORA_ACTIVATION_PROBE
+    if(!strcmp(iface,"xdg_activation_v1")) activation=wl_registry_bind(r,name,&xdg_activation_v1_interface,1);
+#endif
     if (!strcmp(iface, "wl_compositor")) compositor = wl_registry_bind(r, name, &wl_compositor_interface, 1);
     if (!strcmp(iface, "wl_seat")) {
         struct wl_seat *seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
@@ -183,6 +192,10 @@ int main(void) {
         if (!fds[1].revents) continue;
         char cmd;
         if (read(STDIN_FILENO, &cmd, 1) != 1) break;
+#ifdef AURORA_ACTIVATION_PROBE
+        if(cmd=='T'){assert(activation);arm_activation=1;puts("armed activation");}
+        if(cmd=='B'){assert(activation);redeem();}
+#endif
         if (cmd == 'A') {defer_ack=1;puts("deferring ack");}
         if (cmd == 'Z' && deferred_serial) {xdg_surface_ack_configure(root_xdg,deferred_serial);defer_ack=0;deferred_serial=0;}
         if (cmd == 'L' || cmd == 'l') {xdg_toplevel_set_min_size(top,cmd=='L'?900:0,0);wl_surface_commit(surface);}

@@ -419,7 +419,15 @@ pub(super) fn chooser(
                     let note = note.clone();
                     let weak = Rc::downgrade(&shell);
                     glib::spawn_future_local(async move {
-                        match aurora_shell_common::launch::open(&id, &[]).await {
+                        let context = gdk::Display::default()
+                            .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
+                        match aurora_shell_common::launch::open_with_context(
+                            &id,
+                            &[],
+                            context.as_ref(),
+                        )
+                        .await
+                        {
                             Ok(()) => {
                                 if let Some(s) = weak.upgrade() {
                                     if s.config.privacy.remember_launches {

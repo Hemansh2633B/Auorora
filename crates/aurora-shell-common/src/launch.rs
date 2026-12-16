@@ -21,6 +21,13 @@ pub fn handlers(mime: &str) -> Vec<gio::AppInfo> {
         .collect()
 }
 pub async fn open(id: &str, files: &[gio::File]) -> Result<(), String> {
+    open_with_context(id, files, None).await
+}
+pub async fn open_with_context(
+    id: &str,
+    files: &[gio::File],
+    context: Option<&gio::AppLaunchContext>,
+) -> Result<(), String> {
     if files.len() > 256 {
         return Err("Too many launch targets".into());
     }
@@ -29,7 +36,7 @@ pub async fn open(id: &str, files: &[gio::File]) -> Result<(), String> {
     let refs = uris.iter().map(|u| u.as_str()).collect::<Vec<_>>();
     glib::future_with_timeout(
         std::time::Duration::from_secs(15),
-        app.launch_uris_future(&refs, None::<&gio::AppLaunchContext>),
+        app.launch_uris_future(&refs, context),
     )
     .await
     .map_err(|_| "Application activation timed out")?

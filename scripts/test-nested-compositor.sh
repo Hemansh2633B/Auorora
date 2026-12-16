@@ -15,7 +15,11 @@ trap cleanup EXIT
 xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/stable/xdg-shell/xdg-shell.xml"
 wayland-scanner client-header "$xml" "$work/xdg-shell.h"
 wayland-scanner private-code "$xml" "$work/protocol.c"
-cc -Wall -I"$work" tests/nested/pattern.c "$work/protocol.c" -o "$work/pattern" $(pkg-config --cflags --libs wayland-client)
+activation_xml="$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/xdg-activation/xdg-activation-v1.xml"
+wayland-scanner client-header "$activation_xml" "$work/activation.h"
+wayland-scanner private-code "$activation_xml" "$work/activation.c"
+export AURORA_ACTIVATION_PROBE=1
+cc -Wall -DAURORA_ACTIVATION_PROBE -I"$work" tests/nested/pattern.c "$work/protocol.c" "$work/activation.c" -o "$work/pattern" $(pkg-config --cflags --libs wayland-client)
 layer_xml=tests/nested/protocol/wlr-layer-shell-unstable-v1.xml
 wayland-scanner client-header "$layer_xml" "$work/layer.h"
 wayland-scanner private-code "$layer_xml" "$work/layer.c"
