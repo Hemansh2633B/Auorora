@@ -229,7 +229,8 @@ pub(super) fn chooser(
                 let previous = key == gdk::Key::Up
                     || key == gdk::Key::ISO_Left_Tab
                     || mods.contains(gdk::ModifierType::SHIFT_MASK);
-                if count > 0 {
+                let n = rows.observe_children().n_items() as i32;
+                if n > 0 {
                     if let Some(row) =
                         rows.row_at_index((index + if previous { -1 } else { 1 }).rem_euclid(n))
                     {
