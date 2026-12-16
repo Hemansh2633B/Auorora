@@ -364,19 +364,6 @@ def run(stack, work, binary, runtime, start, until, quiet):
     )
     # Unlike the directly launched shell above, the public entry point picks
     # real artwork. Observe the artwork on both outputs, not the fixture RGB.
-    def session_art():
-        frame = ImageGrab.grab().convert("RGB")
-        if not has_panels(frame):
-            return None
-        # Same relative patch on two equal-sized outputs, outside panel/cursor.
-        left = frame.crop((64, 300, 320, 500))
-        right = frame.crop((704, 300, 960, 500))
-        if left.getbbox() and left.getcolors(1) is None and left.tobytes() == right.tobytes():
-            return left.tobytes()
-        return None
-
-    chosen_art = until("session wallpaper on both outputs", session_art, session)
-
     def session_shell():
         children = (
             Path(f"/proc/{session.pid}/task/{session.pid}/children").read_text().split()
@@ -386,6 +373,37 @@ def run(stack, work, binary, runtime, start, until, quiet):
             if comm.exists() and comm.read_text().strip() == "aurora-shell":
                 return int(child)
         return None
+
+    # Keep the pointer off the wallpaper; compare both complete interiors, not
+    # a single patch which can legitimately be all black in bundled artwork.
+    until("session has separate shell child", session_shell, session)
+    mouse("mousemove", 1270, 12)
+    observation = {}
+
+    def session_art():
+        frame = ImageGrab.grab().convert("RGB")
+        left = frame.crop((24, 70, 616, 788))
+        right = frame.crop((664, 70, 1256, 788))
+        pixels = left.tobytes()
+        observation.update(panels=has_panels(frame), nonuniform=left.getcolors(1) is None,
+                           same=pixels == right.tobytes(), panel_samples=[frame.getpixel((x,4)) for x in (3,643)])
+        if observation["panels"] and observation["nonuniform"] and observation["same"]:
+            return pixels
+        return None
+
+    try:
+        chosen_art = until("session wallpaper on both outputs", session_art, session)
+    except TimeoutError as error:
+        # Only expose the public, repo-owned image basename from this fixture.
+        child_pid = session_shell()
+        chosen = 'unknown'
+        if child_pid:
+            for item in Path(f"/proc/{child_pid}/environ").read_bytes().split(b"\0"):
+                if item.startswith(b"AURORA_WALLPAPER="):
+                    image = Path(os.fsdecode(item.partition(b"=")[2]))
+                    if image.resolve().parent == Path('wallpapers').resolve():
+                        chosen = image.name
+        raise AssertionError(f"session artwork {chosen}: {observation}") from error
 
     child = until("session has separate shell child", session_shell, session)
     os.kill(child, signal.SIGTERM)
