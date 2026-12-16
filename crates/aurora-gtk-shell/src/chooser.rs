@@ -716,6 +716,9 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
                         (from + 1) % n
                     };
                     rows.select_row(Some(&visible[index]));
+                    // Keyboard navigation must move accessible focus as well
+                    // as selection. Otherwise Home leaves AT in the search entry.
+                    visible[index].grab_focus();
                 }
             }
             gdk::Key::Return | gdk::Key::KP_Enter => {
