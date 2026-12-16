@@ -1,7 +1,7 @@
 %bcond_without native
-%global upstream 0.5.0-dev.1
+%global upstream 0.8.0-dev.1
 Name:           aurora-desktop
-Version:        0.5.0~dev.1
+Version:        0.8.0~dev.1
 Release:        1%{?dist}
 Summary:        Aurora Wayland compositor and desktop shell (experimental)
 License:        GPL-3.0-only
@@ -84,6 +84,7 @@ directory = "vendor"
 CFG
 
 %build
+%{?aurora_revision:export AURORA_BUILD_REVISION=%{aurora_revision}}
 %if %{with native}
 cargo build --offline --locked --workspace --release
 %else

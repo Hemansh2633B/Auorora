@@ -26,3 +26,28 @@ In addition to steps 1–8, explicitly test a failed configuration with a recove
 To add operator results without re-probing a different machine, write a small JSON object with `checks` (test name → outcome), optional `visible_dimensions` (observed enabled connector → `[width,height]`) and optional `seat_provider` (`logind`, `seatd`, `builtin`, `unknown`). Run `python3 scripts/native-report.py --annotate report.json observations.json > reviewed.json`. The result preserves automatic checks and separates manual observations; it rejects arbitrary text, unknown connectors and attempts to override automatic startup/shutdown. Never infer visible dimensions from the requested mode. Leave unobserved fields empty.
 
 The [0.5 qualification ledger](QUALIFICATION_0.5.md) distinguishes submissions to a Winit host, model-tested flip/restore policy, and physical outcomes. All physical 0.5 rows remain NOT RUN; never use an Xvfb image as the “after resume” observation.
+
+## 0.8 operator worksheet (separate run per shell)
+
+Use a disposable active local VT with another recovery login. Install the exact candidate RPMs, check out their source revision for the harness, then:
+
+```sh
+scripts/test-native-session.sh --inventory-json > inventory.json
+AURORA_GTK_SHELL=0 scripts/test-native-session.sh --installed --take-seat /absolute/path/to/test.toml
+AURORA_GTK_SHELL=1 scripts/test-native-session.sh --installed --take-seat /absolute/path/to/test.toml
+python3 scripts/native-report.py --annotate /private/evidence/report.json observations.json > reviewed.json
+```
+
+`--installed` checks the package owner and embedded build revision before starting `/usr/bin/aurora-native-session`; no Cargo fallback. The inventory and annotation tools run outside the installed session. The default source harness can gather optional five-second PSS/CPU/FD samples; missing samples in installed mode are **NOT AVAILABLE**, not zeros. Preserve the raw directory privately; do not share private contents, EDID serials or keyboard events. Use only `PASS`, `FAIL`, `NOT RUN`, `NOT AVAILABLE` per scenario.
+
+| Scenario | Required observation (not just successful command) | Agent physical result |
+|---|---|---|
+| 1/2 monitors; mixed resolution/refresh/scale/transform | independent visible mode and orientation on each monitor, panels, pointer crossing and window focus | NOT RUN |
+| Reorder, move primary, disable/re-enable; Keep and timed rollback | verify every head, workspace, focus and exclusive area; no stale panel on the old instance | NOT RUN |
+| Invalid mode; editor death while previewing; hot-unplug during restore | original layout stays visible on rejection; distinguish restored surviving heads from unavailable heads | NOT RUN |
+| Remove focused output, remove all, reconnect in reverse order | no crash/reused global, existing apps survive, layers migrate/recreate and input reaches them | NOT RUN |
+| Keyboard, pointer and touchpad turnover during modifier/drag/popup | repeat press/unplug/release cycles, verify no synthetic drop or stuck grab | NOT RUN |
+| VT switch and actual suspend (separate tests) | no inactive input/flips; verify first fresh scene and typed input after each return | NOT RUN |
+| GTK and SCTK restart; top/bottom panel keyboard and contrast | two independent visible panels, workspace reserved area, correct focus after restart, unrelated apps survive | NOT RUN |
+| Orca with enlarged text | announcements and actual keyboard traversal per [worksheet](SHELL_ACCESSIBILITY_TESTING.md) | NOT RUN |
+| Repeated shutdown / start | no owned child/socket/FD accumulation; prior VT usable | NOT RUN |

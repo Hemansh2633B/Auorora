@@ -120,8 +120,6 @@ def run(bin_dir, out, env, supervisor, wait, named, sample, descendants, key, st
             return {k for k in after if k[0] in required}
 
         initial = record("open")
-        key("Super_L+Shift_L+o")
-
         def panel_count():
             import pyatspi
 
@@ -134,10 +132,19 @@ def run(bin_dir, out, env, supervisor, wait, named, sample, descendants, key, st
                 and w.getState().contains(pyatspi.STATE_SHOWING)
             )
 
-        wait(lambda: panel_count() == 1, "one surviving panel during census")
-        key("Super_L+Shift_L+o")
-        wait(lambda: panel_count() == 2, "both panels after reconnect")
-        assert record("reconnected") == initial
+        cycles = []
+        for cycle in range(3):
+            started = time.monotonic()
+            key("Super_L+Shift_L+o")
+            wait(lambda: panel_count() == 1, "one surviving panel during census")
+            one = time.monotonic()
+            key("Super_L+Shift_L+o")
+            wait(lambda: panel_count() == 2, "both panels after reconnect")
+            two = time.monotonic()
+            stage = "reconnected" if cycle == 2 else f"reconnected-{cycle+1}"
+            assert record(stage) == initial
+            cycles.append(dict(disconnect_ms=round((one-started)*1000,2), reconnect_ms=round((two-one)*1000,2), stage=stage))
+        (out / "nested-hotplug.json").write_text(json.dumps(cycles,indent=2))
         (shell,) = [k for k in initial if k[0] == "aurora-gtk-shell"]
         os.kill(shell[1], signal.SIGTERM)
         wait(

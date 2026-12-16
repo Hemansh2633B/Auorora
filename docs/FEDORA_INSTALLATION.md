@@ -61,3 +61,7 @@ A typical Fedora login uses systemd-logind. Use a local, active graphical-capabl
 Successful Fedora workflow runs publish the **unsigned experimental binary RPM** as `experimental-fedora-rpm` for seven days. Check the exact commit/run before trying it. This is not a signed Fedora repository or a hardware-support certification.
 
 0.3.1 development upgrade evidence: [Fedora 44 CI on `5dd2c71`](https://github.com/Hemansh2633B/Auorora/actions/runs/48824366223) built the predecessor at `7f6cd9a` and the candidate from source, installed core + config then upgraded and added the optional subpackages. Removing optional packages left the compositor installed; uninstall preserved the synthetic profile digest. No display-manager session entry was activated. This is a package transaction, not a running-session upgrade or physical Fedora login test.
+
+## 0.8 development upgrade gate
+
+The Fedora 44 workflow builds the locked vendor archive and candidate RPMs once. `base-install`, `upgrade`, and `installed` consume that run's RPM artifact, not a rebuild in the test root. `upgrade` builds the previous **merged** 0.5 revision `b4991fb`, installs its base and applications, verifies the old installed RPM version, upgrades to `0.8.0~dev.1` and checks the new version and user config/data checksums before and after removal. The base-only transaction runs separately from the upgrade build dependencies. Replaying another revision's RPMs is diagnostic, not candidate qualification. No login-manager entry is enabled.

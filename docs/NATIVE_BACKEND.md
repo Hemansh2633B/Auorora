@@ -1,5 +1,8 @@
 # Native backend (experimental)
 
+**0.8 development:** for the current scanout owner and editor see [architecture](ARCHITECTURE_0.8.md) and [card lifetimes](KMS_CARD_OWNER_DESIGN.md). Descriptions below of `GbmBufferedSurface`, per-head queues, greedy routing or native batch rejection describe the earlier backend, not 0.8.
+
+
 **Validation boundary:** the native binary is built in CI. The nested client/pixel suite is not a KMS test. There are no validated physical configurations yet. Use [the hardware checklist](HARDWARE_VALIDATION.md) before enabling a login-manager session.
 
 | Boundary | Winit | DRM |

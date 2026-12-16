@@ -1,5 +1,9 @@
 # Aurora
 
+## 0.8 development (experimental)
+
+[Architecture](docs/ARCHITECTURE_0.8.md) · [transactional display configuration](docs/MULTI_OUTPUT_TRANSACTIONS.md) · [qualification](docs/QUALIFICATION_0.8.md) · [known limitations](docs/KNOWN_LIMITATIONS.md). The native backend uses one atomic KMS card owner. It is not physically qualified. The Fedora login entry remains staged and GTK shell selection remains opt-in.
+
 ## 0.5 development
 
 The [0.5 development preview](docs/GTK4_SHELL.md) stages a GTK4 interactive shell behind `AURORA_GTK_SHELL=1`. See the [virtual display transaction and native limitations](docs/MULTI_OUTPUT_TRANSACTIONS.md) before testing outputs.

@@ -27,6 +27,7 @@ jobs:
       - run: dnf install -y git
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - name: Install Fedora build tools and native headers
         run: |
@@ -58,7 +59,7 @@ jobs:
             /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
           if-no-files-found: error
           retention-days: 7
-  upgrade:
+  base-install:
     needs: rpm
     runs-on: ubuntu-24.04
     container:
@@ -67,19 +68,15 @@ jobs:
     steps:
       - run: dnf install -y git
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
       - name: Collect this run's candidate payload
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
-      - uses: actions/checkout@v4
-        with:
-          ref: abde154e54942ac993c9fafd8228932660480b54
-          path: .previous
-      - name: Previous release build requirements
-        run: bash .github/scripts/fedora-build-deps.sh
-      - name: Base-only transaction, previous RPM upgrade, runtime audit and removal
+      - name: Clean base payload, independent app installs and removals
         shell: bash
         run: |
           trap 'echo "::error::Installed transaction failed at shell line $LINENO: $BASH_COMMAND"' ERR
@@ -97,6 +94,33 @@ jobs:
             dnf remove -y "aurora-desktop-$app"
             test ! -e "/usr/bin/aurora-$app"
           done
+  upgrade:
+    needs: rpm
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:44
+      options: --security-opt seccomp=unconfined
+    steps:
+      - run: dnf install -y git
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: experimental-fedora-rpm
+          path: /tmp/download
+      - name: Collect this run's candidate payload
+        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - uses: actions/checkout@v4
+        with:
+          ref: b4991fbfb4603da05b7733652300cd0f1e0be3b3
+          path: .previous
+      - name: Previous release build requirements
+        run: bash .github/scripts/fedora-build-deps.sh
+      - name: Upgrade the merged 0.5 desktop and verify optional removals
+        shell: bash
+        run: |
+          trap 'echo "::error::Upgrade transaction failed at line $LINENO: $BASH_COMMAND"' ERR
           # Build the actual merged development predecessor, not a renamed current RPM.
           old=/tmp/aurora-previous
           git config --global --add safe.directory "$GITHUB_WORKSPACE/.previous"
@@ -107,7 +131,14 @@ jobs:
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.5.0~dev.1'
+          export XDG_DATA_HOME=$(mktemp -d)
+          mkdir -p "$XDG_DATA_HOME/aurora"
+          printf 'installed upgrade fixture\n' > "$XDG_DATA_HOME/aurora/example.txt"
+          sha256sum "$XDG_DATA_HOME/aurora/example.txt" >>/tmp/profile.sha256
           dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.8.0~dev.1'
+          sha256sum --check /tmp/profile.sha256
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
           if ! python3 tests/services/installed-payload.py aurora-desktop aurora-desktop-config aurora-desktop-xwayland aurora-desktop-portal aurora-desktop-notifications aurora-desktop-settings aurora-desktop-files aurora-desktop-terminal aurora-desktop-system-monitor >/tmp/payload.log 2>&1; then
@@ -137,6 +168,8 @@ jobs:
     steps:
       - run: dnf install -y git
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: experimental-fedora-rpm
@@ -146,9 +179,14 @@ jobs:
       - name: Collect this run's candidate payload
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
+        env:
+          EXPECTED_REVISION: ${{ !inputs.replay_run && (github.event.pull_request.head.sha || github.sha) || '' }}
         shell: bash
         run: |
           dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
+          if [[ -n $EXPECTED_REVISION ]]; then
+            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.8.0-dev.1 build $EXPECTED_REVISION"
+          fi
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
           install -m644 tests/services/{installed-preview,installed-app-actions,session-actions,history-runtime,portal-client}.py /tmp/

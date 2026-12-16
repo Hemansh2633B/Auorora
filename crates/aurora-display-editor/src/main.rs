@@ -128,12 +128,11 @@ fn restore_rows(live: &[Output], primary: &str, body: &str) -> Result<Vec<Output
     Ok(rows)
 }
 struct Editor {
-    generation: Cell<u64>,
     native: Cell<bool>,
+    generation: Cell<u64>,
     primary: gtk::ComboBoxText,
     stage: gtk::Button,
     load: gtk::Button,
-    legacy: gtk::Button,
     pending_record: RefCell<Option<String>>,
     peer: UnixDatagram,
     done: glib::MainLoop,
@@ -164,7 +163,6 @@ impl Editor {
         self.awaiting_preview.set(false);
         self.stage.set_sensitive(sequence.is_none());
         self.load.set_sensitive(sequence.is_none());
-        self.legacy.set_sensitive(sequence.is_none());
         self.preview
             .set_sensitive(sequence.is_none() && self.name.active().is_some());
         self.keep.set_sensitive(false);
@@ -223,7 +221,7 @@ impl Editor {
         )
     }
     fn load_layout(&self) -> Result<(), String> {
-        let record = kept::read().map_err(|e| e.to_string())?;
+        let record = kept::read(self.native.get()).map_err(|e| e.to_string())?;
         let (primary, body) = record.split_once('\n').ok_or("missing layout")?;
         let rows = restore_rows(&self.outputs.borrow(), primary, body)?;
         self.primary.set_active(
@@ -240,25 +238,16 @@ impl Editor {
     fn begin_submission(&self) {
         self.awaiting_preview.set(true);
         self.preview.set_sensitive(false);
-        self.legacy.set_sensitive(false);
     }
-    fn apply(&self, single: bool) {
+    fn apply(&self) {
         if self.awaiting_preview.get() || self.sequence.get().is_some() || self.stage().is_none() {
             return;
         }
         let outputs = self.outputs.borrow();
         self.pending_record.take();
-        if self.native.get() && (outputs.len() == 1 || single) {
-            let Some(row) = self.name.active().and_then(|i| outputs.get(i as usize)) else {
-                return;
-            };
-            self.begin_submission();
-            self.send(&format!("try {}", Self::row(row)));
-            return;
-        }
         if let Some(primary) = self.primary.active_text() {
             let lines = outputs.iter().map(Self::row).collect::<Vec<_>>().join("\n");
-            if !self.native.get() {
+            {
                 self.pending_record
                     .replace(Some(format!("{primary}\n{lines}")));
             }
@@ -279,10 +268,8 @@ impl Editor {
             ))
         });
         if let Some((generation, primary, (native, rows))) = inventory {
-            self.generation.set(generation);
             self.native.set(native);
-            self.load.set_visible(!native);
-            self.legacy.set_visible(native && rows.len() > 1);
+            self.generation.set(generation);
             self.primary.remove_all();
             for r in &rows {
                 self.primary.append_text(&r.name)
@@ -346,7 +333,7 @@ impl Editor {
             self.cancel_timer();
             if text == "kept" {
                 if let Some(body) = self.pending_record.take() {
-                    if let Err(e) = kept::save(&body) {
+                    if let Err(e) = kept::save(self.native.get(), &body) {
                         self.pending(None);
                         self.note
                             .set_text(&format!("Kept for this session; could not save: {e}"));
@@ -403,7 +390,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         primary: gtk::ComboBoxText::new(),
         stage: gtk::Button::with_label("Stage connector"),
         load: gtk::Button::with_label("Load kept layout"),
-        legacy: gtk::Button::with_label("Preview just this connector"),
         pending_record: RefCell::default(),
         generation: Cell::default(),
         native: Cell::default(),
@@ -446,7 +432,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let extra = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     extra.append(&ui.load);
-    extra.append(&ui.legacy);
     grid.attach(&extra, 0, 10, 2, 1);
     grid.attach(&ui.on, 1, 7, 1, 1);
     ui.note.set_wrap(true);
@@ -478,15 +463,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let weak = Rc::downgrade(&ui);
-    ui.legacy.connect_clicked(move |_| {
-        if let Some(ui) = weak.upgrade() {
-            ui.apply(true)
-        }
-    });
-    let weak = Rc::downgrade(&ui);
     ui.preview.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
-            ui.apply(false)
+            ui.apply()
         }
     });
     for (b, verb) in [(&ui.keep, "keep"), (&ui.revert, "revert")] {

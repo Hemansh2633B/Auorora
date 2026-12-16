@@ -6,15 +6,20 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
 };
-fn path() -> PathBuf {
+fn path(native: bool) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| glib::home_dir().join(".local/state"))
-        .join("aurora/display/winit-layout-v1")
+        .join("aurora/display")
+        .join(if native {
+            "drm-layout-v1"
+        } else {
+            "winit-layout-v1"
+        })
 }
-pub fn save(text: &str) -> Result<(), Box<dyn std::error::Error>> {
-    let path = path();
+pub fn save(native: bool, text: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let path = path(native);
     let dir = path.parent().unwrap();
     fs::DirBuilder::new()
         .mode(0o700)
@@ -29,8 +34,8 @@ pub fn save(text: &str) -> Result<(), Box<dyn std::error::Error>> {
     )?;
     Ok(())
 }
-pub fn read() -> io::Result<String> {
-    let path = path();
+pub fn read(native: bool) -> io::Result<String> {
+    let path = path(native);
     if !fs::symlink_metadata(&path)?.is_file() {
         return Err(io::Error::other("not a regular layout file"));
     }

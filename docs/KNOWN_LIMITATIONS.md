@@ -1,0 +1,7 @@
+# 0.8 development limitations
+
+* Atomic KMS, one selected card, GLES composition, primary plane, XRGB8888 linear buffers. A bounded search or driver can reject a feasible but unsupported combination. Legacy KMS, multi-GPU, direct scanout, HDR, VRR and arbitrary modifier negotiation are not offered. Connector names are card-local. Only integer scales and advertised modes are accepted.
+* Atomic acceptance isn't proof of visible content. Events, rendered pixels, hardware interaction and human observations have different oracles. Driver hangs inside synchronous EGL/KMS calls cannot always be interrupted by a calloop deadline. Release of a revoked file's kernel references or restoration of the controlling tty is not verified by userspace unit tests.
+* Restoring a disappeared connector is impossible. Verify surviving scanouts; log missing targets. A failed restore can stop the session. Keep another VT available for physical testing.
+* A monotonic/boottime discontinuity is a recovery trigger, not a portable system sleep protocol. No known-good GPU/monitor/suspend or manual Orca result for this candidate. See [qualification](QUALIFICATION_0.8.md).
+* GTK remains an opt-in external shell; SCTK remains available. No new installed Python dependency or display-manager enablement. Nested preview screenshots are not native captures. Compare only matched workloads; no vendor, energy or battery-life claims.

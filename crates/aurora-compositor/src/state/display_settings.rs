@@ -69,6 +69,7 @@ struct Preview {
     was_custom: bool,
     virtual_before: Option<Vec<aurora_core::output::HeadLayout>>,
     old_primary: String,
+    primary: String,
     before: Vec<Connector>,
     prior_scanout: Vec<Connector>,
     scale: u8,
@@ -89,6 +90,7 @@ impl Drop for Editor {
 pub(crate) struct Displays {
     pub modes: BTreeMap<String, Vec<Mode>>,
     pub recreate: bool,
+    pub atomic_ready: bool,
     pub restoring: Option<Vec<Connector>>,
     preview: Option<Preview>,
     editor: Option<Editor>,
@@ -107,6 +109,22 @@ impl Displays {
     pub fn invalidate(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.listed = None;
+    }
+    #[cfg(feature = "native")]
+    pub fn previewing(&self) -> bool {
+        self.preview.is_some()
+    }
+    #[cfg(feature = "native")]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    #[cfg(feature = "native")]
+    pub fn atomic_proposal(&self) -> Option<Vec<Connector>> {
+        self.restoring.clone().or_else(|| {
+            self.preview
+                .as_ref()
+                .map(|p| p.targets.iter().map(Target::policy).collect())
+        })
     }
     #[cfg(feature = "native")]
     pub fn changing_scanout(&self) -> bool {
@@ -274,6 +292,10 @@ impl AppState {
                     );
                 }
                 if p.presented && self.host_focused {
+                    if self.native {
+                        self.config.native.outputs = p.targets.iter().map(Target::policy).collect();
+                        self.config.outputs.primary_output = p.primary.clone();
+                    }
                     self.displays.preview = None;
                     return Some("kept".into());
                 }
@@ -293,6 +315,9 @@ impl AppState {
         let sequence = self.displays.sequence.checked_add(1)?;
         if cmd.starts_with("batch ") {
             return self.batch(cmd, sequence, started);
+        }
+        if self.native {
+            return Some("unsupported: send complete native layout".into());
         }
         // V1 scale previews cannot describe an already-custom virtual layout.
         if self.displays.custom_canvas {
@@ -327,6 +352,7 @@ impl AppState {
             was_custom: self.displays.custom_canvas,
             virtual_before: None,
             old_primary: self.config.outputs.primary_output.clone(),
+            primary: self.config.outputs.primary_output.clone(),
             targets: vec![target.clone()],
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
@@ -337,61 +363,27 @@ impl AppState {
             expected,
             presented: false,
         };
-        if self.native {
-            if !self
-                .displays
-                .modes
-                .get(name)?
-                .iter()
-                .any(|m| m.size.w == w && m.size.h == h && m.refresh == r)
-            {
-                return None;
-            }
-            let mut native = self.config.native.clone();
-            native.outputs.retain(|p| p.name != name);
-            native.outputs.push(target.policy());
-            native.validate().ok()?;
-            if enabled {
-                let (w, h) = if matches!(transform, Orientation::Left | Orientation::Right) {
-                    (h, w)
-                } else {
-                    (w, h)
-                };
-                let bounds = Rect {
-                    x,
-                    y,
-                    width: (w as u32).div_ceil(scale.into()),
-                    height: (h as u32).div_ceil(scale.into()),
-                };
-                self.topology
-                    .place(active.map(|v| v.0), bounds, scale, true)
-                    .ok()?;
-            }
-            self.config.native.outputs = native.outputs;
-            self.displays.recreate = true;
-        } else {
-            let (id, m) = active?;
-            let current = self.monitors[&id].output.current_mode()?;
-            if !enabled
-                || x != m.bounds.x
-                || y != m.bounds.y
-                || transform != m.orientation
-                || current.size.w != w
-                || current.size.h != h
-                || current.refresh != r
-            {
-                return None;
-            }
-            if name == self.config.outputs.primary_name {
-                if self.config.outputs.secondary_scale.is_none() {
-                    self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
-                }
-                self.config.outputs.scale = scale;
-            } else {
-                self.config.outputs.secondary_scale = Some(scale);
-            }
-            self.resize_output(self.canvas);
+        let (id, m) = active?;
+        let current = self.monitors[&id].output.current_mode()?;
+        if !enabled
+            || x != m.bounds.x
+            || y != m.bounds.y
+            || transform != m.orientation
+            || current.size.w != w
+            || current.size.h != h
+            || current.refresh != r
+        {
+            return None;
         }
+        if name == self.config.outputs.primary_name {
+            if self.config.outputs.secondary_scale.is_none() {
+                self.config.outputs.secondary_scale = Some(self.config.outputs.scale);
+            }
+            self.config.outputs.scale = scale;
+        } else {
+            self.config.outputs.secondary_scale = Some(scale);
+        }
+        self.resize_output(self.canvas);
         self.displays.preview = Some(preview);
         self.displays.listed = None;
         self.displays.sequence = sequence;
@@ -417,6 +409,35 @@ impl AppState {
                 })
             })
             .collect()
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn scanout_published(&mut self) {
+        if let Some(p) = self.displays.preview.as_ref() {
+            self.config.outputs.primary_output = p.primary.clone();
+        }
+    }
+    #[cfg(feature = "native")]
+    pub(crate) fn restored_frame(&mut self) {
+        if let Some(prior) = self.displays.restoring.take() {
+            let lost = prior
+                .iter()
+                .filter(|h| !self.displays.modes.contains_key(&h.name))
+                .count();
+            if lost != 0 {
+                tracing::warn!(
+                    lost,
+                    "incomplete restoration: prior outputs physically unavailable"
+                );
+                if let Some(e) = self.displays.editor.as_ref() {
+                    let _ = e.2.send(b"rollback failed: prior output unavailable");
+                }
+                return;
+            }
+            tracing::info!("surviving restored scanouts presented");
+            if let Some(e) = self.displays.editor.as_ref() {
+                let _ = e.2.send(b"reverted");
+            }
+        }
     }
     #[cfg(feature = "native")]
     pub(crate) fn check_restoration(&self) -> Result<(), String> {
@@ -474,13 +495,11 @@ impl AppState {
             Ok(p) => p,
             Err(e) => return Some(format!("invalid: {e}")),
         };
-        if self.native {
-            return Some(
-                "unsupported: per-CRTC swapchains cannot commit a device-wide atomic batch".into(),
-            );
+        if self.native && !self.displays.atomic_ready {
+            return Some("unsupported: no acquired atomic card".into());
         }
         let mut layout = vec![];
-        for t in targets.iter().filter(|t| t.enabled) {
+        for t in targets.iter().filter(|t| t.enabled && !self.native) {
             let bounds = proposal.bounds[&t.name];
             if bounds.x + i32::try_from(bounds.width).ok()? > self.canvas.0
                 || bounds.y + i32::try_from(bounds.height).ok()? > self.canvas.1
@@ -501,7 +520,7 @@ impl AppState {
         }
         let p = Preview {
             was_custom: self.displays.custom_canvas,
-            virtual_before: Some(
+            virtual_before: (!self.native).then(|| {
                 self.topology
                     .iter()
                     .map(|(_, m)| aurora_core::output::HeadLayout {
@@ -510,9 +529,10 @@ impl AppState {
                         scale: m.scale,
                         transform: m.orientation,
                     })
-                    .collect(),
-            ),
+                    .collect()
+            }),
             old_primary: self.config.outputs.primary_output.clone(),
+            primary: proposal.primary.clone(),
             prior_scanout: self.scanout_snapshot(),
             before: self.config.native.outputs.clone(),
             scale: self.config.outputs.scale,
@@ -523,17 +543,21 @@ impl AppState {
             deadline: started + Duration::from_secs(15),
             presented: false,
         };
-        self.replace_virtual(&layout).ok()?;
-        self.displays.custom_canvas = true;
-        self.displays.invalidate();
-        for h in heads {
-            if h.name == self.config.outputs.primary_name {
-                self.config.outputs.scale = h.scale
-            } else {
-                self.config.outputs.secondary_scale = Some(h.scale)
+        if self.native {
+            self.displays.recreate = true;
+        } else {
+            self.replace_virtual(&layout).ok()?;
+            self.displays.custom_canvas = true;
+            self.displays.invalidate();
+            for h in heads {
+                if h.name == self.config.outputs.primary_name {
+                    self.config.outputs.scale = h.scale
+                } else {
+                    self.config.outputs.secondary_scale = Some(h.scale)
+                }
             }
+            self.config.outputs.primary_output = proposal.primary;
         }
-        self.config.outputs.primary_output = proposal.primary;
         self.displays.preview = Some(p);
         self.displays.listed = None;
         self.displays.sequence = sequence;
@@ -749,6 +773,39 @@ mod tests {
         assert!(s.check_restoration().unwrap_err().contains("aurora-1"));
         s.displays.modes.remove("aurora-1");
         assert!(s.check_restoration().is_ok());
+    }
+    #[cfg(feature = "native")]
+    #[test]
+    fn native_editor_stages_without_publishing_or_confirming_a_single_head() {
+        let d = Display::<AppState>::new().unwrap();
+        let mut cfg = Config::default();
+        cfg.outputs.virtual_pair = true;
+        let mut s = AppState::new(
+            d.handle(),
+            cfg,
+            (800, 600),
+            Arc::new(AtomicBool::new(true)),
+            None,
+        )
+        .unwrap();
+        s.native = true;
+        s.displays.atomic_ready = true;
+        let baseline = s.scanout_snapshot();
+        let list = s.display_command("list2").unwrap();
+        let generation = list.split_whitespace().nth(1).unwrap();
+        let before = s.config.native.outputs.clone();
+        let request=format!("batch {generation} aurora-1\naurora-0 1 400x600@60000 1 400 0 Normal\naurora-1 1 400x600@60000 1 0 0 Normal");
+        assert_eq!(s.display_command(&request).as_deref(), Some("preview 1"));
+        assert_eq!(s.scanout_snapshot(), baseline);
+        assert_eq!(s.config.native.outputs, before);
+        assert!(s.display_command("keep 1").is_none());
+        s.display_presented();
+        assert!(s.display_command("keep 1").is_none());
+        assert_eq!(
+            s.display_command("revert 1").as_deref(),
+            Some("restoration requested")
+        );
+        assert_eq!(s.displays.atomic_proposal(), Some(baseline));
     }
     #[test]
     fn preview_faults_without_a_device_or_clock_sleep() {
