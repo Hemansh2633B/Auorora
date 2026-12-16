@@ -219,13 +219,14 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         }
     }
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
+    let aurora = |name: &str| matches!(name, "Aurora" | "X-Aurora");
     if get("Type") != "Application"
         || ["Hidden", "NoDisplay", "Terminal"]
             .iter()
             .any(|k| get(k) == "true")
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
-        || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(|d| d == "Aurora"))
-        || get("NotShowIn").split(';').any(|d| d == "Aurora")
+        || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
+        || get("NotShowIn").split(';').any(aurora)
     {
         return None;
     }
@@ -399,6 +400,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn registered_and_legacy_desktop_filters() {
+        for (key, visible) in [
+            ("OnlyShowIn=X-Aurora;", true),
+            ("OnlyShowIn=Aurora;", true),
+            ("OnlyShowIn=GNOME;", false),
+            ("NotShowIn=X-Aurora;", false),
+        ] {
+            let entry =
+                format!("[Desktop Entry]\nType=Application\nName=Example\nExec=/bin/true\n{key}\n");
+            assert_eq!(
+                parse(&entry, Path::new("example.desktop")).is_some(),
+                visible,
+                "{key}"
+            );
+        }
+    }
     #[test]
     fn precedence_and_metadata() {
         let root = env::temp_dir().join(format!("aurora-entries-{}", std::process::id()));

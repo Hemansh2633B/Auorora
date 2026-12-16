@@ -4,5 +4,5 @@ Comment=Get started with the Aurora desktop
 Type=Application
 Exec=aurora-welcome
 Icon=org.aurora.Welcome
-OnlyShowIn=Aurora;
+OnlyShowIn=X-Aurora;
 Categories=Settings;

@@ -65,7 +65,7 @@ for ((i=0;i<300;i++)); do
   sleep .1
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
-export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland
 aurora_start_portal "$logs"
 # Optional UI service; do not replace an existing bus owner or start on the host preview bus.
 # Reuse a distribution-provided *unprivileged* polkit authentication agent.
