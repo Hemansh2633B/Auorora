@@ -2,6 +2,7 @@
 mod chooser;
 mod desktop;
 mod media;
+mod trash;
 mod tray;
 use aurora_core::{
     config::Config,
@@ -120,6 +121,7 @@ struct PanelView {
     panel: gtk::Window,
     hour12: bool,
     peek: gtk::Button,
+    _trash_status: Option<Rc<trash::Status>>,
     volume: gtk::Button,
     battery: gtk::Button,
     spaces: gtk::ComboBoxText,
@@ -154,6 +156,7 @@ struct Shell {
     wallpaper: Option<gdk::Texture>,
     network: gio::NetworkMonitor,
     service_status: RefCell<String>,
+    trash_status: RefCell<std::rc::Weak<trash::Status>>,
 }
 impl Shell {
     fn send(&self, text: &str) {
@@ -537,6 +540,11 @@ impl Shell {
             explicit,
             panel,
             hour12,
+            _trash_status: spec
+                .widgets
+                .iter()
+                .any(|w| w.kind == WidgetKind::Trash)
+                .then(|| trash::Status::attach(&self.trash_status, &trash)),
             peek,
             battery,
             volume,
@@ -832,6 +840,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         wallpaper,
         network: gio::NetworkMonitor::default(),
         service_status: Default::default(),
+        trash_status: Default::default(),
     });
     if std::env::var("AURORA_SNI_SESSION").as_deref() == Ok("1") {
         tray::session();

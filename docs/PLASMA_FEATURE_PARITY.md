@@ -48,7 +48,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | W20 | Command shortcuts and user-defined launchers | R: explicit desktop entries | PARTIAL | shell clients | registry + provider snapshots | Preview executable/argv, never evaluate typed search as shell. |
 | W21 | Image frame and desktop information widgets | R: bounded image decoding | MISSING | shell clients | registry + provider snapshots | Remove widget and release all file monitors and textures. |
 | W22 | Global menu panel and application menu bar | S: menu exporter and focused task | MISSING | shell + app integration | verified task/exporter identity | Change focus and invoke an item only on the current exporter; clear on disconnect. |
-| W23 | Trash widget | S: bounded GIO trash view in Files | PARTIAL | shell + Files | trash URI support | Open and confirm emptying real trash; unavailable is not empty. |
+| W23 | Trash widget | S: GTK panel item count and bounded GIO trash view in Files | PARTIAL | shell + Files | trash URI support | GTK shares one count across panels (256+ cap); Files confirms emptying. Unavailable is not empty. Fallback panel count and drop-to-trash outstanding. |
 | W24 | Minimize all and restore batch | R: per-workspace compositor batch | PARTIAL | compositor + shells | task identity, D07 | Preserve previously minimized windows and ignore retired IDs during restore. |
 
 ## Launcher and Runner

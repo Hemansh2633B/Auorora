@@ -1,31 +1,14 @@
 //! A dedicated view: trash URIs are never treated as ordinary local paths.
+use aurora_ui::trash::{listing, LIMIT};
 use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, rc::Rc};
-const LIMIT: usize = 256;
 async fn snapshot() -> Result<(Vec<(gio::File, String)>, bool), glib::Error> {
-    let root = gio::File::for_uri("trash:///");
-    let it = root
-        .enumerate_children_future(
-            "standard::name,standard::display-name",
-            gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
-            glib::Priority::DEFAULT_IDLE,
-        )
-        .await?;
-    let mut rows = Vec::new();
-    loop {
-        let batch = it
-            .next_files_future(32, glib::Priority::DEFAULT_IDLE)
-            .await?;
-        if batch.is_empty() {
-            return Ok((rows, false));
-        }
-        for info in batch {
-            if rows.len() == LIMIT {
-                return Ok((rows, true));
-            }
-            rows.push((it.child(&info), info.display_name().to_string()));
-        }
-    }
+    let mut items = Vec::new();
+    let (_, capped) = listing(true, |it, info| {
+        items.push((it.child(info), info.display_name().to_string()))
+    })
+    .await?;
+    Ok((items, capped))
 }
 pub(super) fn open(app: &gtk::Application) {
     if let Some(w) = app
