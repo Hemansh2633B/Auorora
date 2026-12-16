@@ -144,7 +144,7 @@ jobs:
         run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - uses: actions/checkout@v4
         with:
-          ref: 2a8e0d3728b2fc00ef27cba0938931407cd9ed49
+          ref: f8f7ba027d8bd56078cbb2f7ccbaff88495376b8
           path: .previous
       - name: Previous release build requirements
         run: bash .github/scripts/fedora-build-deps.sh

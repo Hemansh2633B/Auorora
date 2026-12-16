@@ -92,4 +92,4 @@ To remove the login entry, sign in to your other desktop, run `sudo dnf remove a
 
 ## 1.0.0 release candidate transaction
 
-The candidate is Cargo `1.0.0-rc.1`, RPM `1.0.0~rc.1`, which sorts before the final `1.0.0`. The upgrade job is configured to build the actual merged **0.11** predecessor `2a8e0d3728b2fc00ef27cba0938931407cd9ed49` and compare config/data hashes after upgrade and removal. This is the intended gate, not a passing result for this candidate. Use a directory containing only one matching build. Interrupted transactions and a real display-manager login remain separate gates; never test those on your only usable login.
+The candidate is Cargo `1.0.0-rc.1`, RPM `1.0.0~rc.1`, which sorts before the final `1.0.0`. The upgrade job is configured to build the actual merged **0.11** predecessor `f8f7ba027d8bd56078cbb2f7ccbaff88495376b8` and compare config/data hashes after upgrade and removal. This is the intended gate, not a passing result for this candidate. Use a directory containing only one matching build. Interrupted transactions and a real display-manager login remain separate gates; never test those on your only usable login.

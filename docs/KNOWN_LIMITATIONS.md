@@ -1,6 +1,6 @@
-# Aurora 0.9 limitations
+# Aurora limitations — 1.0.0-rc.1 candidate
 
-A missing provider is different from a missing implementation. An implemented and tested software path can still be unqualified on a physical machine.
+A missing provider is different from a missing implementation. This register describes the development snapshot; it is not a 1.0.1 support statement. Recheck every entry against the exact release candidate before publishing a stable support matrix. An implemented and tested software path can still be unqualified on a physical machine.
 
 | Area | Boundary and likely symptom | Safe response / evidence |
 |---|---|---|
@@ -17,4 +17,4 @@ A missing provider is different from a missing implementation. An implemented an
 | Performance and energy | **Validation:** nested CPU/PSS/interaction samples measure a particular workload, not battery life, power or input-to-photon latency. | Compare matched hardware/workloads; see [performance evidence](PERFORMANCE.md). |
 | Packaging | **Distribution:** experimental Fedora RPMs, not a Fedora distribution, signed production channel or replacement display manager. | Verify build origin/version; install apps alone or use nested preview. [Fedora installation](FEDORA_INSTALLATION.md) |
 
-**0.10 changes and remaining gaps.** GTK overview shows a bounded 40 mapped tasks and refresh can reset row selection. It is not a thumbnail compositor. The hardware registry exports observations, not a GPU or laptop certification. Some service failures still share an unavailable state; absence is never proof of a zero level. Check the [0.10 ledger](QUALIFICATION_0.10.md) before citing current tests. Interrupted RPM transactions, physical wake/rollback and spoken accessibility remain open.
+**0.10-era changes and remaining gaps.** GTK overview shows a bounded 40 mapped tasks and refresh can reset row selection. It is not a thumbnail compositor. The hardware registry exports observations, not a GPU or laptop certification. Some service failures still share an unavailable state; absence is never proof of a zero level. Check the [0.10 ledger](QUALIFICATION_0.10.md) before citing current tests. Interrupted RPM transactions, physical wake/rollback and spoken accessibility remain open.

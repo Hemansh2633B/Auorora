@@ -1,5 +1,7 @@
 # What would qualify Aurora 1.0?
 
+The candidate workspace is `1.0.0-rc.1`; these are release gates, not evidence that the gates have passed. See [1.0.1 stable-release preparation](RELEASE_1.0.1.md) for the version-history decision and release-wide checklist.
+
 The [parity programme](PLASMA_PARITY_ROADMAP.md) adds feature gates; it does not waive any hardware, performance, security or accessibility requirement below.
 
 **Candidate decision: HOLD.** `1.0.0-rc.1` prepares the [personal desktop](PERSONALIZATION.md), not a claim of complete Plasma parity. There is no exact-candidate CI, Fedora payload, physical-seat or manual Orca sign-off recorded here. Before tagging, rerun the gates against the final stable-version commit, not just an RC or the previous main.
