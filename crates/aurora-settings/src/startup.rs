@@ -261,6 +261,60 @@ impl View {
         }
     }
 }
+async fn choose_program(win: gtk::Window, v: Rc<View>) {
+    let chooser = gtk::FileChooserDialog::new(
+        Some("Choose a local executable"),
+        Some(&win),
+        gtk::FileChooserAction::Open,
+        &[
+            ("Cancel", gtk::ResponseType::Cancel),
+            ("Review…", gtk::ResponseType::Accept),
+        ],
+    );
+    chooser.set_modal(true);
+    let path = if chooser.run_future().await == gtk::ResponseType::Accept {
+        chooser.file().and_then(|f| f.path())
+    } else {
+        None
+    };
+    chooser.destroy();
+    let Some(path) = path else { return };
+    let Ok(Ok(choice)) =
+        gio::spawn_blocking(move || autostart::ProgramChoice::prepare(&path)).await
+    else {
+        v.note
+            .set_text("Not added: choose a supported, executable local file.");
+        return;
+    };
+    let confirm = gtk::MessageDialog::builder()
+        .transient_for(&win)
+        .modal(true)
+        .text("Run this program at each login?")
+        .secondary_text(format!(
+            "{}\n\nIt will run as you, with no arguments. It will not start now.",
+            choice.path().display()
+        ))
+        .build();
+    confirm.add_buttons(&[
+        ("Cancel", gtk::ResponseType::Cancel),
+        ("Add for next login", gtk::ResponseType::Accept),
+    ]);
+    confirm.set_default_response(gtk::ResponseType::Cancel);
+    let accepted = confirm.run_future().await == gtk::ResponseType::Accept;
+    confirm.destroy();
+    if accepted {
+        let ok = matches!(
+            gio::spawn_blocking(move || choice.save_confirmed()).await,
+            Ok(Ok(()))
+        );
+        v.note.set_text(if ok {
+            "Added for next login."
+        } else {
+            "Not added: file changed, entry already exists, or access was denied."
+        });
+        v.queue();
+    }
+}
 pub fn build(page: &gtk::Box) {
     let search = gtk::SearchEntry::builder()
         .placeholder_text("Filter by name, origin, phase or status")
@@ -286,6 +340,8 @@ pub fn build(page: &gtk::Box) {
     page.append(&filter);
     let add = gtk::Button::with_label("Add installed application…");
     page.append(&add);
+    let program = gtk::Button::with_label("Add local executable…");
+    page.append(&program);
     page.append(&list);
     let v = Rc::new(View {
         list,
@@ -341,6 +397,12 @@ pub fn build(page: &gtk::Box) {
             d.close()
         });
         dialog.present()
+    });
+    let w = Rc::downgrade(&v);
+    program.connect_clicked(move |b| {
+        if let (Some(v), Some(win)) = (w.upgrade(), b.root().and_downcast::<gtk::Window>()) {
+            glib::spawn_future_local(choose_program(win, v));
+        }
     });
     page.connect_map(move |_| v.refresh());
 }

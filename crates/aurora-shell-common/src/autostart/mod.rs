@@ -414,6 +414,87 @@ fn create(dir: &File, id: &str, text: &str) -> io::Result<()> {
     f.persist_noclobber(base.join(id))?;
     Ok(())
 }
+/// A single local program, not an arbitrary command line. Preparation has no
+/// side effects. Confirm the canonical filename with the user before saving.
+#[derive(PartialEq, Eq)]
+pub struct ProgramChoice {
+    path: PathBuf,
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+impl ProgramChoice {
+    pub fn prepare(path: &Path) -> io::Result<Self> {
+        if !path.is_absolute() {
+            return Err(invalid());
+        }
+        let path = path.canonicalize()?;
+        let raw = path
+            .to_str()
+            .filter(|s| !s.chars().any(char::is_control))
+            .ok_or_else(invalid)?;
+        let file = opened(&path, false)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.mode() & 0o6000 != 0 || !apps::executable(raw) {
+            return Err(invalid());
+        }
+        let choice = Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+            path,
+        };
+        choice.entry()?;
+        Ok(choice)
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    fn entry(&self) -> io::Result<(String, String)> {
+        let raw = self.path.to_str().ok_or_else(invalid)?;
+        let name = self
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(invalid)?;
+        let id = format!("aurora-user-{name}.desktop");
+        if id.len() > 255 {
+            return Err(invalid());
+        }
+        let mut literal = String::from("\"");
+        for c in raw.chars() {
+            if matches!(c, '"' | '\\' | '`' | '$') {
+                literal.push('\\')
+            }
+            literal.push(c)
+        }
+        literal.push('"');
+        let k = glib::KeyFile::new();
+        k.set_string(GROUP, "Type", "Application");
+        k.set_string(GROUP, "Name", name);
+        k.set_string(GROUP, "Exec", &literal);
+        let text = format!("{ADDED}{}", k.to_data());
+        // Use the same Exec restrictions and round-trip the exact program path.
+        let app = apps::parse_entry(&text, Path::new(&id)).map_err(|_| invalid())?;
+        if app.program() != Some(raw) {
+            return Err(invalid());
+        }
+        Ok((id, text))
+    }
+    pub fn save_confirmed(&self) -> io::Result<()> {
+        if *self != Self::prepare(&self.path)? {
+            return Err(io::Error::other("Selected executable changed"));
+        }
+        let (id, text) = self.entry()?;
+        if discover()?.iter().any(|e| e.id == id) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Startup entry already exists",
+            ));
+        }
+        create(&writable_dir()?, &id, &text)
+    }
+}
 pub fn add_installed(id: &str) -> io::Result<()> {
     let a = apps::lookup(id).ok_or_else(invalid)?;
     let parent = opened(a.path().parent().ok_or_else(invalid)?, true)?;
