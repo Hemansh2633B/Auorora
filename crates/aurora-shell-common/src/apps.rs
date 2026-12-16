@@ -573,6 +573,13 @@ impl App {
         self.launch_files(&["trash:///"])
     }
     pub fn launch_files(&self, targets: &[&str]) -> std::io::Result<Child> {
+        self.launch_with_token(targets, None)
+    }
+    pub fn launch_with_token(
+        &self,
+        targets: &[&str],
+        token: Option<&str>,
+    ) -> std::io::Result<Child> {
         if !self.entry.is_file()
             || (!self.dbus_activatable && !self.argv.first().is_some_and(|a| executable(a)))
         {
@@ -592,6 +599,11 @@ impl App {
             ));
         }
         let mut cmd = Command::new(env::current_exe()?);
+        cmd.env_remove("XDG_ACTIVATION_TOKEN")
+            .env_remove("DESKTOP_STARTUP_ID");
+        if let Some(token) = token {
+            cmd.env("XDG_ACTIVATION_TOKEN", token);
+        }
         cmd.arg("--launch-id").arg(&self.id).args(targets);
         // Never accidentally launch an X11 client on Winit's *host* display.
         cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");

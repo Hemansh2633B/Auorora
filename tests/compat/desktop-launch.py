@@ -30,7 +30,11 @@ def invoke(name, *args, ok=True):
 if sys.argv[1] == 'service':
     from gi.repository import Gio
     log = Path(os.environ['RECORDS'])
-    app = Gio.Application(application_id='org.example.AuroraBus', flags=Gio.ApplicationFlags.HANDLES_OPEN | Gio.ApplicationFlags.IS_SERVICE)
+    class Receiver(Gio.Application):
+        matched = False
+        def do_before_emit(self, platform_data):
+            self.matched = platform_data.unpack().get('activation-token') == 'opaque-private-fixture'
+    app = Receiver(application_id='org.example.AuroraBus', flags=Gio.ApplicationFlags.HANDLES_OPEN | Gio.ApplicationFlags.IS_SERVICE)
     def record(_app, files, _n, _hint):
         with log.open('a') as out:
             print(json.dumps(['open', [f.get_uri() for f in files]]), file=out)
@@ -38,7 +42,7 @@ if sys.argv[1] == 'service':
     action.connect('activate', lambda *_: log.write_text(json.dumps(['action', 'Compose']) + '\n'))
     app.add_action(action)
     app.connect('open', record)
-    app.connect('activate', lambda a: log.write_text(json.dumps(['activate']) + '\n'))
+    app.connect('activate', lambda a: log.write_text(json.dumps(['activate', a.matched]) + '\n'))
     sys.exit(app.run([]))
 
 shell = str(Path(sys.argv[1]).resolve())
@@ -80,9 +84,13 @@ action('direct-action', 'Compose')
 assert records()[0][1] == ['two words', '%']
 action('direct-action', 'Unregistered', ok=False)
 action('direct-action', 'Ignored', ok=False)
-entry('org.example.AuroraBus', f'DBusActivatable=true\nExec={helper} WRONG-FALLBACK %U\nActions=Compose;\n[Desktop Action Compose]\nName=Compose\nExec={helper} WRONG-ACTION-FALLBACK')
+entry('org.example.AuroraBus', f'DBusActivatable=true\nStartupNotify=true\nExec={helper} WRONG-FALLBACK %U\nActions=Compose;\n[Desktop Action Compose]\nName=Compose\nExec={helper} WRONG-ACTION-FALLBACK')
 invoke('org.example.AuroraBus', 'https://example.invalid/b')
 assert records() == [['open', ['https://example.invalid/b']]]
+os.environ['XDG_ACTIVATION_TOKEN'] = 'opaque-private-fixture'
+invoke('org.example.AuroraBus')
+del os.environ['XDG_ACTIVATION_TOKEN']
+assert records() == [['activate', True]]
 action('org.example.AuroraBus', 'Compose')
 assert records() == [['action', 'Compose']]
 # GIO must delegate Terminal=true to a terminal provider rather than silently

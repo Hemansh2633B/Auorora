@@ -17,6 +17,51 @@ pub fn handlers(mime: &str) -> Vec<gio::AppInfo> {
 pub async fn open(id: &str, files: &[gio::File]) -> Result<(), String> {
     open_with_context(id, files, None).await
 }
+/// The SCTK worker is not a GDK display client. For a no-document launch into
+/// an existing or bus-activated application, send the specified platform data
+/// directly. Keep all document/Flatpak export and Exec handling inside GIO.
+/// Never try Exec after an ambiguous Activate result.
+pub async fn from_worker(id: &str, files: &[gio::File]) -> Result<(), String> {
+    if files.is_empty() {
+        let entry = apps::lookup(id).ok_or("Application is no longer registered")?;
+        if entry.dbus_activatable && entry.startup_notify {
+            let name = entry
+                .path()
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| !s.starts_with(':') && gio::dbus_is_name(s));
+            let grant = std::env::var("XDG_ACTIVATION_TOKEN")
+                .ok()
+                .filter(|s| !s.is_empty() && s.len() <= 4096);
+            if let (Some(name), Some(grant)) = (name, grant) {
+                let bus = glib::future_with_timeout(
+                    std::time::Duration::from_secs(2),
+                    gio::bus_get_future(gio::BusType::Session),
+                )
+                .await
+                .map_err(|_| "Session bus timed out")?
+                .map_err(|_| "Session bus unavailable")?;
+                let path = format!("/{}", name.replace('.', "/").replace('-', "_"));
+                let data = glib::VariantDict::new(None);
+                data.insert("activation-token", grant.as_str());
+                bus.call_future(
+                    Some(name),
+                    &path,
+                    "org.freedesktop.Application",
+                    "Activate",
+                    Some(&glib::Variant::tuple_from_iter([data.end()])),
+                    Some(glib::VariantTy::UNIT),
+                    gio::DBusCallFlags::NONE,
+                    15000,
+                )
+                .await
+                .map_err(|_| "Application activation failed")?;
+                return Ok(());
+            }
+        }
+    }
+    open(id, files).await
+}
 pub async fn open_with_context(
     id: &str,
     files: &[gio::File],

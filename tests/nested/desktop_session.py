@@ -23,13 +23,17 @@ def run(stack, work, binary, runtime, start, until, quiet):
     env.update(XDG_DATA_HOME=str(appdir.parent), XDG_DATA_DIRS=str(work / "no-apps"))
     marker = work / "launched"
     marker.unlink(missing_ok=True)
+    probe = work / "startup-recipient"
+    probe.write_text("#!/usr/bin/python3\nimport os,sys\nfrom pathlib import Path\nif os.environ.get('XDG_ACTIVATION_TOKEN'): Path(sys.argv[1]).touch()\n")
+    probe.chmod(0o700)
+    env.pop("XDG_ACTIVATION_TOKEN", None)
     for id, name, cmd in [
         ("a", "Test Amber", "/usr/bin/false"),
-        ("b", "Test Blue", f"/usr/bin/touch {marker}"),
+        ("b", "Test Blue", f"{probe} {marker}"),
         ("c", "Test Invalid", f"/usr/bin/touch {marker}-bad %Z"),
     ]:
         (appdir / f"{id}.desktop").write_text(
-            f"[Desktop Entry]\nType=Application\nName={name}\nKeywords=preview;\nExec={cmd}\n"
+            f"[Desktop Entry]\nType=Application\nName={name}\nKeywords=preview;\nStartupNotify=true\nExec={cmd}\n"
         )
     env["AURORA_RESOURCE_TRACE"] = "1"
     tstart = time.monotonic()

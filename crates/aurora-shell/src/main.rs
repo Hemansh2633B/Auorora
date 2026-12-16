@@ -2,7 +2,9 @@
 use aurora_shell_common::apps;
 mod paint;
 mod profile;
+mod startup;
 mod status;
+use smithay_client_toolkit::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 mod wallpaper;
 use aurora_core::{
     config::{Config, ShellConfig},
@@ -76,6 +78,9 @@ struct Pane {
     pressed: bool,
 }
 struct Shell {
+    activation: Option<XdgActivationV1>,
+    keyboard_seat: Option<wl_seat::WlSeat>,
+    pending: Option<startup::Pending>,
     registry_state: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
@@ -126,7 +131,7 @@ fn main() -> Result<()> {
             .map(gio::File::for_commandline_arg)
             .collect::<Vec<_>>();
         gdk_pixbuf::glib::MainContext::default()
-            .block_on(aurora_shell_common::launch::open(&id, &files))?;
+            .block_on(aurora_shell_common::launch::from_worker(&id, &files))?;
         return Ok(());
     }
     if flag.as_deref() == Some(std::ffi::OsStr::new("--desktop-action")) {
@@ -223,6 +228,9 @@ fn session(
     let shm = Shm::bind(&globals, &qh)?;
     let apps = apps::discover_with_icons(&settings.favorites, &settings.icon_theme);
     let mut app = Shell {
+        activation: globals.bind(&qh, 1..=1, ()).ok(),
+        keyboard_seat: None,
+        pending: None,
         pool: SlotPool::new(4096, &shm)?,
         shm,
         registry_state: RegistryState::new(&globals),
@@ -293,7 +301,8 @@ fn session(
         }
         app.render()?;
         conn.flush()?;
-        ev.dispatch(Some(Duration::from_secs(60 - now % 60)), &mut app)?;
+        let wait = app.launch_wait(Duration::from_secs(60 - now % 60));
+        ev.dispatch(Some(wait), &mut app)?;
         if let Some(e) = conn.backend().last_error() {
             return Err(e.into());
         }
@@ -1024,6 +1033,7 @@ impl SeatHandler for Shell {
                 .seat_state
                 .get_keyboard(qh, &seat, None)
                 .expect("Failed to create keyboard");
+            self.keyboard_seat = Some(seat.clone());
             self.keyboard = Some(keyboard);
         }
 
@@ -1044,6 +1054,8 @@ impl SeatHandler for Shell {
         capability: Capability,
     ) {
         if capability == Capability::Keyboard && self.keyboard.is_some() {
+            self.keyboard_seat = None;
+            self.pending.take();
             self.keyboard.take().unwrap().release();
         }
 
@@ -1079,9 +1091,9 @@ impl KeyboardHandler for Shell {
     fn press_key(
         &mut self,
         _: &Connection,
-        _: &QueueHandle<Self>,
+        qh: &QueueHandle<Self>,
         _: &wl_keyboard::WlKeyboard,
-        _: u32,
+        serial: u32,
         e: KeyEvent,
     ) {
         if self.launcher == 0 {
@@ -1089,7 +1101,10 @@ impl KeyboardHandler for Shell {
         }
         self.error = None;
         match e.keysym {
-            Keysym::Escape => self.send("1 launcher 0".into()),
+            Keysym::Escape => {
+                self.pending.take();
+                self.send("1 launcher 0".into());
+            }
             Keysym::Down => {
                 self.selected = (self.selected + 1).min(self.filtered().len().saturating_sub(1))
             }
@@ -1140,16 +1155,7 @@ impl KeyboardHandler for Shell {
                     }
                 } else if self.children.len() < 64 {
                     if let Some(&i) = self.filtered().get(self.selected) {
-                        match self.apps[i].launch() {
-                            Ok(c) => {
-                                self.children.push(c);
-                                self.send("1 launcher 0".into());
-                            }
-                            Err(e) => {
-                                self.error = Some(format!("Cannot start {}", self.apps[i].name));
-                                eprintln!("cannot start {}: {e}", self.apps[i].name);
-                            }
-                        }
+                        self.request_launch(i, serial, qh);
                     }
                 }
             }
