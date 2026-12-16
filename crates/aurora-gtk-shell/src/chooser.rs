@@ -375,15 +375,38 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
     });
     let keys = gtk::EventControllerKey::new();
     let peer = Rc::downgrade(shell);
+    let rows = list.clone();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     keys.connect_key_pressed(move |_, key, _, _| {
-        if key == gdk::Key::Escape {
-            if let Some(s) = peer.upgrade() {
-                s.send("1 launcher 0");
+        match key {
+            gdk::Key::Escape => {
+                if let Some(s) = peer.upgrade() {
+                    s.send("1 launcher 0");
+                }
             }
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
+            gdk::Key::Home | gdk::Key::Up | gdk::Key::Down => {
+                let n = rows.observe_children().n_items() as i32;
+                if n > 0 {
+                    let from = rows.selected_row().map_or(0, |r| r.index());
+                    let index = if key == gdk::Key::Home {
+                        0
+                    } else {
+                        (from + if key == gdk::Key::Up { -1 } else { 1 }).rem_euclid(n)
+                    };
+                    if let Some(r) = rows.row_at_index(index) {
+                        rows.select_row(Some(&r));
+                        r.grab_focus();
+                    }
+                }
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if let Some(r) = rows.selected_row() {
+                    gtk::prelude::WidgetExt::activate(&r);
+                }
+            }
+            _ => return glib::Propagation::Proceed,
         }
+        glib::Propagation::Stop
     });
     w.add_controller(keys);
     body.append(
@@ -395,6 +418,7 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
     w.set_child(Some(&body));
     w.present();
     if let Some(row) = list.row_at_index(0) {
+        list.select_row(Some(&row));
         row.grab_focus();
     }
     w

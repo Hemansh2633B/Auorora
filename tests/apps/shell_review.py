@@ -308,10 +308,20 @@ def run(
     key("Super_L+d")
     button = wait(lambda: named("Show all workspaces"), "overview launcher action")
     assert button.queryAction().doAction(0)
-    row = wait(lambda: node(lambda n: (n.name or "").startswith("Workspace 1 · ") and "Terminal" in n.name and n.getRole() == pyatspi.ROLE_LIST_ITEM), "Terminal overview row on inactive workspace")
+    wait(lambda: node(lambda n: (n.name or "").startswith("Workspace 1 · ") and "Terminal" in n.name and n.getRole() == pyatspi.ROLE_LIST_ITEM), "Terminal overview row on inactive workspace")
     # Focus the real row and activate through the keyboard; compositor state
     # and an actual PTY operation must agree, not just a GTK selection.
-    assert row.queryComponent().grabFocus()
+    # GTK on Wayland need not implement the AT-SPI Component.GrabFocus RPC.
+    # Navigate as the operator does and observe each real seat-driven change.
+    key("Home")
+    def current_row():
+        return node(lambda n: (n.name or "").startswith("Workspace 1 · ") and n.getState().contains(pyatspi.STATE_FOCUSED))
+    for _ in range(3):
+        name = wait(current_row, "overview keyboard focus").name
+        if "Terminal" in name: break
+        key("Down")
+        wait(lambda: (r := current_row()) and r.name != name, "overview next row")
+    assert "Terminal" in wait(current_row, "selected overview row").name
     key("Return")
     wait(lambda: " workspace=1 " in compositor(), "overview switched to task's workspace")
     type_text(": > ~/overview-restored")

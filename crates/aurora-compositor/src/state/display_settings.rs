@@ -796,6 +796,16 @@ mod tests {
         assert!(s.check_restoration().unwrap_err().contains("aurora-1"));
         s.displays.modes.remove("aurora-1");
         assert!(s.check_restoration().is_ok());
+        s.restored_frame();
+        assert!(s
+            .session_info()
+            .contains("last_failure=restoration-output-lost"));
+        s.displays.restoring = Some(s.scanout_snapshot());
+        s.lost_restoration_owner();
+        assert!(s.displays.restoring.is_none());
+        assert!(s
+            .session_info()
+            .contains("last_failure=restoration-owner-lost"));
     }
     #[cfg(feature = "native")]
     #[test]
