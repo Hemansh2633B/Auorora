@@ -216,8 +216,8 @@ def run(stack, work, binary, runtime, start, until, quiet):
     # the panel. The selected result paints a tall accent stripe; compare the
     # result area only (not the search text, cursor, clock or desktop).
     def result_selected():
-        region = ImageGrab.grab().convert("RGB").crop((705, 330, 753, 423))
-        return any(n >= 90 and color == accent for n, color in region.getcolors(5000))
+        region = ImageGrab.grab().convert("RGB").crop((726, 330, 729, 405))
+        return any(n >= 90 and color == accent for n, color in region.getcolors(225))
 
     mouse("type", "no-results")
     wait("initial query has no selected application", lambda: not result_selected())
