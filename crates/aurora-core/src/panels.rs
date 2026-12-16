@@ -48,10 +48,11 @@ pub enum Kind {
     Volume,
     Network,
     Notifications,
+    Tray,
     Desktop,
 }
 impl Kind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Launcher,
         Self::Tasks,
         Self::Pager,
@@ -59,6 +60,7 @@ impl Kind {
         Self::Volume,
         Self::Network,
         Self::Notifications,
+        Self::Tray,
         Self::Clock,
     ];
     pub fn label(self) -> &'static str {
@@ -71,6 +73,7 @@ impl Kind {
             Self::Network => "Network",
             Self::Notifications => "Notifications",
             Self::Desktop => "Desktop",
+            Self::Tray => "System tray",
         }
     }
 }

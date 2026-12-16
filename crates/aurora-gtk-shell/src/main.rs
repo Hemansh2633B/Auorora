@@ -1,6 +1,7 @@
 //! Staged GTK shell. Only the compositor can validate and activate a task.
 mod chooser;
 mod desktop;
+mod tray;
 use aurora_core::{
     config::Config,
     panels::{Kind as WidgetKind, Panel, Style},
@@ -353,6 +354,11 @@ impl Shell {
                 s.send(&format!("3 overview {id}"));
             }
         });
+        let tray = spec
+            .widgets
+            .iter()
+            .any(|w| w.kind == WidgetKind::Tray)
+            .then(tray::button);
         let mut first = None;
         let mut hour12 = false;
         for widget in &spec.widgets {
@@ -365,6 +371,7 @@ impl Shell {
                 WidgetKind::Network => network.upcast_ref(),
                 WidgetKind::Notifications => alerts.upcast_ref(),
                 WidgetKind::Volume => volume.upcast_ref(),
+                WidgetKind::Tray => tray.as_ref().expect("tray configured").upcast_ref(),
                 WidgetKind::Clock => {
                     hour12 = widget.hour12;
                     calendar.upcast_ref()

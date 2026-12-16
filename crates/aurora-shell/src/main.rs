@@ -521,6 +521,7 @@ impl Shell {
                                 .find(|s| matches!(*s, "Online" | "Connecting" | "Offline"))
                                 .unwrap_or("Net —")
                                 .into(),
+                            WidgetKind::Tray => "Tray: GTK only".into(),
                             k => k.label().to_owned(),
                         };
                         c.text(
