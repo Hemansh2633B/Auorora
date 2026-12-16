@@ -1,4 +1,14 @@
-# Aurora
+<p align="center">
+  <img src="branding/aurora-wordmark.svg" alt="Aurora — Polar Light" width="760">
+</p>
+
+<p align="center"><strong>A quieter kind of desktop.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
+
+[Brand identity](docs/BRAND_IDENTITY.md) · [Application icons](icons/README.md)
+
+## Aurora visual identity
+
+Aurora's native applications and session components share the **Polar Light** identity: a quiet midnight palette, layered mint/sky/violet ribbons and a small starlight accent. The repository includes the standalone mark, wordmark and hicolor SVG application icons. The native launcher renders the same app artwork when the system SVG loader is available.
 
 ## 0.8 development (experimental)
 
