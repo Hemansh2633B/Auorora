@@ -113,6 +113,11 @@ impl AppState {
                     let _ = self.windows.transfer(id, ws, follow);
                 }
             }
+            Action::Snap(cell) => {
+                if let Some(id) = old {
+                    let _ = self.windows.snap(id, cell);
+                }
+            }
             Action::Minimize => {
                 if let Some(id) = old {
                     let _ = self.windows.minimize(id);

@@ -124,6 +124,24 @@ impl Control {
                                 if let Some(id) = state.resolve_task(out, raw) {
                                     let act = match op {
                                         "focus" => None,
+                                        "snap-left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::Left))
+                                        }
+                                        "snap-right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::Right))
+                                        }
+                                        "snap-top_left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::TopLeft))
+                                        }
+                                        "snap-top_right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::TopRight))
+                                        }
+                                        "snap-bottom_left" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::BottomLeft))
+                                        }
+                                        "snap-bottom_right" => {
+                                            Some(Action::Snap(aurora_core::snap::Snap::BottomRight))
+                                        }
                                         "minimize" => Some(Action::Minimize),
                                         "maximize" => Some(Action::Maximize),
                                         "fullscreen" => Some(Action::Fullscreen),

@@ -158,6 +158,12 @@ pub(super) fn chooser(
                         &item,
                         &[
                             ("focus", "Raise or restore"),
+                            ("snap-left", "Snap left"),
+                            ("snap-right", "Snap right"),
+                            ("snap-top_left", "Snap top left"),
+                            ("snap-top_right", "Snap top right"),
+                            ("snap-bottom_left", "Snap bottom left"),
+                            ("snap-bottom_right", "Snap bottom right"),
                             ("minimize", "Minimize"),
                             ("maximize", "Toggle maximize"),
                             ("fullscreen", "Toggle fullscreen"),

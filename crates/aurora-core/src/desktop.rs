@@ -100,6 +100,7 @@ struct Window {
     geometry: Rect,
     placement: Placement,
     workspace: WorkspaceId,
+    snap: Option<crate::snap::Snap>,
     exception: bool,
     slot: Option<Rect>,
     floating: Option<Rect>,
@@ -158,6 +159,7 @@ impl WindowManager {
         self.windows.push(Window {
             output,
             workspace: self.active,
+            snap: None,
             exception: false,
             hidden: false,
             minimized: false,
@@ -239,6 +241,7 @@ impl WindowManager {
         self.windows[index].slot = None;
         self.windows[index].hidden = false;
         self.windows[index].minimized = false;
+        self.windows[index].snap = None;
         if let Some(r) = self.windows[index].floating.take() {
             self.windows[index].geometry = r;
         }
@@ -459,9 +462,22 @@ impl WindowManager {
         let ws = self.spaces.get_mut(&self.active).unwrap();
         ws.layout = ws.layout.next();
     }
+    pub fn snap(&mut self, id: WindowId, cell: crate::snap::Snap) -> Result<(), WindowError> {
+        let i = self.index(id)?;
+        let w = &mut self.windows[i];
+        if w.state != WindowState::Mapped || !w.placement.requested.floating() {
+            return Err(WindowError::InvalidTransition);
+        }
+        w.snap = (w.snap != Some(cell)).then_some(cell);
+        Ok(())
+    }
     pub fn toggle_float(&mut self, id: WindowId) -> Result<(), WindowError> {
         let i = self.index(id)?;
-        self.windows[i].exception = !self.windows[i].exception;
+        if self.windows[i].snap.take().is_some() {
+            self.windows[i].exception = true;
+        } else {
+            self.windows[i].exception = !self.windows[i].exception;
+        }
         Ok(())
     }
     /// Cycle in stable workspace order, not the stacking order changed by
@@ -603,6 +619,7 @@ impl WindowManager {
                 let w = &self.windows[self.index(*id).unwrap()];
                 w.output == Some(output)
                     && !w.exception
+                    && w.snap.is_none()
                     && w.state == WindowState::Mapped
                     && !w.minimized
             })
@@ -619,6 +636,7 @@ impl WindowManager {
                 w.workspace == self.active
                     && w.output == Some(output)
                     && !w.exception
+                    && w.snap.is_none()
                     && w.state == WindowState::Mapped
                     && !w.minimized
             })
@@ -630,7 +648,9 @@ impl WindowManager {
                 && w.state == WindowState::Mapped
                 && !w.minimized
         }) {
-            let slot = if layout == Layout::Floating || w.exception {
+            let slot = if let Some(snap) = w.snap {
+                Some(snap.cell(area.width, area.height))
+            } else if layout == Layout::Floating || w.exception {
                 None
             } else if mono {
                 layout::cell(settings, size, 1, 0)
@@ -647,7 +667,7 @@ impl WindowManager {
                 y: r.y + area.y,
                 ..r
             });
-            w.hidden = mono && !w.exception && Some(w.id) != front;
+            w.hidden = mono && !w.exception && w.snap.is_none() && Some(w.id) != front;
             if slot != w.slot {
                 if w.floating.is_none() {
                     w.floating = Some(w.placement.saved().unwrap_or(w.geometry));
@@ -719,6 +739,7 @@ mod tests {
 
     #[test]
     fn minimized_content_remains_mapped_and_restorable() {
+        use crate::output::OutputId;
         let mut m = WindowManager::new(2);
         let id = m.create(Rect::default()).unwrap();
         m.configure(id).unwrap();
