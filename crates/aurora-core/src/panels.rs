@@ -68,10 +68,11 @@ pub enum Kind {
     Terminal,
     Monitor,
     MinimizeAll,
+    PeekDesktop,
     Trash,
 }
 impl Kind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Launcher,
         Self::Tasks,
         Self::Pager,
@@ -87,6 +88,7 @@ impl Kind {
         Self::Terminal,
         Self::Monitor,
         Self::MinimizeAll,
+        Self::PeekDesktop,
         Self::Trash,
     ];
     pub fn metadata(self) -> Metadata {
@@ -132,6 +134,13 @@ impl Kind {
                 32,
                 96,
                 "on demand",
+            ),
+            Self::PeekDesktop => (
+                "Temporarily reveal the desktop without minimizing windows",
+                "user-desktop-symbolic",
+                32,
+                96,
+                "scene snapshot",
             ),
             Self::MinimizeAll => (
                 "Toggle the windows on this workspace without closing them",
@@ -221,6 +230,7 @@ impl Kind {
             Self::Terminal => "Terminal",
             Self::Monitor => "System Monitor",
             Self::MinimizeAll => "Minimize or restore all",
+            Self::PeekDesktop => "Peek at desktop",
             Self::Launcher => "Applications",
             Self::Tasks => "Task overview",
             Self::Pager => "Workspaces",

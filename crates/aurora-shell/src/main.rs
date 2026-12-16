@@ -98,6 +98,7 @@ struct Shell {
     font: Option<ab_glyph::FontArc>,
     wallpaper: Option<gdk_pixbuf::Pixbuf>,
     workspace: u8,
+    peeking: bool,
     spaces: Vec<(u8, String)>,
     tasks: HashMap<u64, String>,
     running_tasks: Vec<(u64, String, String)>,
@@ -260,6 +261,7 @@ fn session(
         wallpaper: wallpaper::load(),
         settings,
         workspace: 1,
+        peeking: false,
         spaces: Vec::new(),
         tasks: HashMap::new(),
         running_tasks: Vec::new(),
@@ -375,7 +377,12 @@ impl Shell {
         let mut tasks = HashMap::new();
         let mut running_tasks = Vec::new();
         let mut spaces = Vec::new();
+        let mut peeking = false;
         for line in lines.take(64) {
+            if line == "peek-desktop" {
+                peeking = true;
+                continue;
+            }
             if let Some(row) = line.strip_prefix("space\t") {
                 let mut f = row.splitn(3, '\t');
                 if let (Some(id @ 1..=9), Some(name)) =
@@ -438,6 +445,10 @@ impl Shell {
         }
         if self.spaces != spaces {
             self.spaces = spaces;
+            self.invalidate(Kind::Panel);
+        }
+        if self.peeking != peeking {
+            self.peeking = peeking;
             self.invalidate(Kind::Panel);
         }
         if self.workspace != ws {
@@ -670,6 +681,7 @@ impl Shell {
                             (start, 0, end - start)
                         };
                         let caption = match widget.kind {
+                            WidgetKind::PeekDesktop if self.peeking => "Restore windows".into(),
                             WidgetKind::Pager => self
                                 .spaces
                                 .iter()
@@ -1258,6 +1270,7 @@ impl PointerHandler for Shell {
                     Some(WidgetKind::Clipboard) => -10,
                     Some(WidgetKind::Battery) => -11,
                     Some(WidgetKind::MinimizeAll) => -12,
+                    Some(WidgetKind::PeekDesktop) => -14,
                     _ => 10,
                 }
             } else if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
@@ -1284,7 +1297,9 @@ impl PointerHandler for Shell {
                     p.pressed = false;
                     p.dirty = true;
                     let out = p.out.clone();
-                    if hover == Some(-12) {
+                    if hover == Some(-14) {
+                        self.send("2 peek-desktop".into());
+                    } else if hover == Some(-12) {
                         self.send("2 minimize-all".into());
                     } else if let Some(code @ (-6..=-3 | -10 | -13)) = hover {
                         let entry = if code == -13 {

@@ -386,6 +386,9 @@ impl AppState {
         self.layer_diagnostics(&mut info);
         info
     }
+    pub(crate) fn peeking(&self) -> bool {
+        self.windows.peeking()
+    }
     pub fn active_workspace(&self) -> u8 {
         self.windows.active().0
     }
@@ -645,11 +648,16 @@ impl AppState {
                         }
                         if state.layer_focus.is_some()
                             && !matches!(action, Action::Launcher | Action::Panel)
+                            && !(state.demand_focus.is_some()
+                                && state.layer_focus == state.demand_focus
+                                && (action == Action::PeekDesktop
+                                    || action == Action::Cancel && state.windows.peeking()))
                             && state.popup_grab.is_none()
                         {
                             return FilterResult::Forward;
                         }
                         if action != Action::Cancel
+                            || state.windows.peeking()
                             || state.client_drag
                             || state.dragging.is_some()
                             || state.popup_grab.is_some()

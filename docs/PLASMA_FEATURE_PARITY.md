@@ -36,7 +36,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | W08 | Network, Bluetooth and removable devices | S: NM/BlueZ pages | PARTIAL | shell clients | registry + provider snapshots | Toggle known radio and safely eject a real volume from panel. |
 | W09 | Clipboard, desktop search and quick settings | R: history and launcher | PARTIAL | shell clients | registry + provider snapshots | Operate from panel without exposing history to third parties. |
 | W10 | Weather | X: opt-in forecast | MISSING | shell clients | registry + provider snapshots | Choose location without tracking and show stale timestamp offline. |
-| W11 | Show Desktop | R: peek widget | MISSING | shell clients | registry + provider snapshots | Restore prior focus and stacking without minimizing apps permanently. |
+| W11 | Show Desktop | R: compositor peek, both shell buttons and launcher | PARTIAL | core + compositor + shells | scene/focus filter | Toggle `peek_desktop` (default Mod+Ctrl+D) across outputs; restore prior stacking and focus without changing minimized state. Upstream drag-hover and session qualification outstanding. |
 | W12 | CPU, RAM, swap, storage and network throughput graphs | R: Monitor sampler | PARTIAL | shell clients | registry + provider snapshots | Widgets share one sampler and skip invalid deltas. |
 | W13 | GPU, VRAM percentage and temperature | S: driver data | MISSING | shell clients | registry + provider snapshots | Unavailable readings never presented as zero. |
 | W14 | System information, process activity and disk usage | R: Monitor data | PARTIAL | shell clients | registry + provider snapshots | Select a real process safely across PID reuse. |
@@ -96,7 +96,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 | D06 | Floating, master/stack, monocle, gaps and tiling | R: layout policy | PARTIAL | core + compositor | stable output/window IDs | Reflow after client exit without stale geometry. |
 | D07 | Half/quarter snap, maximize/minimize/fullscreen/restore | R: desktop geometry | PARTIAL | core + compositor | stable output/window IDs | Restore original rect on surviving output below panels. |
 | D08 | Above/below, shading, decoration buttons and borders | R: decoration negotiation | MISSING | core + compositor | stable output/window IDs | Respect CSD, never inject into client buffers. |
-| D09 | Task switching, Present Windows, grid and peek | R: metadata-only overview | PARTIAL | core + compositor | stable output/window IDs | Keyboard selects window on inactive workspace, no captured frames. |
+| D09 | Task switching, Present Windows, grid and peek | R: metadata-only overview and desktop peek | PARTIAL | core + compositor | stable output/window IDs | Keyboard selects window on inactive workspace, no captured frames. |
 | D10 | Focus-follows-mouse, prevention and attention | R: seat policy | PARTIAL | core + compositor | stable output/window IDs | Background client cannot silently steal focus. |
 | D11 | Window rules by app/title/class, priority and conflicts | R: validated rules | MISSING | core + compositor | stable output/window IDs | Preview matching rules, treat client metadata as untrusted. |
 | D12 | Placement, output, workspace/activity, size, state and opacity rules | R: initial-map policy | MISSING | core + compositor | stable output/window IDs | Missing output falls back without moving an unrelated task. |

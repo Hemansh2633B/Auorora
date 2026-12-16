@@ -37,6 +37,7 @@ pub enum Action {
     Maximize,
     Minimize,
     MinimizeAll,
+    PeekDesktop,
     Snap(crate::snap::Snap),
     Close,
     Cancel,
@@ -172,6 +173,7 @@ impl Keybindings {
                 "",
                 Action::Snap(crate::snap::Snap::BottomRight),
             ),
+            ("peek_desktop", "mod+ctrl+d", Action::PeekDesktop),
             ("minimize_all", "", Action::MinimizeAll),
             ("minimize", "mod+h", Action::Minimize),
             ("maximize", "mod+m", Action::Maximize),
@@ -200,6 +202,11 @@ impl Keybindings {
 /// for a shell client to synthesize key presses or invoke privileged hotkeys.
 pub const DESKTOP_ACTIONS: &[(&str, &str, Action)] = &[
     ("layout", "Cycle workspace layout", Action::Layout),
+    (
+        "peek_desktop",
+        "Peek at desktop or restore windows",
+        Action::PeekDesktop,
+    ),
     ("back", "Return to previous workspace", Action::Previous),
     (
         "populated",

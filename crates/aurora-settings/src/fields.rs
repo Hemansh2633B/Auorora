@@ -401,6 +401,12 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Keyboard",
+        "Peek at desktop",
+        "keybindings.bindings.peek_desktop",
+        Text("mod+ctrl+d"),
+    ),
+    Field(
+        "Keyboard",
         "Minimize or restore all on workspace",
         "keybindings.bindings.minimize_all",
         Text(""),

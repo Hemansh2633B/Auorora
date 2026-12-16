@@ -30,6 +30,7 @@ struct State {
     ws: u8,
     spaces: Vec<(u8, String, bool)>,
     panel_keyboard: Option<u64>,
+    peeking: bool,
     open: u64,
     switch: bool,
     backward: bool,
@@ -57,6 +58,7 @@ impl State {
         for line in lines {
             let f: Vec<_> = line.split('\t').collect();
             match f.as_slice() {
+                ["peek-desktop"] => s.peeking = true,
                 ["panel-focus", out] => s.panel_keyboard = Some(out.parse().ok()?),
                 ["switch", dir] => {
                     s.switch = true;
@@ -117,6 +119,7 @@ struct PanelView {
     explicit: bool,
     panel: gtk::Window,
     hour12: bool,
+    peek: gtk::Button,
     volume: gtk::Button,
     battery: gtk::Button,
     spaces: gtk::ComboBoxText,
@@ -399,6 +402,13 @@ impl Shell {
                 s.send("2 minimize-all");
             }
         });
+        let peek = gtk::Button::with_label("Peek at desktop");
+        let weak = Rc::downgrade(self);
+        peek.connect_clicked(move |_| {
+            if let Some(shell) = weak.upgrade() {
+                shell.send("2 peek-desktop");
+            }
+        });
         let trash = gtk::Button::with_label("Trash");
         let files = gtk::Button::with_label("Files");
         let terminal = gtk::Button::with_label("Terminal");
@@ -457,6 +467,7 @@ impl Shell {
                 WidgetKind::Trash => trash.upcast_ref(),
                 WidgetKind::Battery => battery.upcast_ref(),
                 WidgetKind::MinimizeAll => minimize_all.upcast_ref(),
+                WidgetKind::PeekDesktop => peek.upcast_ref(),
                 WidgetKind::Clipboard => clipboard.upcast_ref(),
                 WidgetKind::Files => files.upcast_ref(),
                 WidgetKind::Terminal => terminal.upcast_ref(),
@@ -526,6 +537,7 @@ impl Shell {
             explicit,
             panel,
             hour12,
+            peek,
             battery,
             volume,
             spaces,
@@ -644,6 +656,11 @@ impl Shell {
             }
             let selected = h.keyboard_panel.as_ref();
             for h in &mut h.panels {
+                h.peek.set_label(if state.peeking {
+                    "Restore windows"
+                } else {
+                    "Peek at desktop"
+                });
                 let focus = selected == Some(&h.spec.id);
                 if h.listening.replace(focus) != focus {
                     eprintln!(
