@@ -27,6 +27,8 @@ static void response(GDBusConnection *c, const gchar *sender,const gchar *path,c
 }
 int main(int argc,char **argv){
     if(argc!=2 || (!g_str_equal(argv[1],"cancel") && !g_str_equal(argv[1],"open")) || !g_file_test("/.flatpak-info",G_FILE_TEST_IS_REGULAR))return 2;
+    const char *host=g_getenv("AURORA_DENIED_PATH");
+    if(host && g_file_test(host,G_FILE_TEST_EXISTS)) return 2; /* direct path must be inaccessible */
     cancel=g_str_equal(argv[1],"cancel");GError *e=NULL;GDBusConnection *c=g_bus_get_sync(G_BUS_TYPE_SESSION,NULL,&e);if(!c)return 1;
     const char *front="org.freedesktop.portal.Desktop";loop=g_main_loop_new(NULL,FALSE);
     guint sub=g_dbus_connection_signal_subscribe(c,front,"org.freedesktop.portal.Request","Response",NULL,NULL,0,response,NULL,NULL);

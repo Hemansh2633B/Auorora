@@ -71,3 +71,21 @@ jobs:
           test -c /dev/fuse || sudo modprobe fuse
           export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
           dbus-run-session -- /usr/bin/python3 tests/services/document-grant.py
+  flatpak-document:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: |
+          .github/scripts/ubuntu-apt.sh update
+          .github/scripts/ubuntu-apt.sh install -y flatpak fuse3 libgtk-4-dev libwayland-dev xdg-desktop-portal xauth xvfb xdotool dbus-daemon
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Restricted Flatpak chooser cancellation and document grant
+        run: |
+          cargo build --locked -p aurora-portal
+          if ! tests/compat/flatpak-ci.sh target/debug/aurora-portal >"$RUNNER_TEMP/sandbox.log" 2>&1; then
+            tail -c 3500 "$RUNNER_TEMP/sandbox.log" | python3 -c 'import sys;print("::error title=Sandbox gate::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          tail -1 "$RUNNER_TEMP/sandbox.log"
