@@ -111,6 +111,7 @@ pub struct AppState {
     xdg_activation: smithay::wayland::xdg_activation::XdgActivationState,
     activation_serial: Option<Serial>,
     activation_origin: Option<aurora_core::workspace::WorkspaceId>,
+    pending_activation: Option<(WlSurface, aurora_core::workspace::WorkspaceId, Instant)>,
     activation_count: u64,
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
@@ -433,6 +434,7 @@ impl AppState {
             ),
             activation_serial: None,
             activation_origin: None,
+            pending_activation: None,
             activation_count: 0,
             shortcut_inhibit: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
             foreign: smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&display_handle),
@@ -1221,6 +1223,14 @@ impl CompositorHandler for AppState {
         }
         self.reactive_popups(surface);
         self.sync_focus(previous, SERIAL_COUNTER.next_serial());
+        if state != WindowState::Mapped
+            && self
+                .windows
+                .get(id)
+                .is_ok_and(|s| s.0 == WindowState::Mapped)
+        {
+            self.complete_startup(surface);
+        }
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {

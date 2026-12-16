@@ -173,6 +173,19 @@ def scenario(stack, restart):
             sp.run(['xdotool', 'key', 'b'], check=True, timeout=4)
             until('activation policy routes keyboard input', lambda: b'key 48 1' in log.read_bytes()[pos:], proc)
 
+        import socket as ipc
+        report = runtime / f'{socket.name}.shell.{os.getpid()}'
+        def accepted():
+            with ipc.socket(ipc.AF_UNIX, ipc.SOCK_DGRAM) as query:
+                query.settimeout(2)
+                query.bind(str(report))
+                try:
+                    query.sendto(b'2 info', str(runtime / ('aurora-control-' + socket.name)))
+                    return int(re.search(rb'xdg_activations=(\d+)', query.recv(65536))[1])
+                finally:
+                    report.unlink()
+
+        baseline = accepted()
         # The protocol returns an opaque string even when issuance was denied.
         # Test keyboard delivery after a server roundtrip, not string content.
         completed(src, src_log, b'N', b'gesture token delivered')
@@ -191,6 +204,19 @@ def scenario(stack, restart):
         # Replay to the original client before sending any fresh input. A new
         # keypress would invalidate the grant and hide a one-shot policy bug.
         completed(src, src_log, b'B', b'activation processed')
+        assert_receiver(dest, dest_log)
+        token.unlink()
+        # A toolkit may redeem before first buffer commit. Distinguish startup
+        # correlation from ordinary new-window map focus via the passive count.
+        assert accepted() == baseline + 1
+        pos = src_log.stat().st_size
+        completed(dest, dest_log, b'u', b'unmapped')
+        until('unmap returned keyboard to source', lambda: b'keyboard enter' in src_log.read_bytes()[pos:], src)
+        real_token()
+        completed(dest, dest_log, b'B', b'activation processed')
+        assert accepted() == baseline + 1
+        completed(dest, dest_log, b'm', b'frame\n')
+        until('startup correlated to exact mapped surface', lambda: accepted() == baseline + 2, dest)
         assert_receiver(dest, dest_log)
         token.unlink()
         for p in (src,dest):

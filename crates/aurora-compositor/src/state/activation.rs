@@ -10,11 +10,44 @@ impl AppState {
     pub(super) fn revoke_activations(&mut self) {
         self.xdg_activation.retain_tokens(|_, _| false);
         self.activation_origin = None;
+        self.pending_activation = None;
         self.activation_serial = self.input_token.as_ref().map(|p| p.0);
     }
     pub(super) fn expire_activations(&mut self) {
         self.xdg_activation
             .retain_tokens(|_, t| t.timestamp.elapsed() < TTL);
+        if self.pending_activation.as_ref().is_some_and(|(s, ws, t)| {
+            !s.is_alive() || *ws != self.windows.active() || t.elapsed() >= TTL
+        }) {
+            self.pending_activation = None;
+        }
+    }
+    fn activation_allowed(&self) -> bool {
+        self.host_focused
+            && !self.client_drag
+            && self.dragging.is_none()
+            && self.popup_grab.is_none()
+            && self.layer_focus.is_none()
+            && !self.pointer.is_grabbed()
+    }
+    // Ordinary mapping owns initial focus. Count startup only after a real
+    // root buffer commit actually delivered focus; never override map policy.
+    pub(super) fn complete_startup(&mut self, surface: &WlSurface) {
+        if !self
+            .pending_activation
+            .as_ref()
+            .is_some_and(|(target, _, _)| target == surface)
+        {
+            return;
+        }
+        let (_, ws, timestamp) = self.pending_activation.take().unwrap();
+        if self.activation_allowed()
+            && ws == self.windows.active()
+            && timestamp.elapsed() < TTL
+            && self.keyboard.current_focus().as_ref() == Some(surface)
+        {
+            self.activation_count = self.activation_count.saturating_add(1);
+        }
     }
 }
 impl XdgActivationHandler for AppState {
@@ -55,16 +88,18 @@ impl XdgActivationHandler for AppState {
         if !self.xdg_activation.remove_token(&token)
             || self.activation_origin.take() != Some(self.windows.active())
             || data.timestamp.elapsed() >= TTL
-            || !self.host_focused
-            || self.client_drag
-            || self.dragging.is_some()
-            || self.popup_grab.is_some()
-            || self.layer_focus.is_some()
-            || self.pointer.is_grabbed()
+            || !self.activation_allowed()
         {
             return;
         }
-        let Some(id) = self.id_for(&target) else {
+        // Toolkits may redeem before first map, even before assigning the
+        // xdg-toplevel role. Hold at most one exact surface, never a PID/app_id.
+        let Some(id) = self.id_for(&target).filter(|id| {
+            self.windows
+                .get(*id)
+                .is_ok_and(|s| s.0 == WindowState::Mapped)
+        }) else {
+            self.pending_activation = Some((target, self.windows.active(), data.timestamp));
             return;
         };
         if !self.windows.output(id).is_ok_and(|o| o.is_some()) {
