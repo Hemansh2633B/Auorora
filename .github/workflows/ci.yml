@@ -67,6 +67,11 @@ jobs:
       - name: Unit tests
         id: unit
         run: cargo test --locked --no-default-features --workspace
+      - name: Desktop registry and real GIO activation
+        run: |
+          cargo build --locked -p aurora-shell
+          /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell
+          echo "::notice title=Registry workload::$(cargo run --locked -q -p aurora-shell-common --example registry-cost)"
       - name: Explain nested startup without a host display
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)

@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 enum Action {
-    App(gio::AppInfo, String),
+    App(gio::AppInfo, String, Vec<String>),
     Place(PathBuf),
     Task(u64),
     Settings(&'static str),
@@ -134,6 +134,29 @@ pub(super) fn chooser(
                 Action::Desktop(id),
             ));
         }
+        let categories = gtk::ComboBoxText::new();
+        categories.append_text("All categories");
+        for name in catalog
+            .iter()
+            .flat_map(|a| a.categories.iter())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .take(128)
+        {
+            categories.append_text(name);
+        }
+        categories.set_active(Some(0));
+        categories.update_property(&[gtk::accessible::Property::Label("Application categories")]);
+        let input = search.clone();
+        categories.connect_changed(move |c| {
+            if c.active() == Some(0) {
+                input.set_text("");
+            } else if let Some(cat) = c.active_text() {
+                input.set_text(&format!("category:{cat}"));
+            }
+            input.grab_focus();
+        });
+        body.append(&categories);
         let favorites = &shell.config.shell.favorites;
         let pinned: Vec<_> = favorites.split_whitespace().collect();
 
@@ -167,7 +190,7 @@ pub(super) fn chooser(
                 app.display_name().to_string(),
                 detail,
                 app.icon(),
-                Action::App(app, entry.search),
+                Action::App(app, entry.search, entry.categories),
             ));
         }
     }
@@ -224,14 +247,17 @@ pub(super) fn chooser(
                         (switch || text.starts_with('@'))
                             && format!("{name} {detail}").to_lowercase().contains(&query)
                     }
-                    Action::App(_, index) => {
+                    Action::App(_, index, cats) => {
                         !switch
                             && calc.is_none()
                             && section.is_none()
                             && desktop.is_none()
                             && place.is_none()
                             && !text.starts_with('@')
-                            && index.contains(&query)
+                            && query.strip_prefix("category:").map_or_else(
+                                || index.contains(&query),
+                                |cat| cats.iter().any(|v| v.eq_ignore_ascii_case(cat.trim())),
+                            )
                     }
                 };
                 if !include {
@@ -280,7 +306,7 @@ pub(super) fn chooser(
                         );
                     }
                 }
-                if let Action::App(app, _) = action {
+                if let Action::App(app, _, _) = action {
                     if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
                         app_menu(&item, desktop, peer.clone());
                     }
@@ -335,18 +361,28 @@ pub(super) fn chooser(
                 }
             }
             Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
-            Some(Action::App(a, _)) => match a.launch(&[], None::<&gio::AppLaunchContext>) {
-                Ok(()) => {
-                    if let Some(id) = a.id().filter(|_| shell.config.privacy.remember_launches) {
-                        let mut recent = shell.recent.borrow_mut();
-                        recent.retain(|r| r != id.as_str());
-                        recent.push_front(id.to_string());
-                        recent.truncate(12);
-                    }
-                    shell.send("1 launcher 0");
+            Some(Action::App(a, _, _)) => {
+                if let Some(id) = a.id() {
+                    let note = note.clone();
+                    let weak = Rc::downgrade(&shell);
+                    glib::spawn_future_local(async move {
+                        match aurora_shell_common::launch::open(&id, &[]).await {
+                            Ok(()) => {
+                                if let Some(s) = weak.upgrade() {
+                                    if s.config.privacy.remember_launches {
+                                        let mut recent = s.recent.borrow_mut();
+                                        recent.retain(|r| r != id.as_str());
+                                        recent.push_front(id.to_string());
+                                        recent.truncate(12);
+                                    }
+                                    s.send("1 launcher 0");
+                                }
+                            }
+                            Err(e) => note.set_text(&e),
+                        }
+                    });
                 }
-                Err(e) => note.set_text(&format!("Cannot launch {}: {e}", a.display_name())),
-            },
+            }
             None => (),
         }
     });
@@ -429,7 +465,16 @@ fn app_menu(row: &gtk::ListBoxRow, app: &gio::DesktopAppInfo, peer: std::rc::Wea
         let weak = peer.clone();
         a.connect_activate(move |_, _| {
             if let Some(s) = weak.upgrade() {
-                app.launch_action(&id, None::<&gio::AppLaunchContext>);
+                let Some(current) = app
+                    .id()
+                    .and_then(|key| aurora_shell_common::launch::registered(&key))
+                else {
+                    return;
+                };
+                if !current.list_actions().iter().any(|key| key.as_str() == id) {
+                    return;
+                }
+                current.launch_action(&id, None::<&gio::AppLaunchContext>);
                 s.send("1 launcher 0");
             }
         });

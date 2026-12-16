@@ -254,6 +254,7 @@ impl View {
                 &[
                     ("copy", "Copy"),
                     ("cut", "Cut"),
+                    ("open-with", "Open With…"),
                     ("rename", "Rename…"),
                     ("trash", "Move to trash…"),
                     ("properties", "Properties"),
@@ -274,6 +275,7 @@ impl View {
                         match action {
                             "copy" => v.cmd("copy"),
                             "cut" => v.cmd("cut"),
+                            "open-with" => v.cmd("open-with"),
                             "rename" => v.cmd("rename"),
                             "trash" => v.cmd("trash"),
                             _ => v.cmd("properties"),
@@ -592,6 +594,66 @@ impl View {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
+            "open-with" => {
+                let Some(item) = sel.first().filter(|i| !i.link && !i.dir) else {
+                    v.status.set_text("Select a regular file");
+                    return;
+                };
+                let candidates = aurora_shell_common::launch::handlers(&item.mime);
+                if candidates.is_empty() {
+                    v.status
+                        .set_text("No registered application handles this type");
+                    return;
+                }
+                let Some(w) = v.win.upgrade() else {
+                    return;
+                };
+                let dialog = gtk::Dialog::builder()
+                    .transient_for(&w)
+                    .destroy_with_parent(true)
+                    .modal(true)
+                    .title("Open With")
+                    .build();
+                let combo = gtk::ComboBoxText::new();
+                for app in &candidates {
+                    combo.append_text(&app.display_name());
+                }
+                combo.set_active(Some(0));
+                dialog.content_area().append(&combo);
+                let remember = gtk::CheckButton::with_label("Set as default for this file type");
+                dialog.content_area().append(&remember);
+                dialog.add_buttons(&[
+                    ("Cancel", gtk::ResponseType::Cancel),
+                    ("Open", gtk::ResponseType::Ok),
+                ]);
+                let item = item.clone();
+                glib::spawn_future_local(async move {
+                    let accepted = dialog.run_future().await == gtk::ResponseType::Ok;
+                    dialog.destroy();
+                    if !accepted {
+                        return;
+                    }
+                    let Some(id) = combo
+                        .active()
+                        .and_then(|n| candidates.get(n as usize))
+                        .and_then(|a| a.id())
+                    else {
+                        return;
+                    };
+                    match aurora_shell_common::launch::open(&id, &[item.file]).await {
+                        Err(e) => v.status.set_text(&e),
+                        Ok(()) if remember.is_active() => {
+                            if !aurora_shell_common::launch::registered(&id)
+                                .is_some_and(|a| a.set_as_default_for_type(&item.mime).is_ok())
+                            {
+                                v.status
+                                    .set_text("Opened file but could not set the default");
+                            }
+                        }
+                        Ok(()) => (),
+                    }
+                });
+            }
             "properties" => {
                 if let Some(i) = sel.first() {
                     v.status.set_text(&format!(

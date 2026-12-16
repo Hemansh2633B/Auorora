@@ -156,64 +156,6 @@ fn executable(s: &str) -> bool {
     }
 }
 
-fn load_icon(name: &str) -> Option<Pixbuf> {
-    if name.is_empty() {
-        return None;
-    }
-    let direct = Path::new(name);
-    if direct.is_absolute() {
-        return Pixbuf::from_file_at_scale(direct, 64, 64, true).ok();
-    }
-    // Desktop-entry Icon values are theme names, never executable paths.
-    if name.contains('/')
-        || name.contains("..")
-        || name.contains(char::from(92))
-        || name.contains('%')
-    {
-        return None;
-    }
-    let mut roots = Vec::new();
-    if let Some(home) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
-        roots.push(PathBuf::from(home));
-    }
-    roots.extend(env::split_paths(
-        &env::var_os("XDG_DATA_DIRS")
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "/usr/local/share:/usr/share".into()),
-    ));
-    for root in roots.into_iter().filter(|p| p.is_absolute()).take(32) {
-        let scalable = root
-            .join("icons/hicolor/scalable/apps")
-            .join(format!("{name}.svg"));
-        if scalable.is_file() {
-            if let Ok(icon) = Pixbuf::from_file_at_scale(&scalable, 64, 64, true) {
-                return Some(icon);
-            }
-        }
-        for size in ["256x256", "128x128", "64x64", "48x48", "32x32"] {
-            for ext in ["png", "svg"] {
-                let candidate = root
-                    .join("icons/hicolor")
-                    .join(size)
-                    .join("apps")
-                    .join(format!("{name}.{ext}"));
-                if candidate.is_file() {
-                    if let Ok(icon) = Pixbuf::from_file_at_scale(&candidate, 64, 64, true) {
-                        return Some(icon);
-                    }
-                }
-            }
-        }
-        let pixmap = root.join("pixmaps").join(format!("{name}.png"));
-        if pixmap.is_file() {
-            if let Ok(icon) = Pixbuf::from_file_at_scale(&pixmap, 64, 64, true) {
-                return Some(icon);
-            }
-        }
-    }
-    None
-}
-
 fn parse(s: &str, path: &Path) -> Option<App> {
     let mut main = false;
     let mut fields = HashMap::new();
@@ -343,7 +285,7 @@ fn roots() -> Vec<PathBuf> {
 struct Snapshot {
     apps: Vec<App>,
     watch: Option<rustix::fd::OwnedFd>,
-    icons: bool,
+    theme: Option<String>,
 }
 impl Snapshot {
     fn fresh(&self) -> bool {
@@ -358,39 +300,57 @@ impl Snapshot {
     }
 }
 thread_local! {static CACHE:std::cell::RefCell<Option<Snapshot>>=const {std::cell::RefCell::new(None)};}
-fn catalog(favorites: &str, icons: bool) -> Vec<App> {
+fn observe(watch: &mut Option<rustix::fd::OwnedFd>, p: &Path) {
+    use rustix::fs::inotify::{self, WatchFlags};
+    if let Some(fd) = watch.as_ref() {
+        let target = p.ancestors().find(|q| q.exists());
+        let flags = WatchFlags::CREATE
+            | WatchFlags::DELETE
+            | WatchFlags::CLOSE_WRITE
+            | WatchFlags::MOVED_FROM
+            | WatchFlags::MOVED_TO
+            | WatchFlags::ATTRIB
+            | WatchFlags::MOVE_SELF
+            | WatchFlags::DELETE_SELF;
+        if !target.is_some_and(|q| inotify::add_watch(fd, q, flags).is_ok()) {
+            *watch = None;
+        }
+    }
+}
+fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
     let mut apps = CACHE.with_borrow_mut(|cache| {
         if !cache.as_ref().is_some_and(Snapshot::fresh) {
-            use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
+            use rustix::fs::inotify::{self, CreateFlags};
             let mut watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
-            let apps = scan(roots(), |p| {
-                if let Some(fd) = watch.as_ref() {
-                    let target = p.ancestors().find(|q| q.exists());
-                    let flags = WatchFlags::CREATE
-                        | WatchFlags::DELETE
-                        | WatchFlags::CLOSE_WRITE
-                        | WatchFlags::MOVED_FROM
-                        | WatchFlags::MOVED_TO
-                        | WatchFlags::ATTRIB
-                        | WatchFlags::MOVE_SELF
-                        | WatchFlags::DELETE_SELF;
-                    if !target.is_some_and(|q| inotify::add_watch(fd, q, flags).is_ok()) {
-                        watch = None;
-                    }
-                }
-            });
+            let apps = scan(roots(), |p| observe(&mut watch, p));
             *cache = Some(Snapshot {
                 apps,
                 watch,
-                icons: false,
+                theme: None,
             });
         }
         let snapshot = cache.as_mut().unwrap();
-        if icons && !snapshot.icons {
+        if let Some(name) = theme.filter(|t| Some(*t) != snapshot.theme.as_deref()) {
+            let theme = crate::icons::Theme::new(
+                &roots(),
+                env::var_os("HOME").map(|h| PathBuf::from(h).join(".icons")),
+                name,
+                64,
+                |p| observe(&mut snapshot.watch, p),
+            );
+            let mut memo = HashMap::new();
             for a in &mut snapshot.apps {
-                a.icon = load_icon(&a.icon_name);
+                a.icon = memo
+                    .entry(&a.icon_name)
+                    .or_insert_with(|| {
+                        theme.find(&a.icon_name).and_then(|p| {
+                            observe(&mut snapshot.watch, &p);
+                            Pixbuf::from_file_at_scale(p, 64, 64, true).ok()
+                        })
+                    })
+                    .clone();
             }
-            snapshot.icons = true;
+            snapshot.theme = Some(name.into());
         }
         snapshot.apps.clone()
     });
@@ -404,10 +364,13 @@ fn catalog(favorites: &str, icons: bool) -> Vec<App> {
     apps
 }
 pub fn discover(favorites: &str) -> Vec<App> {
-    catalog(favorites, false)
+    catalog(favorites, None)
 }
-pub fn discover_with_icons(favorites: &str) -> Vec<App> {
-    catalog(favorites, true)
+pub fn discover_with_icons(favorites: &str, theme: &str) -> Vec<App> {
+    catalog(
+        favorites,
+        Some(if theme.is_empty() { "hicolor" } else { theme }),
+    )
 }
 /// Match exact desktop identity before trying a *unique* StartupWMClass.
 /// A class or app_id is presentation metadata, never authority to control a window.
@@ -528,8 +491,8 @@ impl App {
                 "invalid desktop launch target",
             ));
         }
-        let mut cmd = Command::new("/usr/bin/gio");
-        cmd.arg("launch").arg("--").arg(&self.entry).args(targets);
+        let mut cmd = Command::new(env::current_exe()?);
+        cmd.arg("--launch-id").arg(&self.id).args(targets);
         // Never accidentally launch an X11 client on Winit's *host* display.
         cmd.env_remove("DISPLAY").env_remove("XAUTHORITY");
         if let (Some(runtime), Ok(socket)) =
@@ -612,6 +575,33 @@ mod tests {
         assert_eq!(apps.len(), 1);
         assert!(apps[0].search.contains("notes"));
         assert_eq!(apps[0].argv[1], "--label=Editor");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn exported_metadata_and_identity() {
+        assert_eq!(
+            locale_candidates("sr_RS.UTF-8@latin"),
+            ["sr_RS@latin", "sr_RS", "sr@latin", "sr"]
+        );
+        let root = env::temp_dir().join(format!("aurora-export-{}", std::process::id()));
+        let dir = root.join("exports/share/applications");
+        fs::create_dir_all(&dir).unwrap();
+        let registered = root.join("entry");
+        fs::write(&registered,"[Desktop Entry]\nType=Application\nName=Editor\nGenericName=Text Tool\nTerminal=true\nDBusActivatable=true\nStartupNotify=true\nStartupWMClass=External\nCategories=Office;\nMimeType=text/plain;x-scheme-handler/example;\nActions=Compose;\nIcon=/tmp/icon.svg\nX-KDE-AliasFor=legacy-editor.desktop").unwrap();
+        std::os::unix::fs::symlink(&registered, dir.join("org.example.Editor.desktop")).unwrap();
+        let mut list = scan(vec![root.join("exports/share")], |_| {});
+        assert_eq!(list.len(), 1);
+        let a = &list[0];
+        assert!(a.terminal && a.startup_notify && a.dbus_activatable);
+        assert!(a.search.contains("legacy-editor"));
+        assert_eq!(a.actions, ["Compose"]);
+        assert_eq!(a.mime_types.len(), 2);
+        assert_eq!(identify(&list, "external").unwrap().id, a.id);
+        let mut other = a.clone();
+        other.id = "different.desktop".into();
+        list.push(other);
+        assert!(identify(&list, "External").is_none());
+        assert!(identify(&list, "org.example.Editor").is_some());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

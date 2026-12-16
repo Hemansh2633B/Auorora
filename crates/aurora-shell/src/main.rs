@@ -115,6 +115,20 @@ impl Drop for SocketPath {
 fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let flag = args.next();
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--launch-id")) {
+        use gdk_pixbuf::gio;
+        let id = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop ID")?;
+        let files = args
+            .take(257)
+            .map(gio::File::for_commandline_arg)
+            .collect::<Vec<_>>();
+        gdk_pixbuf::glib::MainContext::default()
+            .block_on(aurora_shell_common::launch::open(&id, &files))?;
+        return Ok(());
+    }
     let live = flag.is_none();
     let config = match flag {
         Some(flag) if flag == "--config" => {
@@ -191,7 +205,7 @@ fn session(
         },
     )?;
     let shm = Shm::bind(&globals, &qh)?;
-    let apps = apps::discover_with_icons(&settings.favorites);
+    let apps = apps::discover_with_icons(&settings.favorites, &settings.icon_theme);
     let mut app = Shell {
         pool: SlotPool::new(4096, &shm)?,
         shm,
@@ -459,7 +473,8 @@ impl Shell {
                     self.query.push('@')
                 }
                 self.selected = 0;
-                self.apps = apps::discover_with_icons(&self.settings.favorites);
+                self.apps =
+                    apps::discover_with_icons(&self.settings.favorites, &self.settings.icon_theme);
                 self.create(qh, out, Kind::Launcher, None);
             }
         }
@@ -504,7 +519,16 @@ impl Shell {
         self.apps
             .iter()
             .enumerate()
-            .filter(|(_, a)| a.search.contains(&q))
+            .filter(|(_, a)| {
+                q.strip_prefix("category:").map_or_else(
+                    || a.search.contains(&q),
+                    |cat| {
+                        a.categories
+                            .iter()
+                            .any(|v| v.eq_ignore_ascii_case(cat.trim()))
+                    },
+                )
+            })
             .map(|(i, _)| i)
             .collect()
     }
@@ -783,15 +807,23 @@ impl Shell {
                             c.text(26, y + 20, 13., hint, muted);
                         } else if self.query.starts_with('@') {
                             let (id, title, app) = &self.running_tasks[idx];
+                            let x = if let Some(icon) =
+                                apps::identify(&self.apps, app).and_then(|a| a.icon.as_ref())
+                            {
+                                c.pixbuf(icon, 24, y + 4, 32);
+                                68
+                            } else {
+                                26
+                            };
                             c.text(
-                                26,
+                                x,
                                 y + 1,
                                 17.,
                                 if title.is_empty() { app } else { title },
                                 fg,
                             );
                             c.text(
-                                26,
+                                x,
                                 y + 20,
                                 13.,
                                 &format!(
