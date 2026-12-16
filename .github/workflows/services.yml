@@ -43,6 +43,22 @@ jobs:
             tail -c 3800 /tmp/audio | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+  laptop-controls:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev python3-gi dbus-daemon
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Function-row service worker on private provider buses
+        run: |
+          cargo build --locked -p aurora-system-services --bin aurora-hotkeys
+          if ! dbus-run-session -- bash -c 'export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"; exec /usr/bin/python3 tests/services/hotkey-worker.py target/debug/aurora-hotkeys' >/tmp/function-worker 2>&1; then
+            tail -c 3800 /tmp/function-worker | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
+            exit 1
+          fi
   document-grant:
     runs-on: ubuntu-24.04
     steps:
