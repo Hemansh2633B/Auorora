@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell -p aurora-xwayland -p aurora-display-editor -p aurora-notifications
+# The public source launcher performs these exact build selections before
+# opening its socket. Cargo may rebuild GLib with a different feature union
+# from the probe binaries above. Compile before measuring time to pixels.
+# Keep the launcher and the existing runtime deadline unchanged.
+cargo build --locked -p aurora-core --bin aurora-session-info
+cargo build --locked --no-default-features -p aurora-compositor -p aurora-shell -p aurora-xwayland
 umask 077
 work=$(mktemp -d)
 cleanup() {
