@@ -41,9 +41,7 @@ impl Sequence {
         }
         let mut value = String::new();
         f.take(6).read_to_string(&mut value).ok()?;
-        if PathBuf::from(env::var_os("XAUTHORITY")?) != dir.join("authority")
-            || value != n.to_string()
-        {
+        if env::var_os("XAUTHORITY")? != dir.join("authority") || value != n.to_string() {
             return None;
         }
         let (send, ready) = mpsc::sync_channel(1);
