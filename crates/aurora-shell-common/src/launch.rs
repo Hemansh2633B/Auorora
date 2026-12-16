@@ -4,19 +4,13 @@ use crate::apps;
 use gio::{glib, prelude::*};
 
 pub fn registered(id: &str) -> Option<gio::DesktopAppInfo> {
-    apps::discover("")
-        .iter()
-        .find(|a| a.id == id)
-        .and_then(apps::App::desktop_info)
+    apps::lookup(id)?.desktop_info()
 }
 pub fn handlers(mime: &str) -> Vec<gio::AppInfo> {
-    let registry = apps::discover("");
+    let registry = apps::registered_ids();
     gio::AppInfo::all_for_type(mime)
         .into_iter()
-        .filter(|a| {
-            a.id()
-                .is_some_and(|id| registry.iter().any(|r| r.id == id.as_str()))
-        })
+        .filter(|a| a.id().is_some_and(|id| registry.contains(id.as_str())))
         .take(128)
         .collect()
 }

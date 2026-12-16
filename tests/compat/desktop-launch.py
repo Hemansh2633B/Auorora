@@ -81,6 +81,11 @@ os.environ['PATH'] = str(bindir) + ':' + os.environ['PATH']
 entry('terminal-probe', 'Exec=/bin/echo literal-argument\nTerminal=true')
 invoke('terminal-probe')
 assert records()[0][1] == ['/bin/echo', 'literal-argument']
+# Menu suppression is not a tombstone: a registered MIME helper can still
+# receive an explicit document, without appearing in launcher search.
+entry('association-only', f'NoDisplay=true\nMimeType=text/plain;\nExec={helper} %f')
+invoke('association-only', files[0])
+assert records()[0][1] == [str(files[0])]
 entry('bad', 'Exec=/missing/program')
 invoke('bad', ok=False)
 entry('bad', f'Exec={helper}\nHidden=true')

@@ -14,6 +14,9 @@ pub struct App {
     pub name: String,
     pub id: String,
     pub description: String,
+    pub generic_name: String,
+    pub keywords: Vec<String>,
+    pub no_display: bool,
     pub search: String,
     pub icon: Option<Pixbuf>,
     pub icon_name: String,
@@ -48,6 +51,32 @@ fn unescape(s: &str) -> Option<String> {
         });
     }
     Some(out)
+}
+// A semicolon can be part of a list element; splitting the raw value loses it.
+fn list_values(raw: &str) -> Option<Vec<String>> {
+    let mut list = Vec::new();
+    let mut token = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ';' if !token.is_empty() => list.push(std::mem::take(&mut token)),
+            ';' => (),
+            '\\' => token.push(match chars.next()? {
+                ';' => ';',
+                's' => ' ',
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                '\\' => '\\',
+                _ => return None,
+            }),
+            c => token.push(c),
+        }
+    }
+    if !token.is_empty() {
+        list.push(token);
+    }
+    Some(list)
 }
 fn args(raw: &str, name: &str, icon: &str, path: &Path) -> Option<Vec<String>> {
     let text = unescape(raw)?;
@@ -175,7 +204,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     let aurora = |name: &str| !name.is_empty() && current.split(':').any(|s| s == name);
     if get("X-KDE-SubstituteUID") == "true"
         || get("Type") != "Application"
-        || ["Hidden", "NoDisplay"].iter().any(|k| get(k) == "true")
+        || get("Hidden") == "true"
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
         || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
         || get("NotShowIn").split(';').any(aurora)
@@ -207,20 +236,15 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     if !dbus_activatable && !argv.first().is_some_and(|arg| executable(arg)) {
         return None;
     }
-    let list = |k: &str| {
-        get(k)
-            .split(';')
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
+    let generic_name = unescape(localized("GenericName"))?;
+    let keywords = list_values(localized("Keywords"))?;
     let desc = unescape(localized("Comment"))?;
     let wd = unescape(get("Path"))?;
     Some(App {
         search: format!(
             "{name} {} {} {desc} {} {} {}",
-            localized("GenericName"),
-            localized("Keywords"),
+            generic_name,
+            keywords.join(" "),
             get("Categories"),
             get("StartupWMClass"),
             format_args!("{} {}", localized("X-KDE-Keywords"), get("X-KDE-AliasFor"))
@@ -229,10 +253,13 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         name,
         id: String::new(),
         description: desc,
+        generic_name,
+        keywords,
+        no_display: get("NoDisplay") == "true",
         icon: None,
-        categories: list("Categories"),
-        mime_types: list("MimeType"),
-        actions: list("Actions"),
+        categories: list_values(get("Categories"))?,
+        mime_types: list_values(get("MimeType"))?,
+        actions: list_values(get("Actions"))?,
         startup_wm_class: get("StartupWMClass").into(),
         startup_notify: get("StartupNotify") == "true",
         terminal: get("Terminal") == "true",
@@ -322,8 +349,8 @@ fn observe(watch: &mut Option<rustix::fd::OwnedFd>, p: &Path) {
         }
     }
 }
-fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
-    let mut apps = CACHE.with_borrow_mut(|cache| {
+fn with_snapshot<T>(f: impl FnOnce(&mut Snapshot) -> T) -> T {
+    CACHE.with_borrow_mut(|cache| {
         if !cache.as_ref().is_some_and(Snapshot::fresh) {
             use rustix::fs::inotify::{self, CreateFlags};
             let mut watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
@@ -336,7 +363,19 @@ fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
                 theme: None,
             });
         }
-        let snapshot = cache.as_mut().unwrap();
+        f(cache.as_mut().unwrap())
+    })
+}
+/// NoDisplay suppresses a menu entry, not an explicit MIME association.
+/// Hidden tombstones and failed visibility/launch policy checks never enter this snapshot.
+pub(crate) fn lookup(id: &str) -> Option<App> {
+    with_snapshot(|s| s.apps.iter().find(|a| a.id == id).cloned())
+}
+pub(crate) fn registered_ids() -> HashSet<String> {
+    with_snapshot(|s| s.apps.iter().map(|a| a.id.clone()).collect())
+}
+fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
+    let mut apps = with_snapshot(|snapshot| {
         if let Some(name) = theme.filter(|t| Some(*t) != snapshot.theme.as_deref()) {
             let theme = crate::icons::Theme::new(
                 &roots(),
@@ -346,7 +385,7 @@ fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
                 |p| observe(&mut snapshot.watch, p),
             );
             let mut memo = HashMap::new();
-            for a in &mut snapshot.apps {
+            for a in snapshot.apps.iter_mut().filter(|a| !a.no_display) {
                 a.icon = memo
                     .entry(&a.icon_name)
                     .or_insert_with(|| {
@@ -359,7 +398,12 @@ fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
             }
             snapshot.theme = Some(name.into());
         }
-        snapshot.apps.clone()
+        snapshot
+            .apps
+            .iter()
+            .filter(|a| !a.no_display)
+            .cloned()
+            .collect::<Vec<_>>()
     });
     let pinned: Vec<_> = favorites.split_whitespace().take(32).collect();
     apps.sort_by_key(|a| {
@@ -609,7 +653,9 @@ mod tests {
         }
         fs::write(sys.join("applications/valid.desktop"), entry).unwrap();
         let apps = scan(vec![user, sys], |_| {});
-        assert_eq!(apps.len(), 1);
+        assert_eq!(apps.iter().filter(|a| !a.no_display).count(), 1);
+        assert_eq!(apps.iter().filter(|a| a.no_display).count(), 1);
+        assert_eq!(list_values(r"C;A\;B;D\sE;").unwrap(), ["C", "A;B", "D E"]);
         assert!(apps[0].search.contains("notes"));
         assert_eq!(apps[0].argv[1], "--label=Editor");
         fs::remove_dir_all(root).unwrap();
