@@ -5,6 +5,7 @@ fn command() -> io::Result<()> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let out =
         match args.as_slice() {
+            ["autostart", "begin-login"] => return session::begin_login(),
             ["autostart", "supervise"] => return session::run(),
             ["autostart", "list" | "validate"] => serde_json::to_value(discover()?)?,
             ["autostart", "inspect", id] => serde_json::to_value(

@@ -69,6 +69,18 @@ fn state_dir() -> io::Result<PathBuf> {
     }
     Ok(p)
 }
+/// Taken before the compositor starts. systemd's *TimestampMonotonic values
+/// and g_get_monotonic_time are microseconds on CLOCK_MONOTONIC on Linux.
+pub fn begin_login() -> io::Result<()> {
+    if rustix::process::geteuid().is_root() {
+        return Err(invalid());
+    }
+    writeln!(
+        File::create_new(state_dir()?.join("login.start"))?,
+        "{}",
+        glib::monotonic_time()
+    )
+}
 impl Report {
     pub fn read() -> io::Result<Self> {
         let d = opened(&state_dir()?, true)?;
@@ -194,25 +206,32 @@ async fn dispatch(
                 {
                     return record("systemd", "unit-unavailable-or-stale");
                 }
-                if value(&props, "ActiveState") == "failed" {
+                let state = value(&props, "ActiveState");
+                let Some(previous) = props
+                    .lookup::<u64>("InactiveExitTimestampMonotonic")
+                    .ok()
+                    .flatten()
+                else {
+                    return record("systemd", "ownership-unknown");
+                };
+                // A lingering user manager can retain an inactive (or failed)
+                // service from yesterday. That is not an attempt at this login.
+                let prior_login =
+                    previous != 0 && children.login_start.is_some_and(|t| previous < t);
+                if state == "failed" && !prior_login {
                     return record("systemd", "unit-failed");
                 }
-                if value(&props, "ActiveState") != "inactive"
-                    || props
-                        .lookup::<u64>("InactiveExitTimestampMonotonic")
-                        .ok()
-                        .flatten()
-                        != Some(0)
+                if !matches!(state.as_str(), "inactive" | "failed") || previous != 0 && !prior_login
                 {
                     return record("systemd", "already-handled");
                 }
-                if children.target.borrow().is_none() {
+                if !children.target_ready.get() {
                     return record("systemd", "session-target-unavailable");
                 }
                 // This supervisor never pulls in the XDG target. Choose exactly
                 // one route before dispatch; never fall back after StartUnit or Activate.
                 if !e.dbus {
-                    return start_generated(bus, &name).await;
+                    return start_generated(bus, &name, previous).await;
                 }
             }
             _ => (),
@@ -224,7 +243,7 @@ async fn dispatch(
         record("aurora", "launch-failed")
     }
 }
-async fn start_generated(bus: &gio::DBusConnection, name: &str) -> Record {
+async fn start_generated(bus: &gio::DBusConnection, name: &str, previous: u64) -> Record {
     if call(
         bus,
         SD,
@@ -245,13 +264,21 @@ async fn start_generated(bus: &gio::DBusConnection, name: &str) -> Record {
             match properties(bus, name).await {
                 Ok(Some(p)) => match value(&p, "ActiveState").as_str() {
                     "active" => return "started",
-                    "failed" => return "unit-failed",
+                    "failed"
+                        if previous == 0
+                            || p.lookup::<u64>("InactiveExitTimestampMonotonic")
+                                .ok()
+                                .flatten()
+                                .is_some_and(|t| t > previous) =>
+                    {
+                        return "unit-failed"
+                    }
                     "inactive"
                         if p.lookup::<u64>("InactiveExitTimestampMonotonic")
                             .ok()
                             .flatten()
                             .unwrap_or(0)
-                            > 0 =>
+                            > previous =>
                     {
                         return "exited"
                     }
@@ -324,6 +351,9 @@ async fn execute(
         });
         if let Some(instance) = instance {
             let name = format!("aurora-login@{instance}.target");
+            // Retain the unique cleanup address before yielding: SIGTERM or a lost
+            // reply can race systemd accepting the job. This is not launch authority.
+            children.target.replace(Some((b.clone(), name.clone())));
             if call(
                 b,
                 SD,
@@ -335,7 +365,7 @@ async fn execute(
             .await
             .is_ok()
             {
-                children.target.replace(Some((b.clone(), name)));
+                children.target_ready.set(true);
             }
         }
     }
@@ -513,14 +543,23 @@ pub fn shell_ready() {
 #[derive(Clone)]
 pub(crate) struct Children {
     dir: PathBuf,
+    login_start: Option<u64>,
+    target_ready: std::cell::Cell<bool>,
     handles: std::rc::Rc<std::cell::RefCell<BTreeMap<String, rustix::fd::OwnedFd>>>,
     target: std::cell::RefCell<Option<(gio::DBusConnection, String)>>,
     states: std::rc::Rc<std::cell::RefCell<BTreeMap<String, String>>>,
 }
 impl Children {
     fn new(dir: PathBuf) -> Self {
+        let login_start = opened(&dir, true)
+            .ok()
+            .and_then(|f| read_entry(&f, "login.start").ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|t| *t > 0 && *t <= glib::monotonic_time() as u64);
         Self {
             dir,
+            login_start,
+            target_ready: Default::default(),
             handles: Default::default(),
             target: Default::default(),
             states: Default::default(),

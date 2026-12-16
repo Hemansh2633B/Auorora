@@ -55,7 +55,8 @@ cleanup(){
   rm -rf -- "$logs"
 }
 trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
-touch "$logs/login.start"
+export XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=Aurora AURORA_SESSION_STATE="$logs"
+"$bin/aurora-sessionctl" autostart begin-login || echo "No login clock marker; retaining conservative duplicate suppression." >&2
 unset WAYLAND_SOCKET
 printf 'Aurora native session logs: %s\n' "$logs" >&2
 "$bin/aurora-compositor" --backend drm "${args[@]}" >"$logs/compositor.log" 2>&1 & comp=$!
@@ -72,7 +73,7 @@ for ((i=0;i<300;i++)); do
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 aurora_application_exports
-export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=Aurora AURORA_SESSION_STATE="$logs"
+export WAYLAND_DISPLAY=$socket
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   source "$here/checkout-controls.sh"
   aurora_checkout_controls "$here/.." "$bin" "$logs"
