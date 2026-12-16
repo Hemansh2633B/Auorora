@@ -59,6 +59,10 @@ jobs:
             tail -c 3800 /tmp/function-worker | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
           fi
+      - name: Confirm real MPRIS playback state in VLC without audio hardware
+        run: |
+          .github/scripts/ubuntu-apt.sh install --no-install-recommends -y vlc-bin vlc-plugin-base
+          dbus-run-session -- /usr/bin/python3 tests/compat/mpris-vlc.py target/debug/aurora-hotkeys
   document-grant:
     runs-on: ubuntu-24.04
     steps:

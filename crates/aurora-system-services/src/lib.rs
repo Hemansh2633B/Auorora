@@ -12,6 +12,7 @@ use std::{
 mod bluetooth;
 pub mod capabilities;
 mod network;
+pub mod players;
 mod power;
 use bluetooth::snapshot as bluetooth;
 use network::snapshot as network;

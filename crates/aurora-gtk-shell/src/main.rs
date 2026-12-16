@@ -1,6 +1,7 @@
 //! Staged GTK shell. Only the compositor can validate and activate a task.
 mod chooser;
 mod desktop;
+mod media;
 mod tray;
 use aurora_core::{
     config::Config,
@@ -360,6 +361,7 @@ impl Shell {
             }
         });
         links.append(&overview);
+        links.append(&media::button());
         let space_admin = gtk::MenuButton::builder()
             .label("Manage workspaces")
             .build();
