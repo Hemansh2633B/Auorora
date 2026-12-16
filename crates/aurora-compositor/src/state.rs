@@ -360,6 +360,22 @@ impl AppState {
                 m.work.y
             );
         }
+        #[cfg(feature = "native")]
+        if self.native {
+            let k = &self.displays.kms;
+            let _ = write!(info,"\nkms_owner={} epoch={} published={} pending_crtcs={} pipeline=gles-linear-xrgb8888 last_failure={}",k.owner.as_deref().unwrap_or("none"), k.epoch,k.published,k.pending,k.last_failure.unwrap_or("none"));
+            for (connector, modes) in self.displays.modes.iter().take(8) {
+                let _ = write!(
+                    info,
+                    "\nconnector={connector} crtc={:?} modes={} first_modes=",
+                    k.routes.get(connector),
+                    modes.len()
+                );
+                for m in modes.iter().take(8) {
+                    let _ = write!(info, "{}x{}@{};", m.size.w, m.size.h, m.refresh);
+                }
+            }
+        }
         self.layer_diagnostics(&mut info);
         info
     }

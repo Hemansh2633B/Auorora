@@ -300,6 +300,14 @@ pub struct Devices {
     held: std::collections::BTreeMap<String, std::collections::BTreeSet<Press>>,
 }
 impl Devices {
+    /// Graphics-only reacquisition does not re-enumerate libinput devices.
+    /// The seat has balanced delivered presses; discard pre-blur aggregates.
+    pub fn clear_held(&mut self) {
+        self.swipe = None;
+        for set in self.held.values_mut() {
+            set.clear();
+        }
+    }
     pub fn swipe_begin(&mut self, id: &str, fingers: u32) {
         if !self.contains(id) || self.swipe.as_ref().is_some_and(|(owner, _, _)| owner != id) {
             return;
@@ -397,6 +405,17 @@ impl SeatPhase {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+    #[test]
+    fn graphics_reopen_preserves_inventory_not_held_state() {
+        let mut devices = Devices::default();
+        devices.register("kbd");
+        for _ in 0..4 {
+            assert!(devices.transition("kbd", Press::Key(29), true));
+            devices.clear_held();
+            assert!(!devices.transition("kbd", Press::Key(29), false));
+            assert!(devices.contains("kbd"));
+        }
+    }
     #[test]
     fn modifiers_across_unplug() {
         let mut d = Devices::default();

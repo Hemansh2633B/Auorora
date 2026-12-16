@@ -194,7 +194,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 return;
             }
             if active.is_active()
-                && (input_phase.get().can_present()
+                && ((!input_events.borrow().reopen && input_phase.get().can_present())
                     || matches!(
                         event,
                         InputEvent::DeviceAdded { .. } | InputEvent::DeviceRemoved { .. }
@@ -292,12 +292,14 @@ pub fn run(config: Config) -> NativeResult<()> {
             }
         }
         if e.reopen {
+            state.host_focus(false);
+            wake_devices.borrow_mut().clear_held();
+            state.displays.kms.owner = None;
+            state.displays.kms.routes.clear();
             let revoked = std::mem::take(&mut e.revoked) || e.card_removed;
             if std::mem::take(&mut e.card_removed) {
                 e.topology_card = None;
-                if state.displays.restoring.take().is_some() {
-                    tracing::warn!("card removed; cannot restore its scanouts");
-                }
+                state.lost_restoration_owner();
                 let ids: Vec<_> = state.topology.iter().map(|(id, _)| id).collect();
                 for id in ids {
                     state.withdraw(id);
@@ -342,9 +344,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                                 state.revert_display();
                                 // An old card's working modes are not evidence of a
                                 // working scanout on this replacement device.
-                                if state.displays.restoring.take().is_some() {
-                                    tracing::warn!("previous card unavailable; retiring its restoration snapshot");
-                                }
+                                state.lost_restoration_owner();
                                 let gone: Vec<_> =
                                     state.topology.iter().map(|(id, _)| id).collect();
                                 for id in gone {
@@ -355,6 +355,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                             if let Err(err) = gpu.scan(&mut state, ready) {
                                 reason =
                                     format!("{}: connector discovery failed: {err}", p.display());
+                                state.displays.kms.last_failure = Some("discovery");
                                 tracing::warn!(%reason);
                                 drop(src);
                                 if state.displays.changing_scanout() {
@@ -392,11 +393,15 @@ pub fn run(config: Config) -> NativeResult<()> {
                             phase.set(acquired);
                             card = Some(gpu);
                             e.selected = Some(d);
+                            state.displays.kms.owner =
+                                p.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+                            state.displays.kms.epoch = epoch;
                             tracing::info!(path=%p.display(),"acquired selected GPU");
                             break;
                         }
                         Err(err) => {
                             reason = format!("{}: {err}", p.display());
+                            state.displays.kms.last_failure = Some("acquisition");
                             tracing::warn!(%reason,"GPU acquisition failed");
                             if state.displays.changing_scanout() {
                                 break;
@@ -454,6 +459,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                     Ok(())
                 })();
                 if let Err(err) = advance {
+                    state.displays.kms.last_failure = Some("presentation");
                     recovery.fault(&mut state, &err)?;
                     e.reopen = true;
                 }
@@ -469,6 +475,7 @@ pub fn run(config: Config) -> NativeResult<()> {
                 }
             }
         }
+        state.displays.kms.pending = card.as_ref().map_or(0, |g| g.owner.pending_crtcs());
         // Once due, wait for a flip or its watchdog, not a zero-timeout spin.
         let scan_wait = e
             .scan_at

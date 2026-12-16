@@ -267,7 +267,7 @@ impl Page {
                     .join("+")
             ));
         }
-        text.push("The running session may use a different profile. Display previews are reversible; Settings has no device access.".into());
+        text.push("The running session may use a different profile. Native previews use one atomic DRM card and linear XRGB8888 GLES composition. No multi-GPU, HDR or VRR control. A disconnected output cannot be restored. Settings has no device access.".into());
         self.monitor.set_text(&text.join("\n"));
     }
 }
