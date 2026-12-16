@@ -1,6 +1,7 @@
 """Public frontend integration. Only use inside test-portal.sh's isolated bus/X server."""
 import os
 import itertools
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import subprocess
 import time
@@ -14,10 +15,13 @@ root = '/org/freedesktop/portal/desktop'
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 ctx = GLib.MainContext.default()
 responses = {}
+duplicates = set()
 tokens = itertools.count()
 
 
 def response(bus, sender, path, interface, member, params, _):
+    if path in responses:
+        duplicates.add(path)
     responses[path] = params.unpack()
 
 
@@ -47,14 +51,14 @@ def wait(message, check):
 wayland = os.environ.get('AURORA_TEST_NESTED_PORTAL') == '1'
 xdotool = '/usr/bin/xdotool'
 
-def accessibles():
+def accessibles(max_depth=None):
     # Fedora's pyatspi.findAllDescendants recursively iterates a NULL child
     # when GTK destroys a dialog between GetChildCount and GetChildAtIndex.
     # Examine the live tree, not a stale child array; bound work per poll.
-    pending = [pyatspi.Registry.getDesktop(0)]
+    pending = [(pyatspi.Registry.getDesktop(0), 0)]
     visited = 0
     while pending:
-        node = pending.pop()
+        node, depth = pending.pop()
         if node is None:
             continue
         visited += 1
@@ -62,10 +66,12 @@ def accessibles():
             raise AssertionError('synthetic accessibility tree exceeds test limit')
         try:
             yield node
+            if max_depth is not None and depth >= max_depth:
+                continue
             for index in reversed(range(node.childCount)):
                 child = node.getChildAtIndex(index)
                 if child is not None:
-                    pending.append(child)
+                    pending.append((child, depth + 1))
         except (LookupError, RuntimeError):
             continue  # this accessible was destroyed while being inspected
 
@@ -73,7 +79,7 @@ def accessibles():
 def window(title="Open file"):
     if wayland:
         found = []
-        for node in accessibles():
+        for node in accessibles(max_depth=2):
             try:
                 if (node.name == 'Aurora — ' + title and node.getRole() in
                     (pyatspi.ROLE_DIALOG, pyatspi.ROLE_FILE_CHOOSER, pyatspi.ROLE_FRAME)
@@ -136,19 +142,61 @@ wait('duplicate-token cleanup',lambda:not window())
 # Separate unique bus owner, not a simulated NameOwnerChanged signal.
 peer=Gio.DBusConnection.new_for_address_sync(os.environ['DBUS_SESSION_BUS_ADDRESS'],
     Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
-peer.call_sync(front,root,'org.freedesktop.portal.FileChooser','OpenFile',
-    GLib.Variant('(ssa{sv})',('','Ephemeral requester',{})),None,Gio.DBusCallFlags.NONE,5000,None)
+ephemeral, = peer.call_sync(front,root,'org.freedesktop.portal.FileChooser','OpenFile',
+    GLib.Variant('(ssa{sv})',('','Ephemeral requester',{})),None,Gio.DBusCallFlags.NONE,5000,None).unpack()
 wait('ephemeral requester dialog',window)
 peer.close_sync(None);wait('requester loss removes dialog',lambda:not window())
-# Four outstanding backend Request objects; rejecting a fifth must not close a sibling.
-handles = [begin() for _ in range(4)]
-wait('four distinct dialogs', lambda: len(window()) == 4)
-overflow = begin()
-assert wait('concurrency limit', lambda: responses.get(overflow))[0] != 0
-for i, handle in enumerate(handles):
-    outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
-    wait('only the selected request closed', lambda: len(window()) == 3-i)
-    assert not responses.get(handle) or responses[handle][0] != 0
+# A closed GTK window is not an acknowledgement that its request has left
+# the backend object server. Introspect *that interface*, not just its parent
+# path (GDBus can return an empty node for an unregistered object).
+def registered(handle):
+    try:
+        xml, = outward(backend, handle, 'org.freedesktop.DBus.Introspectable',
+                       'Introspect', None).unpack()
+    except GLib.Error as err:
+        if Gio.DBusError.get_remote_error(err) in (
+                'org.freedesktop.DBus.Error.UnknownObject',
+                'org.freedesktop.DBus.Error.UnknownMethod'):
+            return False
+        raise
+    return any(i.get('name') == 'org.freedesktop.impl.portal.Request'
+               for i in ET.fromstring(xml).findall('interface'))
+
+
+def visible_ids():
+    return {w.path if wayland else w for w in window()}
+
+
+wait('requester-loss unregister', lambda: not registered(ephemeral))
+for cycle in range(2):
+    # Establish four simultaneous requests and associate each public handle
+    # with its one newly mapped XID / accessible path. Never trust title order.
+    live = {}
+    for count in range(1, 5):
+        handle = begin()
+        before = set(live.values())
+        def mapped():
+            assert handle not in responses, (handle, responses.get(handle))
+            now = visible_ids()
+            if registered(handle) and len(now) == count and before <= now:
+                return now - before
+        new, = wait(f'mapped request {handle} at occupancy {count}', mapped)
+        live[handle] = new
+    assert len(live) == 4 and len(visible_ids()) == 4
+    overflow = begin()
+    code, fields = wait('concurrency limit', lambda: responses.get(overflow))
+    assert code != 0 and not fields.get('uris') and not registered(overflow)
+    # Close out of insertion order. Counts alone cannot detect closing the
+    # wrong sibling. Every remaining request must retain its original UI.
+    order = list(live)
+    for handle in (order[2], order[0], order[3], order[1]):
+        del live[handle]
+        outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
+        wait(f'unmap and unregister {handle}', lambda:
+             visible_ids() == set(live.values()) and not registered(handle))
+        assert all(registered(sibling) and sibling not in responses for sibling in live)
+        assert handle not in responses or responses[handle][0] != 0
+assert not duplicates, duplicates
 unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],'false')]))
 assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
 assert not window()
