@@ -1,5 +1,7 @@
 # Start a nested desktop
 
+For the current Fedora chooser entry, first-run behavior and fallback login, see [native session](NATIVE_SESSION.md) and [Welcome](FIRST_RUN.md). Earlier startup contracts follow.
+
 ## 0.4 lifecycle
 
 The notifications supervisor waits for the exact child PID to own its bus name, logs attempts/exits, retains an existing owner, and caps attempts at four. TERM stops the worker and child. Set `AURORA_PREVIEW_LOG_DIR` to opt into retaining component logs outside the disposable runtime. User applications are not restarted on close. `aurora-session-info` probes the live compositor and bus without starting optional services.

@@ -134,3 +134,5 @@ Logs should focus on component lifecycle, errors, protocol failures, timing, and
 - [ ] Known critical/high-severity issues are resolved or explicitly documented with mitigation.
 
 Transfer staging and destination publication use a pinned destination directory and reject removal/replacement of the selected directory. No operation follows a symlink to copy or recursively erase its target. Process commands reject UID 0 and elevated effective UIDs as well as foreign, stale and special identities. File paths, window titles and process names are plain text, never Pango markup or shell fragments. The task picker receives only the active output/workspace's bounded live metadata, not application buffers.
+
+For a desktop trial point `AURORA_DESKTOP_DIR` at a disposable directory as in the [preview guide](../README.md#try-the-gtk-desktop-without-changing-your-login). The preview’s private bus and profile do **not** confine an application’s filesystem access. Never run the compositor or its clients as root to bypass a seat, portal or file denial.

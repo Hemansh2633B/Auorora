@@ -48,6 +48,18 @@ rpm -qf /usr/share/wayland-sessions/aurora-experimental.desktop
 
 With the suite, the second command should name `aurora-desktop-session`; absence of the file is expected for base-only installs. Inside Aurora, `aurora-session-info --compositor-only` reports the build revision and whether the active compositor can be reached. `aurora-compositor --backend drm --diagnose` is a diagnostic, not a physical scanout test.
 
+## Verify the session and helper paths
+
+The [descriptor](../packaging/fedora/aurora-experimental.desktop) declares both `Exec` and `TryExec` as `/usr/bin/aurora-native-session`. The base owns that supervisor in a native build; the session split owns the chooser entry. `DesktopNames=Aurora;X-Aurora;` preserves portal selection and matches the service entries’ `OnlyShowIn=X-Aurora;`. The standalone app entries are not restricted to that desktop.
+
+```sh
+rpm -qf /usr/bin/aurora-native-session /usr/share/wayland-sessions/aurora-experimental.desktop
+rpm -qf /usr/bin/aurora-settings /usr/libexec/aurora/aurora-settings
+rpm -qf /usr/libexec/aurora-configd /usr/libexec/aurora-portal
+```
+
+Run those queries after installing the suite; a missing optional helper is expected on base alone. `aurora-settings` is a symlink to the settings split’s libexec binary. [Applications](APPLICATIONS.md) maps the other helpers and the independent clients. The suite requires matching subpackage versions; it neither installs a systemd session unit nor changes `/etc` to force a default login. The CI fixture trusts its own unsigned local artifact repository only; do not turn off signature checks globally.
+
 ## Build
 
 On Fedora 44 install the packages in [the workflow's build-dependency list](../.github/scripts/fedora-build-deps.sh). The following shell commands run from a clean, committed checkout:

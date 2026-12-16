@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.9.0-dev.1 — integrated experimental desktop
+
+Merged in [PR #14](https://github.com/Hemansh2633B/Auorora/pull/14) at [34bc9b7](https://github.com/Hemansh2633B/Auorora/commit/34bc9b767d4358e55b31e71e7687f3f4283c619e). This is a development milestone, not a stable release tag.
+
+- **Desktop:** optional GTK file desktop, monitored directory, safe local copies, saved icon order, background and item actions. The default SCTK shell remains available. The Pixel World [icon family](icons/README.md) integrated from [fb10657](https://github.com/Hemansh2633B/Auorora/commit/fb10657) identifies the first-party apps.
+- **Window management:** minimize/restore, work-area snapping and workspace management use compositor policy, not independent GTK state.
+- **Applications and settings:** Files, Terminal and System Monitor remain separately installable. Welcome, shell selection, desktop-folder preferences and device controls connect the login and installed app workflows.
+- **Input:** configurable F1–F24/navigation and multimedia chords, a focused recorder, passive seat diagnostics, and provider-backed system actions. Unbound F-keys remain application keys.
+- **Packaging:** optional Fedora session and suite split; installing applications alone need not add a login. RPM version `0.9.0~dev.1` corresponds to Cargo `0.9.0-dev.1`.
+
+**Qualification boundary:** see the [merge ledger](docs/QUALIFICATION_0.9.md) and [limitations](docs/KNOWN_LIMITATIONS.md). No real-laptop firmware claim, GPU support matrix, manual Orca sign-off or battery-life claim follows from CI. Future entries should pin the merge/tag, summarize user-visible changes, and link qualification separately.

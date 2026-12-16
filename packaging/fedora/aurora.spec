@@ -18,7 +18,8 @@ Requires:       bash /usr/bin/gio mesa-libEGL libxkbcommon libxkbcommon-x11 xkey
 
 %description
 A nested Wayland desktop preview and optional experimental single-card DRM backend.
-The experimental session file is staged, not enabled in the login manager.
+The native-enabled base stages a sample session file. Install the optional
+session subpackage to register the chooser entry without setting a default.
 
 %if %{with native}
 %package session
@@ -173,7 +174,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %files
 %license LICENSE crates/aurora-shell/NOTICE
 %license %{_licensedir}/%{name}/vendor
-%doc README.md docs
+%doc README.md CHANGELOG.md CONTRIBUTING.md docs
 %{_bindir}/aurora-session-info
 %{_bindir}/aurora-compositor
 %{_bindir}/aurora-gtk-shell

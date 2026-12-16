@@ -33,6 +33,10 @@ jobs:
         run: |
           bash .github/scripts/fedora-build-deps.sh
           echo "::notice title=Fedora toolkit::$(rpm -q --whatprovides 'pkgconfig(vte-2.91-gtk4)') · $(pkg-config --modversion gtk4 vte-2.91-gtk4 | xargs)"
+      - name: Parse native and nested-only package manifests
+        run: |
+          rpmspec -P packaging/fedora/aurora.spec >/dev/null
+          rpmspec --without native -P packaging/fedora/aurora.spec >/dev/null
       - name: Build locked offline RPM and inspect payload
         id: build
         shell: bash

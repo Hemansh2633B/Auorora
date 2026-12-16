@@ -14,3 +14,5 @@
 | Binding → service → hardware | Check logind authorization, unique panel backlight, UPower range, active PipeWire endpoints, player capabilities and libinput mode. Read actual state; denial, absence, ambiguity, hardware rfkill and an unplug race are not zero/off. |
 
 Share only the revision, kernel/compositor version, non-unique model, tested layout, named special key and observed result. Do not attach passwords, raw input logs, full device serials or recordings of normal typing. Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification).
+
+If the probe sees F5 but the application shortcut does not work, first close the probe, check focus and look for a conflicting saved binding. If it sees a brightness symbol instead, test that provider’s readback before changing the profile. If neither appears, compare a known external keyboard in the same session; do not change `/dev/input` permissions or start a global key logger. Record the distinction on the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification).

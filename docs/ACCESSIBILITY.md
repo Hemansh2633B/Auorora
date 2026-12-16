@@ -13,3 +13,7 @@ GTK Settings binds visible field labels to widgets and names editable controls. 
 The [GTK panel and chooser](GTK4_SHELL.md) are staged; the [AT-SPI contract and manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md) specify separate automated, keyboard-only and listening gates.
 
 The GTK panel window name includes the connector, e.g. “Aurora panel · aurora-1”. Applications remains the first named interactive control. Automated tests match live shell PID, showing state, output name and keyboard focus rather than counting stale windows after a restart. [Automated versus human qualification](QUALIFICATION_0.5.md).
+
+## 0.9 checks
+
+Use **Super+F10**, then Tab to visit panel controls, and Escape to leave panel-focus mode. After dismissing a desktop menu, activate a window and confirm keystrokes go to that window. Compare the [automated GTK results](QUALIFICATION_0.9.md) with the [manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md); leave listening results NOT RUN until observed.

@@ -1,6 +1,6 @@
 # Contributing to Aurora
 
-Thank you for your interest in Aurora. The project is at the architecture and planning stage, so early contributions should prioritize sound interfaces, reproducibility, documentation, and small demonstrable increments.
+Aurora is an integrated experimental desktop. Submit changes against current `main` and separate software verification from real-machine observations. Start with the [documentation policy](docs/DOCUMENTATION_POLICY.md).
 
 ## Before starting
 
@@ -22,15 +22,7 @@ Thank you for your interest in Aurora. The project is at the architecture and pl
 
 ## Rust conventions
 
-Use the repository's pinned toolchain once it is established. Before that, use a current stable Rust toolchain and record the exact version used when reporting build results.
-
-Run the checks applicable to the crate:
-
-    cargo fmt --all -- --check
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
-    cargo test --workspace
-
-A complete workspace build command will be documented when the workspace exists. Do not report commands as passing unless they were actually run.
+Use current stable Rust, the committed lockfile and both CI feature profiles. Follow the [exact build and test commands](docs/DEVELOPMENT.md#verify-a-change); include your SHA, toolchain and any unavailable checks. New apps, dependencies, providers and bindings must update their package/configuration contracts as well as tests.
 
 ## Commit guidance
 

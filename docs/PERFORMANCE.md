@@ -1,5 +1,7 @@
 # Aurora Performance Budgets and Benchmarking
 
+For measured jobs on the 0.9 merge use [qualification](QUALIFICATION_0.9.md). Numbers below belong to their stated runner and revision; they are not a 0.9 comparison or a battery-life measurement.
+
 ## 0.4 measurements
 
 See [application testing](APPLICATION_TESTING.md) for per-application raw metrics and the 30-minute fixture. Process RSS shown by the monitor is not the PSS used in the CI resource report. Prior daemon-only and 0.3 desktop numbers are not comparable suite benchmarks.

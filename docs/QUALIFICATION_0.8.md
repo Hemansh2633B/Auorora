@@ -1,5 +1,7 @@
 # 0.8 development qualification
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 ## Starting revision (not candidate results)
 
 `b4991fbfb4603da05b7733652300cd0f1e0be3b3` is the merge of PR #12 into main. The source tree matches `f5b507f`, but these are independent post-merge push jobs. The earlier failures and final **pre-merge** installed and performance measurements are in [the 0.5 ledger](QUALIFICATION_0.5.md). No 0.5 timing, screenshot or test outcome counts as a 0.8 result.

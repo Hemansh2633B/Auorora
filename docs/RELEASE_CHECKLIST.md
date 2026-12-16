@@ -1,4 +1,24 @@
-# 0.3.3 candidate checklist — not release sign-off
+# Release readiness: Aurora 0.9
+
+PR merge readiness is not release sign-off. Complete these for the **final proposed release artifact**, not merely for an earlier dev build. Attach evidence before checking a box.
+
+- [ ] Pin final SHA, Cargo version, lockfile, RPM NEVRA, artifact origin and release notes; compare to [changelog](../CHANGELOG.md).
+- [ ] Link exact-head Rust CI: both supported feature profiles, formatting, Clippy with warnings denied, tests and rustdoc.
+- [ ] Link exact-head native backend and desktop service runs, including no-seat rejection, provider failure/recovery and portal authorization.
+- [ ] Link application and shell tests, screenshots and AT-SPI results for the installed revision.
+- [ ] Validate RPM spec, payload, desktop entries/icons, single suite transaction, base-only install and independent app install/remove. Verify old→new upgrade preserves synthetic config/data; removal restores chooser state.
+- [ ] Exercise real login, shell failure/restart, exit to a working session and VT recovery. Record operator, display manager, kernel and driver.
+- [ ] Qualify single-card multi-output hotplug, rollback, suspend/resume and actual readable frames using [hardware validation](HARDWARE_VALIDATION.md).
+- [ ] Complete the [laptop worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification), including external keyboard reconnect, touchpad and real provider state.
+- [ ] Record keyboard-only, large-text, HighContrast and **manual Orca** results, focus restoration and known exceptions.
+- [ ] Review authorization boundaries, private clipboard handling, denied operations, sandbox document grant/revocation and unsupported portals.
+- [ ] Attach matched idle/activity PSS, CPU, FD counts, latency and cleanup evidence; identify what was not measured.
+- [ ] Run docs checker and tests; verify user commands on installed artifacts and reconcile [limitations](KNOWN_LIMITATIONS.md) and [qualification](QUALIFICATION_0.9.md).
+
+## Historical gates and observations
+
+The material below is the earlier 0.3/0.4 checklist, retained as evidence only. Its package, display and release assumptions do not apply to 0.9.
+
 
 ## Additional 0.4 gates
 

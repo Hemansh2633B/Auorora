@@ -1,5 +1,7 @@
 # 0.3.3 installed-path audit
 
+**Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
+
 The base inspected for this change is merged `5e3ffcb`. This table follows RPM install sources, symlinks, D-Bus names and supervisor resolution; `.py` alone does not establish runtime use.
 
 | Split | 0.3.3 execution paths | Change from 0.3.2 |
