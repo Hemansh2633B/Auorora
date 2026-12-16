@@ -759,6 +759,10 @@ impl Drop for SocketPath {
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--status-watcher" {
+        tray::run_watcher()?;
+        return Ok(());
+    }
     let cfg = match args.as_slice() {
         [] => Config::load(None)?,
         [flag, path] if flag == "--config" => Config::read(Path::new(path))?,
@@ -806,6 +810,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         network: gio::NetworkMonitor::default(),
         service_status: Default::default(),
     });
+    if std::env::var("AURORA_SNI_SESSION").as_deref() == Ok("1") {
+        tray::session();
+    }
     let weak = Rc::downgrade(&shell);
     let live_layout = args.is_empty();
     let _profile = aurora_ui::watch_profile(move |profile| {

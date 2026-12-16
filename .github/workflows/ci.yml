@@ -75,6 +75,10 @@ jobs:
           if ! /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell >/tmp/desktop-probe 2>&1; then
             tail -c 3000 /tmp/desktop-probe | python3 -c 'import sys;print("::error title=Desktop activation::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
           fi
+      - name: StatusNotifier watcher and independent bus clients
+        run: |
+          cargo build --locked -p aurora-gtk-shell
+          dbus-run-session -- /usr/bin/python3 tests/compat/status-notifier.py target/debug/aurora-gtk-shell
       - name: Independent WebDAV provider through GIO
         run: |
           cargo test --locked -p aurora-files --no-run --message-format=json >/tmp/files-build.jsonl

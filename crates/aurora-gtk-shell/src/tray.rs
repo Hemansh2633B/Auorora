@@ -152,3 +152,63 @@ mod tests {
         }
     }
 }
+
+mod watcher;
+pub(super) fn run_watcher() -> Result<(), glib::Error> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)?;
+    watcher::install(&bus)?;
+    glib::MainLoop::new(None, false).run();
+    Ok(())
+}
+/// Start once, not per panel or output. Nested sessions sharing the host bus
+/// must not install a watcher or advertise themselves as the host's tray.
+pub(super) fn session() {
+    glib::spawn_future_local(async {
+        let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+            return;
+        };
+        if watcher::install(&bus).is_err() {
+            return;
+        }
+        let name = format!("org.kde.StatusNotifierHost-{}", std::process::id());
+        let watch = Rc::new(RefCell::new(None));
+        let live = watch.clone();
+        gio::bus_own_name_on_connection(
+            &bus,
+            &name,
+            gio::BusNameOwnerFlags::DO_NOT_QUEUE,
+            move |bus, host| {
+                let host = host.to_owned();
+                let id = gio::bus_watch_name_on_connection(
+                    &bus,
+                    WATCH,
+                    gio::BusNameWatcherFlags::NONE,
+                    move |bus, _, peer| {
+                        let (peer, host) = (peer.to_owned(), host.clone());
+                        glib::spawn_future_local(async move {
+                            let _ = bus
+                                .call_future(
+                                    Some(&peer),
+                                    PATH,
+                                    WATCH,
+                                    "RegisterStatusNotifierHost",
+                                    Some(&(host,).to_variant()),
+                                    None,
+                                    gio::DBusCallFlags::NO_AUTO_START,
+                                    1200,
+                                )
+                                .await;
+                        });
+                    },
+                    |_, _| {},
+                );
+                live.replace(Some(id));
+            },
+            move |_, _| {
+                if let Some(id) = watch.take() {
+                    gio::bus_unwatch_name(id);
+                }
+            },
+        );
+    });
+}

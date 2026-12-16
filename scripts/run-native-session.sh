@@ -85,7 +85,7 @@ if [[ -x /usr/libexec/polkit-gnome-authentication-agent-1 ]]; then
 fi
 aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
-  GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  AURORA_SNI_SESSION=1 GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
   if (( i == 0 )) && [[ -x $bin/aurora-welcome ]]; then
     GDK_BACKEND=wayland "$bin/aurora-welcome" --first-run >>"$logs/welcome.log" 2>&1 & welcome=$!
   fi

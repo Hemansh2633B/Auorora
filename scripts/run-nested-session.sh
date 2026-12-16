@@ -97,7 +97,7 @@ if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   aurora_start_notifications "$work"
 fi
 start_shell(){
-  GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
+  AURORA_SNI_SESSION=${AURORA_ISOLATED_PREVIEW:-0} GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$work/shell.log" 2>&1 & shell=$!
 }
 aurora_stage "$work" shell starting
 start_shell
