@@ -233,5 +233,8 @@ with ExitStack() as stack:
     print(f"::notice::Sum of the measured process PSS samples: {report['sampled_total_pss_kib']} KiB")
     comp.send_signal(signal.SIGINT)
     assert comp.wait(timeout=6)==0
+    report.update(exit_status=0, distribution=platform.freedesktop_os_release()['PRETTY_NAME'],
+                  resolution='1280x800x24', scenario='controlled service turnover, burst and idle',
+                  idle_sampling='begin/end of measured idle interval', limitations='No native scanout or energy measurement.')
     if output := os.environ.get('AURORA_SOAK_RESULT'):
         Path(output).write_text(json.dumps(report, indent=2)+'\n')

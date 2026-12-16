@@ -51,8 +51,12 @@ def run(stack, work, binary, start, until, layout):
     from Xlib.ext import xtest
 
     host = display.Display()
-    for event in (X.KeyPress, X.KeyRelease):
-        xtest.fake_input(host, event, 167 + 8)
+    # Linux F13..F24 and navigation scancodes. Host keysym names for these
+    # codes vary by layout; inspect the actual wl_keyboard codes received.
+    extended = [*range(183,195), 102, 107, 104, 109, 110, 111]
+    for code in [167, *extended]:
+        for event in (X.KeyPress, X.KeyRelease):
+            xtest.fake_input(host, event, code + 8)
     host.sync()
     host.close()
     sp.run(["xdotool", "key", "F1"], check=True, timeout=5)
@@ -67,5 +71,6 @@ def run(stack, work, binary, start, until, layout):
         tuple(map(int, m))
         for m in re.findall(rb"^key (\d+) ([01])$", log.read_bytes()[offset:], re.M)
     ]
+    assert [v for v in observed if v[0] in extended] == [(k,s) for k in extended for s in (1,0)], (layout,observed)
     assert [s for c, s in observed if c == 167] == [1, 0], observed
     assert [x for x in observed if x[0] in codes] == expected, (layout, observed)
