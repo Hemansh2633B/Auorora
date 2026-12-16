@@ -229,8 +229,7 @@ pub(super) fn chooser(
                 let previous = key == gdk::Key::Up
                     || key == gdk::Key::ISO_Left_Tab
                     || mods.contains(gdk::ModifierType::SHIFT_MASK);
-                let n = rows.observe_children().n_items() as i32;
-                if n > 0 {
+                if count > 0 {
                     if let Some(row) =
                         rows.row_at_index((index + if previous { -1 } else { 1 }).rem_euclid(n))
                     {
@@ -367,6 +366,7 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
         commands.push(command);
         list.append(&row);
     }
+    let count = commands.len() as i32;
     let peer = Rc::downgrade(shell);
     list.connect_row_activated(move |_, row| {
         if let (Some(s), Some(command)) = (peer.upgrade(), commands.get(row.index() as usize)) {
@@ -385,13 +385,12 @@ pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRo
                 }
             }
             gdk::Key::Home | gdk::Key::Up | gdk::Key::Down => {
-                let n = rows.observe_children().n_items() as i32;
-                if n > 0 {
+                if count > 0 {
                     let from = rows.selected_row().map_or(0, |r| r.index());
                     let index = if key == gdk::Key::Home {
                         0
                     } else {
-                        (from + if key == gdk::Key::Up { -1 } else { 1 }).rem_euclid(n)
+                        (from + if key == gdk::Key::Up { -1 } else { 1 }).rem_euclid(count)
                     };
                     if let Some(r) = rows.row_at_index(index) {
                         rows.select_row(Some(&r));
