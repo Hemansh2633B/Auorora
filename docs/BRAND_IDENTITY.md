@@ -24,9 +24,9 @@ The visual language takes broad inspiration from the expressive pixel-art atmosp
 - Source icons use a 16 × 16 logical grid in a 64 × 64 SVG viewBox.
 - Each pixel is a hard-edged 4 × 4 SVG rectangle. Use `shape-rendering="crispEdges"`.
 - Keep palette sizes small and silhouettes readable at 16, 24 and 32 physical pixels.
-- Avoid gradients, blur, glows, soft shadows and anti-aliased curves.
+- Avoid gradients, blur, glows, soft shadows, rounded corners and anti-aliased curves.
 - Use a common night tile and stepped frame, but give each app a distinct silhouette.
-- The launcher uses nearest-neighbour pixel sampling when resizing icons.
+- The launcher uses nearest-neighbour pixel sampling when resizing icons. Shell selection tiles and GTK controls use square corners and crisp focus outlines.
 
 ## Canonical artwork
 
@@ -52,4 +52,4 @@ The visual language takes broad inspiration from the expressive pixel-art atmosp
 
 ## Accessibility and consistency
 
-Pixel artwork is decorative; it must never replace textual labels, keyboard focus indicators or semantic status colours. GTK high-contrast and user-selected themes remain authoritative. Use system fonts for interface text and keep the pixel-letter logo as artwork only.
+Pixel artwork is decorative; it must never replace textual labels, keyboard focus indicators or semantic status colours. GTK high-contrast and user-selected themes remain authoritative. Use a system monospace face by default for the RPG-menu feel, while allowing users to select another installed font; keep the pixel-letter logo as artwork only.
