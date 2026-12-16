@@ -13,7 +13,7 @@ export AURORA_BUILD_BIN=$CARGO_TARGET_DIR/debug
 source_root=$PWD
 if [[ $variant != candidate ]]; then
   export AURORA_SAMPLE_REVISION=5e3ffcb2bf6aac2d5a98b5d955315dc849e1fe6b
-  if [[ $variant == baseline ]]; then export AURORA_SAMPLE_REVISION=0ce4d54b6033aa8a107c205d9688822d450ab32c; fi
+  if [[ $variant == baseline ]]; then export AURORA_SAMPLE_REVISION=6811d7bc0740b614ebe910f905b463eac78b5e16; fi
   mkdir "$AURORA_REFERENCE_ROOT"
   git archive "$AURORA_SAMPLE_REVISION" | tar -x -C "$AURORA_REFERENCE_ROOT"
   source_root=$AURORA_REFERENCE_ROOT

@@ -48,21 +48,12 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
+      - name: Identify the exact Fedora candidate and lockfile
+        run: python3 scripts/fedora-candidate.py stage /tmp/package-artifact --rpms /tmp/rpms/RPMS
       - uses: actions/upload-artifact@v4
         with:
           name: experimental-fedora-rpm
-          path: |
-            /tmp/rpms/RPMS/*/aurora-desktop-suite-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-session-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-xwayland-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-portal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-config-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-notifications-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-settings-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-files-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-terminal-0*.rpm
-            /tmp/rpms/RPMS/*/aurora-desktop-system-monitor-0*.rpm
+          path: /tmp/package-artifact/
           if-no-files-found: error
           retention-days: 7
   base-install:
@@ -80,8 +71,10 @@ jobs:
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
-      - name: Collect this run's candidate payload
-        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - name: Verify this checkout and all candidate packages before installation
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
+      - name: Use only the verified top-level RPMs
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - name: Clean base payload, independent app installs and removals
         shell: bash
         run: |
@@ -143,8 +136,10 @@ jobs:
         with:
           name: experimental-fedora-rpm
           path: /tmp/download
-      - name: Collect this run's candidate payload
-        run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
+      - name: Verify this checkout and all candidate packages before installation
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
+      - name: Use only the verified top-level RPMs
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
       - uses: actions/checkout@v4
         with:
           ref: 6811d7bc0740b614ebe910f905b463eac78b5e16
@@ -210,7 +205,14 @@ jobs:
           path: /tmp/download
           github-token: ${{ github.token }}
           run-id: ${{ inputs.replay_run || github.run_id }}
+      - name: Verify this checkout and all candidate packages before installation
+        if: ${{ !inputs.replay_run }}
+        run: python3 scripts/fedora-candidate.py verify /tmp/download
       - name: Collect this run's candidate payload
+        if: ${{ !inputs.replay_run }}
+        run: mkdir /tmp/candidate && cp /tmp/download/*.rpm /tmp/candidate/
+      - name: Collect historical replay payload (not release evidence)
+        if: ${{ inputs.replay_run }}
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - name: Exercise installed preview as a graphical user
         env:

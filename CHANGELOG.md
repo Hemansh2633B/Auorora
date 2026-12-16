@@ -4,6 +4,8 @@
 
 Validated panel collections and built-in widget instances in both shell clients; Settings panel editor, schema-1 compatibility and revision-checked schema-2 writes. See the [panel guide](docs/PANEL_SYSTEM.md) and [reference matrix](docs/PLASMA_FEATURE_PARITY.md). Not a Plasma dependency or a parity release.
 
+Both launchers now use the shared desktop-entry registry and GIO dispatch. Files can browse supported remote resources read-only. The GTK shell adds StatusNotifier and media-player controls. The Rust portal supports file chooser choices and selecting an installed handler for OpenURI. A new sandbox file-open grant is read-only unless the user allows editing; existing permissions and unsandboxed host access are unchanged. See the [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for the limits of each interface. Fedora candidate artifacts carry a [per-package manifest](docs/FEDORA_INSTALLATION.md#verify-a-ci-candidate).
+
 ## 0.10.0-dev.1 — reliability development milestone
 
 Request-specific portal concurrency checks, a metadata-only GTK task overview, native input turnover regressions and an installed upgrade gate from the merged 0.9 workspace. This development series does not expand the qualified hardware scope or declare 1.0 ready.

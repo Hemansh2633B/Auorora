@@ -30,6 +30,7 @@ ln -s lib "$root/platform/usr/lib64"
 arch=$(flatpak --default-arch)
 printf '[Application]\nname=%s\nruntime=%s/%s/stable\ncommand=probe\n' "$app" "$runtime" "$arch" >"$root/app/metadata"
 flatpak build-export --runtime "$root/repo" "$root/platform" stable
+flatpak build-finish --command=probe "$root/app"
 flatpak build-export "$root/repo" "$root/app" stable
 flatpak build-bundle --runtime "$root/repo" "$root/runtime.flatpak" "$runtime" stable
 flatpak build-bundle "$root/repo" "$root/app.flatpak" "$app" stable

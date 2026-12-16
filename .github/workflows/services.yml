@@ -83,7 +83,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: |
           .github/scripts/ubuntu-apt.sh update
-          .github/scripts/ubuntu-apt.sh install -y flatpak fuse3 libgtk-4-dev libwayland-dev xdg-desktop-portal xauth xvfb xdotool dbus-daemon
+          .github/scripts/ubuntu-apt.sh install -y flatpak fuse3 python3-gi libgtk-4-dev libwayland-dev xdg-desktop-portal xauth xvfb xdotool dbus-daemon
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Restricted Flatpak chooser cancellation and document grant

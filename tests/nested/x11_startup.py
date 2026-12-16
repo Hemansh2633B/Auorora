@@ -53,8 +53,8 @@ def drive(binary):
                         if sender not in chunks: continue
                         chunks[sender].extend(bytes(e.data[1]))
                         if 0 in chunks[sender]: messages.append(bytes(chunks.pop(sender)).split(b'\0')[0])
-                assert seen, 'XWM did not propagate the registered WM_CLASS to the native task identity'
-                assert len(messages)==2
+                assert seen, f'WM_CLASS did not reach native task; wire messages={len(messages)}, launcher={p.poll()}'
+                assert len(messages)==2, f'expected new/remove before expiry; observed {len(messages)}'
                 seq = re.fullmatch(rb'new: ID=(aurora-[0-9a-f]{16}_TIME\d+) NAME=Aurora SCREEN=\d+',messages[0])
                 assert seq and messages[1]==b'remove: ID='+seq[1], 'startup sequence did not retire on mapped ID'
                 assert p.wait(timeout=3)==0

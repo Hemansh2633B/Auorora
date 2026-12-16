@@ -25,7 +25,7 @@ jobs:
           fetch-depth: 0
       - name: Check repository documentation and shell syntax
         run: |
-          python3 -m unittest discover -s tests -p test_doc_links.py
+          python3 -m unittest discover -s tests -p 'test_*.py'
           python3 scripts/check-doc-links.py
           git ls-files -z '*.sh' | xargs -0 -n1 bash -n
       - name: Install compositor build dependencies

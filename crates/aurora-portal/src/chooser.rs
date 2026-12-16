@@ -9,6 +9,7 @@ type Dialog = (
     gtk::FileChooserDialog,
     Vec<(gtk::FileFilter, Filter)>,
     Vec<Choice>,
+    Option<gtk::CheckButton>,
 );
 fn valid_choices(choices: &[Choice]) -> bool {
     let valid = |s: &str| !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
@@ -157,6 +158,13 @@ impl Spec {
         dialog.set_default_response(gtk::ResponseType::Accept);
         dialog.set_modal(self.modal);
         dialog.set_select_multiple(self.multiple);
+        // FileChooser frontends may export writable documents when the backend
+        // omits `writable`. Keep this consent separate from app-supplied choices.
+        let edit = (!self.save && !self.app.is_empty()).then(|| {
+            let b = gtk::CheckButton::with_label("Allow this application to edit the selection");
+            dialog.content_area().prepend(&b);
+            b
+        });
         let app = if self.app.is_empty() {
             "Local application"
         } else {
@@ -221,7 +229,7 @@ impl Spec {
                 dialog.set_choice(id, initial);
             }
         }
-        Some((dialog, filters, self.choices))
+        Some((dialog, filters, self.choices, edit))
     }
     pub async fn show(
         self,
@@ -233,7 +241,8 @@ impl Spec {
         if !matches!(cancel.try_recv(), Err(async_channel::TryRecvError::Empty)) {
             return (1, Options::new());
         }
-        let Some((dialog, filters, choices)) = self.dialog() else {
+        let save = self.save;
+        let Some((dialog, filters, choices, edit)) = self.dialog() else {
             return super::reject();
         };
         // The cancel gesture belongs to this dialog, not to the focused file
@@ -281,6 +290,10 @@ impl Spec {
                     uris.push(f.uri().to_string())
                 }
                 let mut opts = Options::new();
+                opts.insert(
+                    "writable".into(),
+                    (save || edit.as_ref().is_some_and(|b| b.is_active())).into(),
+                );
                 opts.insert("uris".into(), Value::from(uris).try_to_owned().ok()?);
                 if let Some(f) = dialog.filter() {
                     if let Some((_, spec)) = filters.into_iter().find(|(v, _)| *v == f) {

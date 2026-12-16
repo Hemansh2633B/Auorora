@@ -1,4 +1,17 @@
-# Release readiness: Aurora 0.9
+# Release readiness
+
+## Current 0.11 candidate
+
+Qualify a single commit, not a collection of green steps from different builds. Record the commit, workflow run IDs, the Fedora artifact ID and the digest printed by the [RPM manifest verifier](FEDORA_INSTALLATION.md#verify-a-ci-candidate). Install these same bytes for the physical and manual accessibility runs. The upgrade baseline for this series is merged 0.10 (`6811d7bc`). Required software runs on this commit:
+
+- Rust CI and Native backend, including nested X11 startup correlation, portal responses, player owner turnover and paired service measurements.
+- Desktop services: portal, laptop controls (including a packaged VLC player), host document revocation and `flatpak-document` (the sandbox must actually lose read access).
+- Native application suite: short graphical interaction and both 1800-second soaks.
+- Fedora package: RPM build, clean base/apps, upgrade/removal, and installed graphical user. A historical replay or a source-tree launch is not the installed candidate gate.
+
+Use the [physical worksheet](HARDWARE_VALIDATION.md#08-operator-worksheet-separate-run-per-shell), [manual accessibility procedure](SHELL_ACCESSIBILITY_TESTING.md) and [full release gates](ROAD_TO_1.0.md) for the remaining observations. See [compatibility evidence](COMPATIBILITY_TESTING.md#evidence-boundary) for results that apply only to earlier commits. This checklist is not a sign-off.
+
+## Historical Aurora 0.9 checklist
 
 PR merge readiness is not release sign-off. Complete these for the **final proposed release artifact**, not merely for an earlier dev build. Attach evidence before checking a box.
 

@@ -128,8 +128,14 @@ class Backend:
             dialog.add_buttons('_Cancel', Gtk.ResponseType.CANCEL, verb, Gtk.ResponseType.ACCEPT)
             dialog.set_default_response(Gtk.ResponseType.ACCEPT)
             banner = Gtk.Label(label=f'{verb} · {label(app, 180) or "Local application"}\n{label(title, 180)}')
-            banner.show()
-            dialog.set_extra_widget(banner)
+            extras = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            extras.add(banner)
+            edit = None
+            if app and not save:
+                edit = Gtk.CheckButton(label='Allow this application to edit the selection')
+                extras.add(edit)
+            extras.show_all()
+            dialog.set_extra_widget(extras)
             dialog.set_modal(opts.get('modal', True))
             dialog.set_local_only(True)
             dialog.set_select_multiple(not save and opts.get('multiple', False))
@@ -188,7 +194,8 @@ class Backend:
                 files = widget.get_files()
                 if not files or len(files) > 256 or any(not f.is_native() for f in files):
                     return self.finish(handle, 2)
-                values = {'uris': GLib.Variant('as', [f.get_uri() for f in files])}
+                values = {'uris': GLib.Variant('as', [f.get_uri() for f in files]),
+                          'writable': GLib.Variant('b', save or bool(edit and edit.get_active()))}
                 selected = filters.get(widget.get_filter())
                 if selected:
                     values['current_filter'] = GLib.Variant('(sa(us))', selected)

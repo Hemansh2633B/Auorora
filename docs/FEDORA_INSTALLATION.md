@@ -13,6 +13,16 @@ Aurora is a development package, not an official Fedora package. Keep a known-wo
 
 The session and suite splits require a **native-enabled** build. All RPMs in a transaction should come from the same build. The [RPM spec](../packaging/fedora/aurora.spec) lists the exact dependencies and file ownership.
 
+## Verify a CI candidate
+
+Download `experimental-fedora-rpm` from the Fedora workflow for the proposed commit and extract it into an empty directory. On Fedora, from a checkout of that exact commit, run:
+
+```sh
+python3 scripts/fedora-candidate.py verify /path/to/extracted-artifact
+```
+
+`candidate.json` identifies the source SHA, `Cargo.lock` digest and each of the eleven installable RPMs by NEVRA, size and SHA-256. Keep the workflow run URL, artifact ID and manifest digest with the qualification record. Verification checks consistency with the checkout and package bytes; it is **not** a publisher signature. CI artifacts are unsigned development builds. Do not disable signature checks for public repositories. An installed replay of older RPMs is not a new candidate build.
+
 ## Install the suite
 
 If a repository containing the matching Aurora RPMs is already configured:

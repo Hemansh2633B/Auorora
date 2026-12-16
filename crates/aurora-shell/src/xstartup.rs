@@ -118,6 +118,9 @@ fn track(display: &str, ready: mpsc::SyncSender<String>) -> Result<()> {
         AtomEnum::STRING,
         b"Aurora",
     )?;
+    // Unlike waiting for a reply, waiting for an unsolicited event does not
+    // flush x11rb’s write buffer. Submit the property before waiting on it.
+    c.flush()?;
     let time = loop {
         if let Event::PropertyNotify(e) = c.wait_for_event()? {
             if e.window == source {
@@ -146,8 +149,10 @@ fn track(display: &str, ready: mpsc::SyncSender<String>) -> Result<()> {
     if ready.send(id.clone()).is_ok() {
         while Instant::now() < end && !matched {
             // Bound work even when an unrelated X client floods the root with events.
+            let mut drained = false;
             for _ in 0..64 {
                 let Some(event) = c.poll_for_event()? else {
+                    drained = true;
                     break;
                 };
                 if let Event::MapNotify(e) = event {
@@ -166,7 +171,7 @@ fn track(display: &str, ready: mpsc::SyncSender<String>) -> Result<()> {
                     }
                 }
             }
-            if !matched {
+            if drained && !matched {
                 let dur = end.saturating_duration_since(Instant::now());
                 if dur.is_zero() {
                     break;
