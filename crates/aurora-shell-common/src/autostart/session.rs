@@ -1,7 +1,8 @@
 //! One supervisor invocation per login. A submitted application is not a live PID.
 use super::*;
-use futures_util::{stream, StreamExt};
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const SD: &str = "org.freedesktop.systemd1";
 const MANAGER: &str = "/org/freedesktop/systemd1";
@@ -19,6 +20,8 @@ pub struct Report {
 pub struct Record {
     pub backend: String,
     pub state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ordering_note: Option<String>,
     pub dispatch_us: u128,
     pub timestamp_ms: u128,
 }
@@ -26,6 +29,7 @@ fn record(backend: &str, state: &str) -> Record {
     Record {
         backend: backend.into(),
         state: state.into(),
+        ordering_note: None,
         dispatch_us: 0,
         timestamp_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -325,52 +329,81 @@ async fn execute(
     let mut total = 0;
     for phase in 0..3 {
         let t = Instant::now();
-        let mut pending: Vec<_> = entries
+        let items: Vec<_> = entries
             .iter()
             .filter(|e| e.phase == phase && e.decision == "eligible")
             .collect();
-        while !pending.is_empty() {
-            let mut batch = Vec::new();
-            for &e in &pending {
-                if batch.len() == limit {
-                    break;
-                }
-                if e.after.is_empty()
-                    || !pending
-                        .iter()
-                        .any(|a| a.id.strip_suffix(".desktop") == Some(&e.after))
-                {
-                    batch.push(e)
-                }
+        let indices: BTreeMap<_, _> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| Some((e.id.strip_suffix(".desktop")?, i)))
+            .collect();
+        let parent: Vec<_> = items
+            .iter()
+            .map(|e| indices.get(e.after.as_str()).copied())
+            .collect();
+        let mut dependents = vec![Vec::new(); items.len()];
+        let mut ready = BTreeSet::new();
+        let mut waiting: BTreeSet<_> = (0..items.len()).collect();
+        for (i, p) in parent.iter().enumerate() {
+            if let Some(p) = *p {
+                dependents[p].push(i)
+            } else {
+                ready.insert(i);
             }
-            if batch.is_empty() {
-                batch.push(pending[0])
-            } // Plasma also breaks cycles rather than deadlocking login.
-            pending.retain(|e| !batch.iter().any(|b| b.id == e.id));
-            let mut work = stream::iter(batch.into_iter().map(|e| {
+        }
+        let mut work = FuturesUnordered::new();
+        while !waiting.is_empty() || !work.is_empty() {
+            let mut cycle_break = None;
+            if ready.is_empty() && work.is_empty() {
+                // All remaining nodes are blocked. Follow the single predecessor
+                // links to an actual cycle: its downstream clients must still wait.
+                let mut i = *waiting.first().expect("blocked phase has waiting entries");
+                let mut visited = BTreeSet::new();
+                while visited.insert(i) {
+                    i = parent[i].expect("blocked entry has predecessor");
+                }
+                ready.insert(i);
+                cycle_break = Some(i);
+            }
+            while work.len() < limit {
+                let Some(i) = ready.pop_first() else { break };
+                waiting.remove(&i);
+                let e = items[i];
                 let bus = bus.as_ref();
                 let capped = total >= 128;
                 total += 1;
-                async move {
+                let note = if cycle_break == Some(i) {
+                    Some("cycle-ordering-hint-ignored")
+                } else if parent[i].is_none() && !e.after.is_empty() {
+                    Some("no-eligible-same-phase-predecessor")
+                } else {
+                    None
+                };
+                work.push(async move {
                     let start = Instant::now();
                     let mut r = match (bus, manager) {
                         _ if external => record("systemd", "external-target"),
-                        _ if bus.is_some() && !env_ready => {
-                            record("none", "activation-environment-failed")
-                        }
+                        (None, _) => record("none", "bus-unavailable"),
+                        (_, None) => record("none", "ownership-unknown"),
+                        _ if !env_ready => record("none", "activation-environment-failed"),
                         _ if capped => record("aurora", "session-budget"),
                         (Some(b), Some(m)) => dispatch(b, m, e, children).await,
-                        _ => record("none", "bus-unavailable"),
                     };
+                    r.ordering_note = note.map(str::to_owned);
                     r.dispatch_us = start.elapsed().as_micros();
-                    (&e.id, r)
-                }
-            }))
-            .buffer_unordered(limit);
-            while let Some((id, r)) = work.next().await {
-                rep.entries.insert(id.clone(), r);
+                    (i, r)
+                });
             }
-            rep.save(dir)?;
+            if let Some((i, r)) = work.next().await {
+                rep.entries.insert(items[i].id.clone(), r);
+                rep.save(dir)?;
+                for &j in &dependents[i] {
+                    if waiting.contains(&j) {
+                        ready.insert(j);
+                    }
+                }
+            }
         }
         rep.phase_ms[phase as usize] = t.elapsed().as_millis();
     }
