@@ -98,6 +98,16 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
         lambda: re.search(r" chooser_output=[1-9]\d*", info()),
         "launcher widget opened compositor chooser",
     )
+    # chooser_output changes before the shell has created a wl_surface. Do not
+    # deliver Escape to the previous keyboard owner in that interval.
+    wait(
+        lambda: re.search(
+            r"^layer=\S+ output=\d+ kind=Overlay .*buffer=true submitted=true .*keyboard=Exclusive focused=true$",
+            info(),
+            re.M,
+        ),
+        "launcher frame submitted and exclusive keyboard focus delivered",
+    )
     key("Escape")
     wait(lambda: " chooser_output=0" in info(), "keyboard dismissal")
     key("Super_L+Shift_L+o")
@@ -131,3 +141,86 @@ def run(out, bin_dir, supervisor, descendants, wait, key, sample, count):
     )
     (out / f"{name}-{count}.json").write_text(json.dumps(data, indent=2) + "\n")
     print("::notice::Panel observation " + json.dumps(data), flush=True)
+
+
+def live_edits(info_binary, wait):
+    """Change the *default* profile on the private bus, never an explicit --config.
+
+    Check actual submitted surfaces and reservations before and after removal.
+    The separate editor driver tests the GUI that produces these transactions.
+    """
+    from gi.repository import Gio, GLib
+
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+
+    def settings(method, params=None):
+        return bus.call_sync(
+            "org.aurora.Settings1",
+            "/org/aurora/Settings1",
+            "org.aurora.Settings1",
+            method,
+            params,
+            None,
+            Gio.DBusCallFlags.NONE,
+            4000,
+            None,
+        ).unpack()
+
+    def apply(text):
+        rev, _, valid = settings("Read")
+        assert valid
+        settings("Apply", GLib.Variant("(ss)", (rev, text)))
+
+    def layout():
+        text = sp.check_output([info_binary, "--compositor-only"], text=True, timeout=4)
+        m = re.search(
+            r"^output=\d+ aurora-0 (\d+)x(\d+) at 0,0 .* work=(\d+)x(\d+)\+(\d+)\+(\d+)$",
+            text,
+            re.M,
+        )
+        if m is None:
+            return None
+        w, h, ww, wh, wx, wy = map(int, m.groups())
+        panels = len(
+            re.findall(r"^layer=panel .*buffer=true submitted=true ", text, re.M)
+        )
+        return panels, w - ww, h - wh, wx, wy
+
+    original = settings("Read")[1]
+    baseline = wait(
+        lambda: v if (v := layout()) and v[0] == 1 and v[2] >= 24 else None,
+        "default GTK panel committed",
+    )
+    left = "schema_version=2\n[[shell.panels]]\nid='left'\nedge='left'\nthickness=80\nwidgets=[{id='watch',kind='clock'}]\n"
+    bottom = "[[shell.panels]]\nid='bottom'\nedge='bottom'\nthickness=42\nwidgets=[{id='apps',kind='launcher'}]\n"
+    apply(left + bottom)
+    wait(
+        lambda: (
+            (v := layout())
+            and v[0] == 2
+            and v[1] >= 80
+            and v[2] >= 42
+            and v[3] == v[1]
+            and v[4] == 0
+        ),
+        "live left and bottom work areas",
+    )
+    apply("schema_version=2\n" + bottom)
+    wait(
+        lambda: (
+            (v := layout())
+            and v[0] == 1
+            and v[1] == 0
+            and v[2] >= 42
+            and v[3:] == (0, 0)
+        ),
+        "left rail withdrawn without restarting shell",
+    )
+    apply("schema_version=2\n[shell]\npanels=[]\n")
+    wait(lambda: layout() == (0, 0, 0, 0, 0), "last panel removed; whole output usable")
+    apply(original)
+    wait(lambda: layout() == baseline, "legacy work area restored")
+    print(
+        "Live GTK panel transactions reserved left and bottom, released each zone and restored the original panel",
+        flush=True,
+    )

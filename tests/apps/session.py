@@ -11,6 +11,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--seconds", type=int, default=0)
 parser.add_argument("--panel-count", type=int, choices=(1, 2))
+parser.add_argument("--live-panels", action="store_true")
 parser.add_argument("--portal-review", action="store_true")
 parser.add_argument("--shell-review", action="store_true")
 parser.add_argument(
@@ -193,7 +194,28 @@ with tempfile.TemporaryDirectory(prefix="s", dir="/tmp") as t, ExitStack() as cl
         check=True,
         timeout=5,
     )
+    if args.live_panels:
+        import panel_review
+
+        panel_review.live_edits(bin_dir / "aurora-session-info", wait)
+        supervisor.terminate()
+        assert supervisor.wait(timeout=20) == 143 and not list(r.iterdir())
+        raise SystemExit(0)
     if args.portal_review:
+        # A private bus socket exists before its supervisor starts the portal.
+        # Observe ownership without starting a competing activatable frontend.
+        sp.run(
+            [
+                "gdbus",
+                "wait",
+                "--session",
+                "--timeout",
+                "20",
+                "org.freedesktop.portal.Desktop",
+            ],
+            check=True,
+            timeout=22,
+        )
         sp.run(
             ["/usr/bin/python3", "tests/services/portal-client.py"],
             env=dict(

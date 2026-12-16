@@ -59,14 +59,23 @@ jobs:
             fi
             grep '^::notice::Panel observation' /tmp/panels
           done; done
+      - name: Live GTK layout migration and work-area release
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        run: |
+          if ! AURORA_GTK_SHELL=1 xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --live-panels --output "$RUNNER_TEMP/suite/panels" >/tmp/live-panels 2>&1; then
+            tail -c 3600 /tmp/live-panels | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
+          grep '^Live GTK panel transactions' /tmp/live-panels
       - name: Source-tree Wayland portal frontend (same four-request driver as RPM)
-        if: matrix.seconds == 0 && success()
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
         run: |
           if ! xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' /usr/bin/python3 tests/apps/session.py --portal-review --output "$RUNNER_TEMP/suite/portal" >/tmp/source-portal 2>&1; then
             tail -c 3800 /tmp/source-portal | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
           fi
           grep '^Frontend OpenFile' /tmp/source-portal
       - name: Exercise applications and capture rendered windows
+        id: applications
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           AURORA_GTK_SHELL: ${{ matrix.gtk_soak && '1' || '0' }}
         run: |
@@ -81,13 +90,13 @@ jobs:
         if: matrix.seconds == 0
         run: /usr/bin/python3 tests/apps/test_review.py
       - name: Publish files visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/files.png"
       - name: Publish terminal visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/terminal.png"
       - name: Publish system-monitor visual review thumbnail
-        if: ${{ !cancelled() && matrix.seconds == 0 && steps.build.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.seconds == 0 && steps.applications.outcome == 'success' }}
         run: /usr/bin/python3 tests/apps/review.py "$RUNNER_TEMP/suite/system-monitor.png"
       - name: GTK panel, launcher and window chooser via AT-SPI
         id: shell_review
