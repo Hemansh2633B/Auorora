@@ -129,6 +129,22 @@ fn main() -> Result<()> {
             .block_on(aurora_shell_common::launch::open(&id, &files))?;
         return Ok(());
     }
+    if flag.as_deref() == Some(std::ffi::OsStr::new("--desktop-action")) {
+        let id = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop ID")?;
+        let key = args
+            .next()
+            .and_then(|v| v.into_string().ok())
+            .ok_or("missing desktop action")?;
+        if args.next().is_some() {
+            return Err("unexpected desktop action argument".into());
+        }
+        gdk_pixbuf::glib::MainContext::default()
+            .block_on(aurora_shell_common::launch::desktop_action(&id, &key, None))?;
+        return Ok(());
+    }
     let live = flag.is_none();
     let config = match flag {
         Some(flag) if flag == "--config" => {

@@ -36,3 +36,31 @@ pub async fn open_with_context(
     .map_err(|_| "Application activation timed out")?
     .map_err(|_| "Application activation failed".into())
 }
+
+/// Dispatch an advertised, validated desktop action. GIO has no per-action
+/// success result. Flushing means submitted, not that a window opened.
+pub async fn desktop_action(
+    id: &str,
+    key: &str,
+    context: Option<&gio::AppLaunchContext>,
+) -> Result<(), String> {
+    let bus = glib::future_with_timeout(
+        std::time::Duration::from_secs(2),
+        gio::bus_get_future(gio::BusType::Session),
+    )
+    .await
+    .map_err(|_| "Session bus timed out")?
+    .map_err(|_| "Session bus unavailable")?;
+    let entry = apps::lookup(id).ok_or("Application is no longer registered")?;
+    let app = entry.desktop_info().ok_or("Desktop entry unavailable")?;
+    if !entry.actions.iter().any(|a| a == key)
+        || !app.list_actions().iter().any(|a| a.as_str() == key)
+    {
+        return Err("Desktop action unavailable".into());
+    }
+    app.launch_action(key, context);
+    glib::future_with_timeout(std::time::Duration::from_secs(2), bus.flush_future())
+        .await
+        .map_err(|_| "Desktop action flush timed out")?
+        .map_err(|_| "Desktop action flush failed".into())
+}

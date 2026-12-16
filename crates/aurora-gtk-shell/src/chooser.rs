@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 enum Action {
-    App(gio::AppInfo, String, Vec<String>),
+    App(gio::AppInfo, Rc<aurora_shell_common::apps::App>),
     Place(PathBuf),
     Task(u64),
     Settings(&'static str),
@@ -44,7 +44,7 @@ fn application_rows(shell: &Shell, mut catalog: Vec<aurora_shell_common::apps::A
             app.display_name().to_string(),
             detail,
             app.icon(),
-            Action::App(app, entry.search, entry.categories),
+            Action::App(app, Rc::new(entry)),
         ));
     }
     rows
@@ -254,7 +254,7 @@ pub(super) fn chooser(
                         (switch || text.starts_with('@'))
                             && format!("{name} {detail}").to_lowercase().contains(&query)
                     }
-                    Action::App(_, index, cats) => {
+                    Action::App(_, entry) => {
                         !switch
                             && calc.is_none()
                             && section.is_none()
@@ -262,8 +262,13 @@ pub(super) fn chooser(
                             && place.is_none()
                             && !text.starts_with('@')
                             && query.strip_prefix("category:").map_or_else(
-                                || index.contains(&query),
-                                |cat| cats.iter().any(|v| v.eq_ignore_ascii_case(cat.trim())),
+                                || entry.search.contains(&query),
+                                |cat| {
+                                    entry
+                                        .categories
+                                        .iter()
+                                        .any(|v| v.eq_ignore_ascii_case(cat.trim()))
+                                },
                             )
                     }
                 };
@@ -313,13 +318,11 @@ pub(super) fn chooser(
                         );
                     }
                 }
-                if let Action::App(app, _, _) = action {
+                if let Action::App(app, entry) = action {
                     if let Some(desktop) = app.downcast_ref::<gio::DesktopAppInfo>() {
-                        app_menu(&item, desktop, peer.clone());
-                        if let Some(id) = app
-                            .id()
-                            .filter(|_| app.supports_files() || app.supports_uris())
-                        {
+                        app_menu(&item, desktop, entry, peer.clone());
+                        if app.supports_files() || app.supports_uris() {
+                            let id = entry.id.clone();
                             let weak = peer.clone();
                             aurora_ui::file_clipboard::drop_files(&item, move |paths| {
                                 let files =
@@ -414,35 +417,30 @@ pub(super) fn chooser(
                 }
             }
             Some(Action::Task(id)) => shell.send(&format!("2 focus {output} {id}")),
-            Some(Action::App(a, _, _)) => {
-                if let Some(id) = a.id() {
-                    let note = note.clone();
-                    let weak = Rc::downgrade(&shell);
-                    glib::spawn_future_local(async move {
-                        let context = gdk::Display::default()
-                            .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
-                        match aurora_shell_common::launch::open_with_context(
-                            &id,
-                            &[],
-                            context.as_ref(),
-                        )
+            Some(Action::App(_, entry)) => {
+                let id = entry.id.clone();
+                let note = note.clone();
+                let weak = Rc::downgrade(&shell);
+                glib::spawn_future_local(async move {
+                    let context = gdk::Display::default()
+                        .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
+                    match aurora_shell_common::launch::open_with_context(&id, &[], context.as_ref())
                         .await
-                        {
-                            Ok(()) => {
-                                if let Some(s) = weak.upgrade() {
-                                    if s.config.privacy.remember_launches {
-                                        let mut recent = s.recent.borrow_mut();
-                                        recent.retain(|r| r != id.as_str());
-                                        recent.push_front(id.to_string());
-                                        recent.truncate(12);
-                                    }
-                                    s.send("1 launcher 0");
+                    {
+                        Ok(()) => {
+                            if let Some(s) = weak.upgrade() {
+                                if s.config.privacy.remember_launches {
+                                    let mut recent = s.recent.borrow_mut();
+                                    recent.retain(|r| r != id.as_str());
+                                    recent.push_front(id.to_string());
+                                    recent.truncate(12);
                                 }
+                                s.send("1 launcher 0");
                             }
-                            Err(e) => note.set_text(&e),
                         }
-                    });
-                }
+                        Err(e) => note.set_text(&e),
+                    }
+                });
             }
             None => (),
         }
@@ -513,31 +511,38 @@ pub(super) fn chooser(
 
 /// Advertised desktop actions only. GIO owns Exec expansion just as for a
 /// normal application launch; search strings never become command lines.
-fn app_menu(row: &gtk::ListBoxRow, app: &gio::DesktopAppInfo, peer: std::rc::Weak<Shell>) {
+fn app_menu(
+    row: &gtk::ListBoxRow,
+    app: &gio::DesktopAppInfo,
+    entry: &aurora_shell_common::apps::App,
+    peer: std::rc::Weak<Shell>,
+) {
     let group = gio::SimpleActionGroup::new();
     let menu = gio::Menu::new();
-    for (i, id) in app.list_actions().iter().take(16).enumerate() {
+    for (i, id) in entry.actions.iter().take(16).enumerate() {
         let key = format!("action{i}");
         let a = gio::SimpleAction::new(&key, None);
         let title = app.action_name(id);
         menu.append(Some(&title), Some(&format!("desktop.{key}")));
         let id = id.to_string();
-        let app = app.clone();
+        let entry = entry.id.clone();
         let weak = peer.clone();
         a.connect_activate(move |_, _| {
-            if let Some(s) = weak.upgrade() {
-                let Some(current) = app
-                    .id()
-                    .and_then(|key| aurora_shell_common::launch::registered(&key))
-                else {
-                    return;
-                };
-                if !current.list_actions().iter().any(|key| key.as_str() == id) {
-                    return;
+            let (weak, entry, id) = (weak.clone(), entry.clone(), id.clone());
+            let context = gdk::Display::default()
+                .map(|d| d.app_launch_context().upcast::<gio::AppLaunchContext>());
+            glib::spawn_future_local(async move {
+                match aurora_shell_common::launch::desktop_action(&entry, &id, context.as_ref())
+                    .await
+                {
+                    Ok(()) => {
+                        if let Some(s) = weak.upgrade() {
+                            s.send("1 launcher 0");
+                        }
+                    }
+                    Err(_) => eprintln!("Desktop action unavailable"),
                 }
-                current.launch_action(&id, None::<&gio::AppLaunchContext>);
-                s.send("1 launcher 0");
-            }
+            });
         });
         group.add_action(&a);
     }

@@ -34,6 +34,9 @@ if sys.argv[1] == 'service':
     def record(_app, files, _n, _hint):
         with log.open('a') as out:
             print(json.dumps(['open', [f.get_uri() for f in files]]), file=out)
+    action = Gio.SimpleAction.new('Compose', None)
+    action.connect('activate', lambda *_: log.write_text(json.dumps(['action', 'Compose']) + '\n'))
+    app.add_action(action)
     app.connect('open', record)
     app.connect('activate', lambda a: log.write_text(json.dumps(['activate']) + '\n'))
     sys.exit(app.run([]))
@@ -68,9 +71,20 @@ for code, arguments, expected in [('f', files[:1], [str(files[0])]), ('F', files
     entry('probe', f'Exec={helper} %c %i %k %% %{code}\nIcon=sample-icon\nPath={root}')
     invoke('probe', *arguments)
     assert records() == [[str(root), ['Probe App','--icon','sample-icon',str(apps/'probe.desktop'), '%', *expected]]]
-entry('org.example.AuroraBus', f'DBusActivatable=true\nExec={helper} WRONG-FALLBACK %U')
+def action(name, key, ok=True):
+    result = subprocess.run([shell, '--desktop-action', name + '.desktop', key], timeout=10)
+    assert (result.returncode == 0) == ok
+
+entry('direct-action', f'Exec=/bin/false\nActions=Compose;Ignored;\n[Desktop Action Compose]\nName=Compose\nExec={helper} "two words" %%\n[Desktop Action Ignored]\nName=Ignored\nExec=/bin/sh -c false')
+action('direct-action', 'Compose')
+assert records()[0][1] == ['two words', '%']
+action('direct-action', 'Unregistered', ok=False)
+action('direct-action', 'Ignored', ok=False)
+entry('org.example.AuroraBus', f'DBusActivatable=true\nExec={helper} WRONG-FALLBACK %U\nActions=Compose;\n[Desktop Action Compose]\nName=Compose\nExec={helper} WRONG-ACTION-FALLBACK')
 invoke('org.example.AuroraBus', 'https://example.invalid/b')
 assert records() == [['open', ['https://example.invalid/b']]]
+action('org.example.AuroraBus', 'Compose')
+assert records() == [['action', 'Compose']]
 # GIO must delegate Terminal=true to a terminal provider rather than silently
 # executing the application without a terminal. This records the provider argv;
 # it is distinct from the graphical VTE qualification.

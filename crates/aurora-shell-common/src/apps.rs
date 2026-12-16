@@ -188,15 +188,25 @@ fn executable(s: &str) -> bool {
 
 fn parse(s: &str, path: &Path) -> Option<App> {
     let mut main = false;
+    let mut action_group = None;
+    let mut action_exec = HashMap::new();
     let mut fields = HashMap::new();
     for line in s.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             main = line == "[Desktop Entry]";
+            action_group = line
+                .strip_prefix("[Desktop Action ")
+                .and_then(|s| s.strip_suffix(']'));
+            if let Some(key) = action_group {
+                action_exec.entry(key).or_insert("");
+            }
         } else if main && !line.starts_with('#') {
             if let Some((k, v)) = line.split_once('=') {
                 fields.insert(k.trim(), v.trim());
             }
+        } else if let (Some(key), Some(exec)) = (action_group, line.strip_prefix("Exec=")) {
+            action_exec.insert(key, exec.trim());
         }
     }
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
@@ -240,6 +250,15 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     let keywords = list_values(localized("Keywords"))?;
     let desc = unescape(localized("Comment"))?;
     let wd = unescape(get("Path"))?;
+    let actions = list_values(get("Actions"))?
+        .into_iter()
+        .filter(|key| {
+            action_exec.get(key.as_str()).is_some_and(|exec| {
+                (dbus_activatable && exec.is_empty())
+                    || args(exec, &name, &icon_name, path).is_some()
+            })
+        })
+        .collect();
     Some(App {
         search: format!(
             "{name} {} {} {desc} {} {} {}",
@@ -259,7 +278,7 @@ fn parse(s: &str, path: &Path) -> Option<App> {
         icon: None,
         categories: list_values(get("Categories"))?,
         mime_types: list_values(get("MimeType"))?,
-        actions: list_values(get("Actions"))?,
+        actions,
         startup_wm_class: get("StartupWMClass").into(),
         startup_notify: get("StartupNotify") == "true",
         terminal: get("Terminal") == "true",
@@ -670,7 +689,7 @@ mod tests {
         let dir = root.join("exports/share/applications");
         fs::create_dir_all(&dir).unwrap();
         let registered = root.join("entry");
-        fs::write(&registered,"[Desktop Entry]\nType=Application\nName=Editor\nGenericName=Text Tool\nTerminal=true\nDBusActivatable=true\nStartupNotify=true\nStartupWMClass=External\nCategories=Office;\nMimeType=text/plain;x-scheme-handler/example;\nActions=Compose;\nIcon=/tmp/icon.svg\nX-KDE-AliasFor=legacy-editor.desktop").unwrap();
+        fs::write(&registered,"[Desktop Entry]\nType=Application\nName=Editor\nGenericName=Text Tool\nTerminal=true\nDBusActivatable=true\nStartupNotify=true\nStartupWMClass=External\nCategories=Office;\nMimeType=text/plain;x-scheme-handler/example;\nActions=Compose;\nIcon=/tmp/icon.svg\nX-KDE-AliasFor=legacy-editor.desktop\n[Desktop Action Compose]\nName=Compose").unwrap();
         std::os::unix::fs::symlink(&registered, dir.join("org.example.Editor.desktop")).unwrap();
         let mut list = scan(vec![root.join("exports/share")], |_| {});
         assert_eq!(list.len(), 1);
