@@ -216,13 +216,30 @@ pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
             return Err(bad("expected one to sixteen widgets per panel"));
         }
         let mut wids = HashSet::new();
+        let mut kinds = Vec::new();
         for w in &p.widgets {
+            if kinds.contains(&w.kind) {
+                return Err(bad(
+                    "repeat widget kinds on different panels, not within one panel",
+                ));
+            }
+            kinds.push(w.kind);
             if !valid_id(&w.id) || !wids.insert(&w.id) || w.hour12 && w.kind != Kind::Clock {
                 return Err(bad("invalid widget ID or clock option"));
             }
         }
     }
     Ok(())
+}
+/// Serialize just the layout fragment, so the transaction can retain unrelated TOML comments.
+pub fn encode(panels: &[Panel]) -> Result<String, ConfigError> {
+    validate(panels)?;
+    #[derive(Serialize)]
+    struct Layout<'a> {
+        panels: &'a [Panel],
+    }
+    toml::to_string(&Layout { panels })
+        .map_err(|_| ConfigError::InvalidValue("cannot encode panels"))
 }
 #[cfg(test)]
 mod tests {

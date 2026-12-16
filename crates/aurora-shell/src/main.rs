@@ -3,7 +3,10 @@ use aurora_shell_common::apps;
 mod paint;
 mod status;
 mod wallpaper;
-use aurora_core::config::{Config, ShellConfig};
+use aurora_core::{
+    config::{Config, ShellConfig},
+    panels::{Kind as WidgetKind, Panel, Style},
+};
 use smithay_client_toolkit::reexports::{
     calloop::{generic::Generic, EventLoop, Interest, LoopSignal, Mode, PostAction},
     calloop_wayland_source::WaylandSource,
@@ -62,6 +65,7 @@ enum Kind {
     Launcher,
 }
 struct Pane {
+    panel: Option<Panel>,
     role: LayerSurface,
     out: wl_output::WlOutput,
     kind: Kind,
@@ -305,8 +309,14 @@ impl Shell {
             p.dirty |= p.kind == kind;
         }
     }
-    fn create(&mut self, qh: &QueueHandle<Self>, out: wl_output::WlOutput, kind: Kind) {
-        if self.panes.len() >= 24 {
+    fn create(
+        &mut self,
+        qh: &QueueHandle<Self>,
+        out: wl_output::WlOutput,
+        kind: Kind,
+        panel: Option<Panel>,
+    ) {
+        if self.panes.len() >= 80 {
             return;
         }
         let (l, anchor, size, key, zone) = match kind {
@@ -317,18 +327,19 @@ impl Shell {
                 KeyboardInteractivity::None,
                 -1,
             ),
-            Kind::Panel => (
-                Layer::Top,
-                (if self.settings.panel_edge == aurora_core::config::PanelEdge::Top {
-                    Anchor::TOP
-                } else {
-                    Anchor::BOTTOM
-                }) | Anchor::LEFT
-                    | Anchor::RIGHT,
-                (0, self.settings.panel_height as u32),
-                KeyboardInteractivity::None,
-                self.settings.panel_height as i32,
-            ),
+            Kind::Panel => {
+                let (a, size, zone) = panel
+                    .as_ref()
+                    .expect("panel role needs definition")
+                    .geometry();
+                (
+                    Layer::Top,
+                    Anchor::from_bits_truncate(a),
+                    size,
+                    KeyboardInteractivity::None,
+                    zone,
+                )
+            }
             Kind::Launcher => (
                 Layer::Overlay,
                 Anchor::empty(),
@@ -350,6 +361,7 @@ impl Shell {
         role.set_keyboard_interactivity(key);
         role.commit();
         self.panes.push(Pane {
+            panel,
             role,
             out,
             kind,
@@ -380,7 +392,7 @@ impl Shell {
                 }
                 self.selected = 0;
                 self.apps = apps::discover_with_icons(&self.settings.favorites);
-                self.create(qh, out, Kind::Launcher);
+                self.create(qh, out, Kind::Launcher, None);
             }
         }
     }
@@ -453,6 +465,78 @@ impl Shell {
                         .is_some_and(|p| wallpaper::draw(p, &mut c, self.settings.background))
                     {
                         c.fill(self.settings.background);
+                    }
+                }
+                Kind::Panel if self.settings.panels.is_some() => {
+                    let spec = pane.panel.as_ref().expect("panel");
+                    let vertical = spec.vertical();
+                    c.fill(if spec.style == Style::Accent {
+                        accent
+                    } else {
+                        panel
+                    });
+                    let extent = if vertical { h } else { w };
+                    let n = spec.widgets.len() as i32;
+                    for (i, widget) in spec.widgets.iter().enumerate() {
+                        let start = i as i32 * extent / n;
+                        let end = (i as i32 + 1) * extent / n;
+                        let (x, y, width) = if vertical {
+                            (0, start, w)
+                        } else {
+                            (start, 0, end - start)
+                        };
+                        let caption = match widget.kind {
+                            WidgetKind::Pager => format!("WS {}", self.workspace),
+                            WidgetKind::Clock => {
+                                let hour = self.minute / 60 % 24;
+                                if widget.hour12 {
+                                    format!(
+                                        "{}:{:02}{}",
+                                        (hour + 11) % 12 + 1,
+                                        self.minute % 60,
+                                        if hour < 12 { "a" } else { "p" }
+                                    )
+                                } else {
+                                    format!("{hour:02}:{:02}", self.minute % 60)
+                                }
+                            }
+                            WidgetKind::Tasks => self
+                                .output_state
+                                .info(&pane.out)
+                                .and_then(|i| i.name)
+                                .and_then(|name| self.outputs.get(&name))
+                                .and_then(|id| self.tasks.get(id))
+                                .cloned()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| "Tasks".into()),
+                            WidgetKind::Volume => self
+                                .status
+                                .split(" · ")
+                                .find(|s| s.starts_with("Vol ") || *s == "Muted")
+                                .unwrap_or("Vol —")
+                                .into(),
+                            WidgetKind::Network => self
+                                .status
+                                .split(" · ")
+                                .find(|s| matches!(*s, "Online" | "Connecting" | "Offline"))
+                                .unwrap_or("Net —")
+                                .into(),
+                            k => k.label().to_owned(),
+                        };
+                        c.text(
+                            x + 2,
+                            if vertical {
+                                y + (end - start - 16) / 2
+                            } else {
+                                (h - 16) / 2
+                            },
+                            14.,
+                            &caption
+                                .chars()
+                                .take((width / 11).max(1) as usize)
+                                .collect::<String>(),
+                            fg,
+                        );
                     }
                 }
                 Kind::Panel => {
@@ -672,8 +756,15 @@ impl OutputHandler for Shell {
     }
 
     fn new_output(&mut self, _conn: &Connection, qh: &QueueHandle<Self>, out: wl_output::WlOutput) {
-        self.create(qh, out.clone(), Kind::Background);
-        self.create(qh, out, Kind::Panel);
+        self.create(qh, out.clone(), Kind::Background, None);
+        let name = self
+            .output_state
+            .info(&out)
+            .and_then(|i| i.name)
+            .unwrap_or_default();
+        for spec in self.settings.panels_for(&name) {
+            self.create(qh, out.clone(), Kind::Panel, Some(spec));
+        }
     }
 
     fn update_output(
@@ -891,7 +982,24 @@ impl PointerHandler for Shell {
                 && x >= width - if width >= 800 { 355 } else { 182 }
                 && x < width - 90;
             let start = paint::BRAND + 9 * paint::STEP;
-            let target = if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
+            let target = if self.settings.panels.is_some() {
+                let spec = p.panel.as_ref().expect("panel");
+                let (pos, extent) = if spec.vertical() {
+                    (e.position.1, p.size.1)
+                } else {
+                    (e.position.0, p.size.0)
+                };
+                let index =
+                    ((pos.max(0.) as usize) * spec.widgets.len()) / (extent.max(1) as usize);
+                match spec.widgets.get(index).map(|w| w.kind) {
+                    Some(WidgetKind::Launcher) => 0,
+                    Some(WidgetKind::Tasks) => -2,
+                    Some(WidgetKind::Notifications) => -6,
+                    Some(WidgetKind::Desktop | WidgetKind::Volume | WidgetKind::Network) => -1,
+                    Some(WidgetKind::Pager) => i32::from(self.workspace % 9 + 1),
+                    _ => 10,
+                }
+            } else if width >= 1100 && (start..start + 4 * SHORTCUT_WIDTH).contains(&x) {
                 -3 - (x - start) / SHORTCUT_WIDTH
             } else if width >= 800 && x >= paint::BRAND + 9 * paint::STEP && x < width - 355 {
                 -2

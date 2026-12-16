@@ -1,7 +1,10 @@
 //! Staged GTK shell. Only the compositor can validate and activate a task.
 mod chooser;
 mod desktop;
-use aurora_core::config::{Config, PanelEdge};
+use aurora_core::{
+    config::Config,
+    panels::{Kind as WidgetKind, Panel, Style},
+};
 use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::{
@@ -102,21 +105,30 @@ fn layer(mon: &gdk::Monitor, title: &str, kind: Layer, keyboard: KeyboardMode) -
 }
 struct Head {
     mon: gdk::Monitor,
-    panel: gtk::Window,
     bg: gtk::Window,
     backdrop: gtk::Overlay,
+    panels: Vec<PanelView>,
+}
+struct PanelView {
+    panel: gtk::Window,
+    hour12: bool,
+    volume: gtk::Button,
     spaces: gtk::ComboBoxText,
     space_rows: Vec<(u8, String, bool)>,
     space_admin: gtk::MenuButton,
-    apps: gtk::Button,
+    first: Option<gtk::Widget>,
     listening: Rc<std::cell::Cell<bool>>,
     title: gtk::Label,
     clock: gtk::Label,
     network: gtk::Label,
 }
+impl Drop for PanelView {
+    fn drop(&mut self) {
+        self.panel.destroy()
+    }
+}
 impl Drop for Head {
     fn drop(&mut self) {
-        self.panel.destroy();
         self.bg.destroy();
     }
 }
@@ -160,7 +172,22 @@ impl Shell {
             backdrop.set_child(Some(&picture));
         }
         bg.present();
-        let panel = layer(&mon, "Aurora panel", Layer::Top, KeyboardMode::None);
+        let panels = self
+            .config
+            .shell
+            .panels_for(&mon.connector().unwrap_or_default())
+            .iter()
+            .map(|p| self.panel(&mon, id, p))
+            .collect();
+        Head {
+            mon,
+            bg,
+            backdrop,
+            panels,
+        }
+    }
+    fn panel(self: &Rc<Self>, mon: &gdk::Monitor, id: u64, spec: &Panel) -> PanelView {
+        let panel = layer(mon, "Aurora panel", Layer::Top, KeyboardMode::None);
         panel.set_title(Some(&format!(
             "Aurora panel · {}",
             mon.connector().unwrap_or_default()
@@ -176,24 +203,47 @@ impl Shell {
                 )
             });
         }
-        panel.set_anchor(Edge::Left, true);
-        panel.set_anchor(Edge::Right, true);
-        panel.set_anchor(
-            if self.config.shell.panel_edge == PanelEdge::Top {
-                Edge::Top
-            } else {
-                Edge::Bottom
-            },
-            true,
+        let explicit = self.config.shell.panels.is_some();
+        if explicit {
+            panel.set_title(Some(&format!(
+                "Aurora panel · {} · {}",
+                mon.connector().unwrap_or_default(),
+                spec.id.0
+            )));
+        }
+        let (anchors, (w, h), zone) = spec.geometry();
+        for (bit, edge) in [
+            (1, Edge::Top),
+            (2, Edge::Bottom),
+            (4, Edge::Left),
+            (8, Edge::Right),
+        ] {
+            panel.set_anchor(edge, anchors & bit != 0)
+        }
+        if zone > 0 {
+            panel.auto_exclusive_zone_enable()
+        } else {
+            panel.set_exclusive_zone(0)
+        }
+        panel.set_default_size(
+            if w == 0 { -1 } else { w as i32 },
+            if h == 0 { -1 } else { h as i32 },
         );
-        panel.auto_exclusive_zone_enable();
-        panel.set_default_height(self.config.shell.panel_height.into());
-        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        if spec.style == Style::Accent {
+            panel.add_css_class("accent-panel")
+        }
+        let bar = gtk::Box::new(
+            if spec.vertical() {
+                gtk::Orientation::Vertical
+            } else {
+                gtk::Orientation::Horizontal
+            },
+            4,
+        );
         bar.set_margin_start(4);
         bar.set_margin_end(4);
         panel.set_child(Some(&bar));
         let apps = gtk::Button::with_label("Applications");
-        bar.append(&apps);
         let weak = Rc::downgrade(self);
         apps.connect_clicked(move |_| {
             if let Some(s) = weak.upgrade() {
@@ -213,11 +263,9 @@ impl Shell {
             }
         });
         spaces.update_property(&[gtk::accessible::Property::Label("Current workspace")]);
-        bar.append(&spaces);
         let title = gtk::Label::new(None);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_hexpand(true);
-        bar.append(&title);
         let menu = gtk::MenuButton::builder().label("Desktop").build();
         let pop = gtk::Popover::new();
         let links = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -267,13 +315,11 @@ impl Shell {
         links.append(&status);
         pop.set_child(Some(&links));
         menu.set_popover(Some(&pop));
-        bar.append(&menu);
         let network = gtk::Label::new(None);
         network.set_tooltip_text(Some("Network, battery and volume when available"));
         network.set_ellipsize(gtk::pango::EllipsizeMode::End);
         network.set_max_width_chars(22);
         network.set_margin_end(4);
-        bar.append(&network);
         let clock = gtk::Label::new(None);
         let calendar = gtk::MenuButton::new();
         calendar.set_child(Some(&clock));
@@ -281,7 +327,54 @@ impl Shell {
         date.set_child(Some(&gtk::Calendar::new()));
         calendar.set_popover(Some(&date));
         calendar.update_property(&[gtk::accessible::Property::Label("Calendar")]);
-        bar.append(&calendar);
+        let volume = gtk::Button::with_label("Volume unavailable");
+        let alerts = gtk::Button::with_label("Notifications");
+        for (button, entry) in [
+            (&volume, "aurora-settings.desktop"),
+            (&alerts, "aurora-notifications.desktop"),
+        ] {
+            button.set_sensitive(gio::DesktopAppInfo::new(entry).is_some());
+            button.connect_clicked(move |_| {
+                if let Some(app) = gio::DesktopAppInfo::new(entry) {
+                    if let Err(e) = app.launch(&[], None::<&gio::AppLaunchContext>) {
+                        eprintln!("panel launch: {e}");
+                    }
+                }
+            });
+        }
+        let tasks = gtk::Button::new();
+        if explicit {
+            tasks.set_child(Some(&title));
+        }
+        tasks.update_property(&[gtk::accessible::Property::Label("Task overview")]);
+        let weak = Rc::downgrade(self);
+        tasks.connect_clicked(move |_| {
+            if let Some(s) = weak.upgrade() {
+                s.send(&format!("3 overview {id}"));
+            }
+        });
+        let mut first = None;
+        let mut hour12 = false;
+        for widget in &spec.widgets {
+            let item: &gtk::Widget = match widget.kind {
+                WidgetKind::Launcher => apps.upcast_ref(),
+                WidgetKind::Tasks if !explicit => title.upcast_ref(),
+                WidgetKind::Tasks => tasks.upcast_ref(),
+                WidgetKind::Pager => spaces.upcast_ref(),
+                WidgetKind::Desktop => menu.upcast_ref(),
+                WidgetKind::Network => network.upcast_ref(),
+                WidgetKind::Notifications => alerts.upcast_ref(),
+                WidgetKind::Volume => volume.upcast_ref(),
+                WidgetKind::Clock => {
+                    hour12 = widget.hour12;
+                    calendar.upcast_ref()
+                }
+            };
+            if first.is_none() && widget.kind != WidgetKind::Network {
+                first = Some(item.clone());
+            }
+            bar.append(item);
+        }
         let keys = gtk::EventControllerKey::new();
         let weak = Rc::downgrade(self);
         keys.connect_key_pressed(move |_, key, _, _| {
@@ -296,25 +389,24 @@ impl Shell {
         });
         let listening = Rc::new(std::cell::Cell::new(false));
         let requested = listening.clone();
-        let button = apps.downgrade();
+        let button = first.as_ref().map(|w| w.downgrade());
         panel.connect_is_active_notify(move |w| {
             if w.is_active() && requested.get() {
-                if let Some(button) = button.upgrade() {
+                if let Some(button) = button.as_ref().and_then(|w| w.upgrade()) {
                     button.grab_focus();
                 }
             }
         });
         panel.add_controller(keys);
         panel.present();
-        Head {
-            mon,
+        PanelView {
             panel,
-            bg,
-            backdrop,
+            hour12,
+            volume,
             spaces,
             space_admin,
             space_rows: vec![],
-            apps,
+            first,
             listening,
             title,
             clock,
@@ -331,13 +423,25 @@ impl Shell {
             "Offline"
         };
         for head in self.heads.borrow().values() {
-            head.network.set_text(text);
+            for p in &head.panels {
+                p.network.set_text(text);
+                p.volume.set_label(
+                    service
+                        .split(" · ")
+                        .find(|s| s.starts_with("Vol ") || *s == "Muted")
+                        .unwrap_or("Volume unavailable"),
+                );
+            }
         }
     }
     fn clock(&self) {
-        if let Ok(now) = glib::DateTime::now_local().and_then(|t| t.format("%H:%M")) {
+        if let Ok(now) = glib::DateTime::now_local() {
             for h in self.heads.borrow().values() {
-                h.clock.set_text(&now);
+                for p in &h.panels {
+                    if let Ok(t) = now.format(if p.hour12 { "%I:%M %p" } else { "%H:%M" }) {
+                        p.clock.set_text(&t);
+                    }
+                }
             }
         }
     }
@@ -363,33 +467,37 @@ impl Shell {
                 );
                 self.head(mon, id)
             });
-            let focus = state.panel_keyboard == Some(id);
-            if h.listening.replace(focus) != focus {
-                eprintln!(
-                    "GTK panel keyboard mode {} for output {id}",
-                    if focus { "on" } else { "off" }
-                );
-                h.panel.set_keyboard_mode(if focus {
-                    KeyboardMode::Exclusive
-                } else {
-                    KeyboardMode::None
-                });
-                h.panel.queue_draw(); // commit updated layer interactivity even on a static desktop
-                if focus {
-                    h.panel.set_focus_visible(true);
-                    h.apps.grab_focus();
+            for (index, h) in h.panels.iter_mut().enumerate() {
+                let focus = index == 0 && state.panel_keyboard == Some(id);
+                if h.listening.replace(focus) != focus {
+                    eprintln!(
+                        "GTK panel keyboard mode {} for output {id}",
+                        if focus { "on" } else { "off" }
+                    );
+                    h.panel.set_keyboard_mode(if focus {
+                        KeyboardMode::Exclusive
+                    } else {
+                        KeyboardMode::None
+                    });
+                    h.panel.queue_draw(); // commit updated layer interactivity even on a static desktop
+                    if focus {
+                        h.panel.set_focus_visible(true);
+                        if let Some(first) = &h.first {
+                            first.grab_focus();
+                        }
+                    }
                 }
-            }
-            if h.space_rows != state.spaces
-                || h.spaces.active_id().and_then(|s| s.parse::<u8>().ok()) != Some(state.ws)
-            {
-                h.space_rows.clone_from(&state.spaces);
-                h.spaces.remove_all();
-                let box_ = gtk::Box::new(gtk::Orientation::Vertical, 2);
-                let mut changes = 0;
-                for n in 1..=9 {
-                    let (label, op) =
-                        if let Some((_, name, empty)) = state.spaces.iter().find(|r| r.0 == n) {
+                if h.space_rows != state.spaces
+                    || h.spaces.active_id().and_then(|s| s.parse::<u8>().ok()) != Some(state.ws)
+                {
+                    h.space_rows.clone_from(&state.spaces);
+                    h.spaces.remove_all();
+                    let box_ = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                    let mut changes = 0;
+                    for n in 1..=9 {
+                        let (label, op) = if let Some((_, name, empty)) =
+                            state.spaces.iter().find(|r| r.0 == n)
+                        {
                             let title = if name == &n.to_string() {
                                 format!("Workspace {n}")
                             } else {
@@ -403,26 +511,27 @@ impl Shell {
                         } else {
                             (format!("Create workspace {n}"), "add")
                         };
-                    let b = gtk::Button::with_label(&label);
-                    let weak = Rc::downgrade(self);
-                    b.connect_clicked(move |_| {
-                        if let Some(s) = weak.upgrade() {
-                            s.send(&format!("3 space {op} {n}"));
-                        }
-                    });
-                    box_.append(&b);
-                    changes += 1;
+                        let b = gtk::Button::with_label(&label);
+                        let weak = Rc::downgrade(self);
+                        b.connect_clicked(move |_| {
+                            if let Some(s) = weak.upgrade() {
+                                s.send(&format!("3 space {op} {n}"));
+                            }
+                        });
+                        box_.append(&b);
+                        changes += 1;
+                    }
+                    if changes == 0 {
+                        box_.append(&gtk::Label::new(Some("All workspaces are in use")));
+                    }
+                    let pop = gtk::Popover::new();
+                    pop.set_child(Some(&box_));
+                    h.space_admin.set_popover(Some(&pop));
+                    h.spaces.set_active_id(Some(&state.ws.to_string()));
                 }
-                if changes == 0 {
-                    box_.append(&gtk::Label::new(Some("All workspaces are in use")));
-                }
-                let pop = gtk::Popover::new();
-                pop.set_child(Some(&box_));
-                h.space_admin.set_popover(Some(&pop));
-                h.spaces.set_active_id(Some(&state.ws.to_string()));
+                h.title
+                    .set_text(state.titles.get(&id).map_or("", String::as_str));
             }
-            h.title
-                .set_text(state.titles.get(&id).map_or("", String::as_str));
         }
         heads.retain(|id, _| live.contains(id));
         let home = heads.keys().min().and_then(|id| heads.get(id));
@@ -510,8 +619,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let wallpaper = aurora_shell_common::wallpaper().map(|p| gdk::Texture::for_pixbuf(&p));
     let css = gtk::CssProvider::new();
     css.load_from_data(&format!(
-        "window.wallpaper {{ background-color: #{:06x}; }}",
-        cfg.shell.background
+        "window.wallpaper {{ background-color: #{:06x}; }} window.accent-panel {{ background-color: #{:06x}; }}",
+        cfg.shell.background,cfg.shell.accent
     ));
     gtk::style_context_add_provider_for_display(
         &gdk::Display::default().unwrap(),

@@ -201,8 +201,22 @@ unsupported = begin(choices=GLib.Variant('a(ssa(ss)s)', [('enabled','Option',[],
 assert wait('unsupported choices rejected', lambda: responses.get(unsupported))[0] != 0
 assert not window()
 handle = request()
+if wayland:
+    # STATE_SHOWING is published before the compositor necessarily delivers
+    # wl_keyboard.enter. An XTEST Escape at that point goes to the old client.
+    def chooser_focus():
+        for dialog in window():
+            try:
+                if dialog.getState().contains(pyatspi.STATE_ACTIVE) and pyatspi.findDescendant(
+                    dialog, lambda n: n.getState().contains(pyatspi.STATE_FOCUSED)):
+                    return True
+            except (LookupError, RuntimeError):
+                pass
+    wait('mapped chooser has keyboard focus before Escape', chooser_focus)
 subprocess.run([xdotool, 'key', 'Escape'], check=True)
-assert wait('user cancelled', lambda: responses.get(handle))[0] == 1
+code, fields = wait('user cancelled', lambda: responses.get(handle))
+assert code == 1 and not fields.get('uris') and handle not in duplicates
+wait('cancelled chooser retired', lambda: not window() and not registered(handle))
 handle = request()
 outward(front, handle, 'org.freedesktop.portal.Request', 'Close', None)
 wait('request closed and dialog removed', lambda: not window())

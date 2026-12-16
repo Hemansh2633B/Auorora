@@ -1,6 +1,7 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
 mod devices;
 mod fields;
+mod panel_editor;
 mod recorder;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
@@ -12,6 +13,7 @@ struct Loaded {
     original: Vec<String>,
 }
 struct Page {
+    panels: Rc<panel_editor::Editor>,
     _audio: aurora_system_services::audio::Mixer,
     _providers: Vec<aurora_system_services::Watch>,
     window: gtk::Window,
@@ -53,6 +55,7 @@ impl Page {
             return;
         };
         if let Ok(c) = aurora_core::config::Config::parse(&s.text) {
+            self.panels.load(c.shell.panel_layout());
             self.desktop_path
                 .set_text(
                     &match aurora_ui::desktop_dir::location(&c.shell.desktop_directory) {
@@ -122,6 +125,10 @@ impl Page {
                 let mut d = l.document.clone();
                 for (v, old) in self.inputs.iter().zip(&l.original) {
                     v.apply(&mut d, old)
+                }
+                if let Err(e) = self.panels.apply(&mut d) {
+                    self.note.set_text(&e);
+                    return;
                 }
                 let text = d.to_string();
                 if let Err(error) = aurora_core::config::Config::parse(&text) {
@@ -353,6 +360,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         "Notifications",
         "Privacy",
         "About",
+        "Panels",
     ] {
         let page = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -465,6 +473,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         ));
     }
     let p = Rc::new(Page {
+        panels: panel_editor::Editor::new(&pages["Panels"]),
         _audio: devices::audio(&pages["Audio"]),
         _providers,
         window: window.upcast(),
