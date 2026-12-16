@@ -1,126 +1,108 @@
 # Aurora documentation
 
-**Linux/KDE interoperability:** [architecture](COMPATIBILITY_ARCHITECTURE.md) · [matrix](COMPATIBILITY_MATRIX.md) · [compatibility lab](COMPATIBILITY_TESTING.md).
+This index separates day-to-day instructions from implementation notes and historical qualification records. Read the status note on each versioned document before using its commands or results.
 
-**0.11 desktop foundation:** [capability inventory](PLASMA_FEATURE_PARITY.md) · [upstream source map](PLASMA_DESKTOP_REFERENCE.md) · [architecture](PLASMA_PARITY_ARCHITECTURE.md) · [programme](PLASMA_PARITY_ROADMAP.md) · [panels](PANEL_SYSTEM.md) · [widgets](WIDGET_API.md).
+> **Repository status:** the current workspace version is \`0.11.0-dev.1\`. These documents describe a development tree. They do not constitute a 1.0.1 release or certify a hardware configuration.
 
-**First time?** [Start Aurora in a window](../README.md#try-the-gtk-desktop-without-changing-your-login), then follow the [everyday user guide](USER_GUIDE_0.9.md). **Testing a laptop?** Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification), not a nested screenshot. **Contributing?** Start with [development](DEVELOPMENT.md) and [the source-of-truth policy](DOCUMENTATION_POLICY.md).
+## Start here
 
-## Getting started
+- [Project overview and nested preview](../README.md)
+- [First run and Welcome](FIRST_RUN.md)
+- [User guide — 0.9 integrated baseline](USER_GUIDE_0.9.md)
+- [Application catalogue](APPLICATIONS.md)
+- [Known limitations](KNOWN_LIMITATIONS.md)
+- [Compatibility matrix](COMPATIBILITY_MATRIX.md)
 
-- [Using the 0.9 development desktop](USER_GUIDE_0.9.md)
-- [First login and Welcome](FIRST_RUN.md)
-- [Fedora 44: build, install and remove Aurora 0.9](FEDORA_INSTALLATION.md)
+The 0.9 user guide documents the integrated desktop baseline. Where behavior has changed since that milestone, prefer the implementation and current limitation notes over an old screenshot or command.
 
-## Everyday desktop use
+## Use Aurora
 
 - [Desktop directory and ownership](DESKTOP_MANAGER.md)
-- [Working with desktop icons](DESKTOP_ICONS.md)
+- [Desktop icons and placement](DESKTOP_ICONS.md)
 - [Context menus and input ownership](RIGHT_CLICK_AND_CONTEXT_MENUS.md)
-
-## Applications
-
-- [Installed applications and helpers](APPLICATIONS.md)
-- [Aurora Files](FILES.md)
-- [Aurora Terminal](TERMINAL.md)
-- [Aurora System Monitor](SYSTEM_MONITOR.md)
-- [Profile settings](SETTINGS.md)
+- [Window management](WINDOW_MANAGEMENT.md)
+- [Panels and panel editor](PANEL_SYSTEM.md)
+- [Keyboard shortcuts](KEYBOARD_SHORTCUTS.md)
+- [Input and touchpad](INPUT_AND_TOUCHPAD.md)
+- [Laptop function keys](LAPTOP_FUNCTION_KEYS.md)
+- [Files](FILES.md)
+- [Terminal](TERMINAL.md)
+- [System Monitor](SYSTEM_MONITOR.md)
+- [Settings](SETTINGS.md)
 - [Notifications](NOTIFICATIONS.md)
-- [Wayland data transfer](CLIPBOARD.md)
-- [Launcher registration and artwork](APP_ICONS_AND_THEMES.md)
-- [Aurora visual identity — Pixel World](BRAND_IDENTITY.md)
-
-## Shell and window management
-
-- [Window placement and recovery](WINDOW_MANAGER_0.9.md)
-- [Desktop shell and launcher](DESKTOP_SHELL.md)
-- [GTK shell (optional)](GTK4_SHELL.md)
-- [Managing windows in Aurora](WINDOW_MANAGEMENT.md)
-- [Outputs on a nested canvas](OUTPUTS.md)
-
-## Keyboard and laptop input
-
-- [Laptop function row: what Aurora can control](LAPTOP_FUNCTION_KEYS.md)
-- [Function keys and shortcuts](KEYBOARD_SHORTCUTS.md)
-- [Diagnose a function-row key without recording typing](INPUT_DIAGNOSTICS.md)
-- [Native input](INPUT_AND_TOUCHPAD.md)
-- [Keyboard illumination](KEYBOARD_BACKLIGHT.md)
-- [Haptic feedback](HAPTIC_FEEDBACK.md)
-
-## Device controls and services
-
-- [Dependencies and provider availability](DEPENDENCIES.md)
-- [Audio control](AUDIO.md)
-- [Bluetooth](BLUETOOTH.md)
-- [Network](NETWORK.md)
-- [Power](POWER.md)
-- [File access in an Aurora login](PORTALS.md)
-- [Rootless X11 compatibility (opt in)](XWAYLAND.md)
+- [Clipboard](CLIPBOARD.md)
 
 ## Installation and recovery
 
-- [Experimental login on Fedora](NATIVE_SESSION.md)
-- [Recovery boundaries](SESSION_RECOVERY.md)
-- [Start a nested desktop](SESSION_STARTUP.md)
-- [Display preview recovery](DISPLAY_RECOVERY.md)
+- [Fedora build, install, upgrade and removal](FEDORA_INSTALLATION.md)
+- [Nested session startup](SESSION_STARTUP.md)
+- [Experimental native session](NATIVE_SESSION.md)
+- [Session recovery](SESSION_RECOVERY.md)
+- [Display recovery](DISPLAY_RECOVERY.md)
+- [Dependencies and provider availability](DEPENDENCIES.md)
 
-## Development
+Native-session instructions are for controlled testing. Keep a working fallback login and follow the recovery procedure before acquiring a physical seat.
 
-- [Develop and test Aurora 0.9](DEVELOPMENT.md)
-- [Documentation is part of the change](DOCUMENTATION_POLICY.md)
-- [Roadmap after the 0.9 integration](ROADMAP.md)
-- [Aurora 0.9 implementation status](IMPLEMENTATION_STATUS.md)
+## Architecture and compatibility
 
-## Architecture and internals
-
-- [Aurora 0.9 architecture](ARCHITECTURE.md)
-- [KMS card owner: implementation and limits](KMS_CARD_OWNER_DESIGN.md)
-- [Display proposals and the atomicity boundary](MULTI_OUTPUT_TRANSACTIONS.md)
-- [Native seat and device lifetimes](SESSION_LIFECYCLE.md)
-- [Layer-shell policy](LAYER_SHELL.md)
-- [Native backend (experimental)](NATIVE_BACKEND.md)
-- [Bus compatibility contract](DBUS_API_COMPATIBILITY.md)
+- [Architecture and process boundaries](ARCHITECTURE.md)
+- [Wayland, KDE and freedesktop compatibility](COMPATIBILITY_ARCHITECTURE.md)
+- [Compatibility matrix](COMPATIBILITY_MATRIX.md)
+- [Compatibility testing](COMPATIBILITY_TESTING.md)
+- [XWayland compatibility](XWAYLAND_COMPATIBILITY.md)
+- [D-Bus API compatibility](DBUS_API_COMPATIBILITY.md)
 - [Session and system services](DBUS_ARCHITECTURE.md)
-- [GTK4 client conventions](GTK4_DESIGN_SYSTEM.md)
-- [Aurora Architecture Decision Records](DECISIONS.md)
+- [Portal boundaries](PORTALS.md)
+- [Portal security](PORTAL_SECURITY.md)
+- [Window manager](WINDOW_MANAGER_0.9.md)
+- [Layer-shell policy](LAYER_SHELL.md)
+- [Architecture decision records](DECISIONS.md)
 
-## Security and permissions
+## Security, privacy and accessibility
 
-- [Aurora Security Model](SECURITY.md)
-- [Portal authority and proposed capture design](PORTAL_SECURITY.md)
-- [Production interpreter policy](PYTHON_RUNTIME_POLICY.md)
-
-## Testing and qualification
-
-- [Current 0.10 reliability ledger](QUALIFICATION_0.10.md)
-- [Road to 1.0: support scope and gates](ROAD_TO_1.0.md)
-
-- [0.9 development qualification — not signed off](QUALIFICATION_0.9.md)
-- [Release readiness: Aurora 0.9](RELEASE_CHECKLIST.md)
-- [0.9 documentation audit](DOCUMENTATION_AUDIT_0.9.md)
-- [Aurora 0.9 limitations](KNOWN_LIMITATIONS.md)
-- [Hardware validation record](HARDWARE_VALIDATION.md)
+- [Security model](SECURITY.md)
 - [Accessibility scope](ACCESSIBILITY.md)
-- [Desktop accessibility qualification](SHELL_ACCESSIBILITY_TESTING.md)
-- [Application acceptance and reproduction](APPLICATION_TESTING.md)
-- [Testing the nested compositor (0.0.4)](COMPOSITOR_TESTING.md)
-- [Fault tests and evidence scope](FAULT_INJECTION.md)
-- [Aurora Performance Budgets and Benchmarking](PERFORMANCE.md)
-- [What the rootless X11 path actually tests](XWAYLAND_COMPATIBILITY.md)
+- [Manual shell accessibility worksheet](SHELL_ACCESSIBILITY_TESTING.md)
+- [Hardware validation procedure](HARDWARE_VALIDATION.md)
+- [Performance budgets and measurements](PERFORMANCE.md)
 
-## Earlier milestones
+Automated accessibility and hardware fixtures are not substitutes for manual Orca testing, keyboard-only observation or physical-device validation. Record unperformed checks as **NOT RUN**.
 
-Historical baselines, proposals and test results below describe their original revision. Use the 0.9 guides above for current install or login instructions.
+## Development and contribution
 
-- [0.8 development architecture](ARCHITECTURE_0.8.md)
-- [0.8 development qualification](QUALIFICATION_0.8.md)
-- [0.5.0 qualification ledger — draft, not a release sign-off](QUALIFICATION_0.5.md)
-- [Desktop applications (0.4 development)](APPLICATION_ARCHITECTURE.md)
-- [Aurora 0.3.3 qualification matrix — development, not release sign-off](MIGRATION_TEST_RESULTS.md)
-- [0.3.1 development compatibility matrix](COMPATIBILITY_MATRIX.md)
-- [Aurora Compatibility and Platform Support](COMPATIBILITY.md)
-- [0.3.3 process boundaries](RUST_SERVICE_ARCHITECTURE.md)
-- [0.3.1 reliability audit (development)](RELIABILITY_AUDIT.md)
-- [0.3.3 installed-path audit](RUST_MIGRATION_AUDIT.md)
-- [0.5 intake: ownership and failure boundaries](0.5_SOURCE_AUDIT.md)
-- [Everyday desktop audit — merged 0.8 baseline](USABILITY_AUDIT_0.9.md)
+- [Development environment and verification](DEVELOPMENT.md)
+- [Contributing to Aurora](../CONTRIBUTING.md)
+- [AI-assisted contribution rules](AI_ASSISTED_CONTRIBUTIONS.md)
+- [Documentation quality and Markdown accessibility policy](DOCUMENTATION_POLICY.md)
+- [Rust service architecture](RUST_SERVICE_ARCHITECTURE.md)
+- [GTK4 design system](GTK4_DESIGN_SYSTEM.md)
+- [Application testing](APPLICATION_TESTING.md)
+- [Fault injection](FAULT_INJECTION.md)
+
+## Release preparation and qualification
+
+- [Aurora 1.0.1 stable-release preparation](RELEASE_1.0.1.md) — current release decision record and checklist.
+- [Road to 1.0](ROAD_TO_1.0.md) — proposed support scope and sixteen qualification gates.
+- [Current implementation status](IMPLEMENTATION_STATUS.md) — implementation versus test and operator evidence.
+- [0.10 development qualification](QUALIFICATION_0.10.md) — historical development ledger, not a stable-release sign-off.
+- [Historical release checklists](RELEASE_CHECKLIST.md) — retained milestone records; not the 1.0.1 release authority.
+
+A release claim must identify the exact commit, package set, workflow runs and operator evidence. Never transfer a pass from one revision or test environment to another.
+
+## Historical records
+
+The following documents preserve earlier designs, experiments and test evidence. They are useful for tracing decisions, but their version numbers, package assumptions and results apply only to their recorded revisions.
+
+- [0.8 architecture](ARCHITECTURE_0.8.md)
+- [0.8 qualification](QUALIFICATION_0.8.md)
+- [0.5 source audit](0.5_SOURCE_AUDIT.md)
+- [0.5 qualification](QUALIFICATION_0.5.md)
+- [0.9 qualification](QUALIFICATION_0.9.md)
+- [0.9 documentation audit](DOCUMENTATION_AUDIT_0.9.md)
+- [0.9 usability audit](USABILITY_AUDIT_0.9.md)
+- [Reliability audit](RELIABILITY_AUDIT.md)
+- [Rust migration audit](RUST_MIGRATION_AUDIT.md)
+- [Migration test results](MIGRATION_TEST_RESULTS.md)
+- [Earlier application architecture](APPLICATION_ARCHITECTURE.md)
+
+Historical pages are not deleted solely because they are old. Their status and scope must remain clear, and current instructions must not silently depend on obsolete procedures.
