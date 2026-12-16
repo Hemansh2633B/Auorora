@@ -94,13 +94,18 @@ cargo build --offline --locked --workspace --release --no-default-features
 %install
 install -d %{buildroot}%{_datadir}/aurora/wallpapers
 install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
+install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
+install -m644 icons/hicolor/scalable/apps/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
 install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
 install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Files.svg
 install -Dm755 target/release/aurora-terminal %{buildroot}%{_bindir}/aurora-terminal
 install -Dm644 crates/aurora-terminal/org.aurora.Terminal.desktop %{buildroot}%{_datadir}/applications/org.aurora.Terminal.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Terminal.svg
 install -Dm755 target/release/aurora-system-monitor %{buildroot}%{_bindir}/aurora-system-monitor
 install -Dm644 crates/aurora-system-monitor/org.aurora.SystemMonitor.desktop %{buildroot}%{_datadir}/applications/org.aurora.SystemMonitor.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.SystemMonitor.svg
 install -Dm755 target/release/aurora-xwayland %{buildroot}%{_libexecdir}/aurora-xwayland
 install -Dm755 target/release/aurora-config-check %{buildroot}%{_libexecdir}/aurora-config-check
 install -Dm755 target/release/aurora-configd %{buildroot}%{_libexecdir}/aurora-configd
@@ -112,9 +117,13 @@ ln -s ../libexec/aurora/aurora-settings %{buildroot}%{_bindir}/aurora-settings
 install -Dm644 services/settings/*.service %{buildroot}%{_datadir}/dbus-1/services/org.aurora.Settings1.service
 install -Dm755 target/release/aurora-clipboard %{buildroot}%{_libexecdir}/aurora/aurora-clipboard
 install -Dm644 services/settings/aurora-clipboard.desktop %{buildroot}%{_datadir}/applications/aurora-clipboard.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Clipboard.svg
 install -Dm644 services/settings/aurora-settings.desktop %{buildroot}%{_datadir}/applications/aurora-settings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Settings.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Display.svg
 install -Dm755 target/release/aurora-notifications %{buildroot}%{_libexecdir}/aurora-notifications
 install -Dm644 services/notifications/aurora-notifications.desktop %{buildroot}%{_datadir}/applications/aurora-notifications.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Notifications.svg
 install -Dm755 target/release/aurora-portal %{buildroot}%{_libexecdir}/aurora-portal
 install -Dm644 services/portal/aurora.portal %{buildroot}%{_datadir}/xdg-desktop-portal/portals/aurora.portal
 install -Dm644 services/portal/aurora-portals.conf %{buildroot}%{_datadir}/xdg-desktop-portal/aurora-portals.conf
@@ -156,6 +165,9 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_bindir}/aurora-native-session
 %endif
 %{_datadir}/aurora/
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Aurora.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Compositor.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Portal.svg
 
 %files files
 %license LICENSE
