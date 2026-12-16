@@ -38,9 +38,11 @@ umask 077
 logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend=
 cleanup(){
   trap - EXIT TERM INT HUP
-  if [[ -n $welcome ]] && jobs -pr | grep -Fxq "$welcome"; then kill -TERM "$welcome" 2>/dev/null || :; wait "$welcome" || :; fi
-  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
-  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  # Give the notification supervisor time to reap its own daemon before
+  # considering escalation of that supervisor. Stop the Wayland server last.
+  aurora_stop_children "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
+  if aurora_owns_child "$notify"; then kill -TERM "$notify"; wait "$notify" || :; fi
+  aurora_stop_children "$comp"
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -n ${socket:-} ]]; then
     if [[ ! -e $runtime/$socket && ! -e $runtime/aurora-control-$socket ]]; then
       printf 'owned sockets removed\n' >"$logs/cleanup.log"
@@ -82,7 +84,7 @@ for ((i=0;i<4;i++)); do
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
   aurora_stage "$logs" shell failed "pid=$shell exit=$rc"
-  shell=; sleep .4
+  shell=; if (( i < 3 )); then sleep "0.$((2 << i))"; fi
 done
 echo 'Shell restart limit reached; retaining native clients' >&2
 rc=0; wait "$comp" || rc=$?; comp=; exit "$rc"

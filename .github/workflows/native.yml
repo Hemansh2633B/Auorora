@@ -20,6 +20,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Hardware evidence schema (no device access)
         run: python3 tests/test_native_report.py
+      - name: Session child ownership and bounded teardown
+        run: bash tests/services/supervisor-cleanup.sh
       - name: Native libraries
         run: |
           sudo apt-get update
