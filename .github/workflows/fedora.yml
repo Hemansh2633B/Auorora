@@ -147,11 +147,11 @@ jobs:
         run: mkdir /tmp/candidate && find /tmp/download -type f -name '*.rpm' -exec cp -t /tmp/candidate -- {} +
       - uses: actions/checkout@v4
         with:
-          ref: 0ce4d54b6033aa8a107c205d9688822d450ab32c
+          ref: 6811d7bc0740b614ebe910f905b463eac78b5e16
           path: .previous
       - name: Previous release build requirements
         run: bash .github/scripts/fedora-build-deps.sh
-      - name: Upgrade the merged 0.9 desktop and verify optional removals
+      - name: Upgrade the merged 0.10 desktop and verify optional removals
         shell: bash
         run: |
           trap 'echo "::error::Upgrade transaction failed at line $LINENO: $BASH_COMMAND"' ERR
@@ -165,13 +165,13 @@ jobs:
           mkdir -m700 "$XDG_CONFIG_HOME/aurora"
           printf 'max_windows = 7\n' > "$XDG_CONFIG_HOME/aurora/config.toml"
           sha256sum "$XDG_CONFIG_HOME/aurora/config.toml" >/tmp/profile.sha256
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.9.0~dev.1'
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.10.0~dev.1'
           export XDG_DATA_HOME=$(mktemp -d)
           mkdir -p "$XDG_DATA_HOME/aurora"
           printf 'installed upgrade fixture\n' > "$XDG_DATA_HOME/aurora/example.txt"
           sha256sum "$XDG_DATA_HOME/aurora/example.txt" >>/tmp/profile.sha256
           dnf install -y /tmp/candidate/aurora-desktop{,-portal,-notifications,-settings,-xwayland,-config,-files,-terminal,-system-monitor}-0*.rpm
-          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.10.0~dev.1'
+          test "$(rpm -q --qf '%{VERSION}' aurora-desktop)" = '0.11.0~dev.1'
           sha256sum --check /tmp/profile.sha256
           dnf install -y dbus-daemon python3-gobject
           scripts/test-installed-config.sh
@@ -219,7 +219,7 @@ jobs:
         run: |
           dnf install -y gcc kernel-headers shadow-utils findutils util-linux /tmp/candidate/aurora-desktop{,-config,-settings,-xwayland,-portal,-notifications,-files,-terminal,-system-monitor}-0*.rpm xorg-x11-server-Xvfb xorg-x11-xauth mesa-dri-drivers dbus-daemon at-spi2-core python3-pyatspi python3-gobject xdotool libnotify
           if [[ -n $EXPECTED_REVISION ]]; then
-            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.10.0-dev.1 build $EXPECTED_REVISION"
+            /usr/bin/aurora-session-info --compositor-only | grep -Fx "Aurora 0.11.0-dev.1 build $EXPECTED_REVISION"
           fi
           cc -std=c11 -Wall -Wextra -Werror -O2 tests/services/exec-domain.c -o /tmp/exec-domain
           cc -std=c11 -Wall -Wextra -Werror -O2 -shared -fPIC tests/services/exec-domain.c -o /tmp/exec-domain.so
