@@ -409,6 +409,7 @@ name = "aurora-settings"
 version = "0.11.0-dev.1"
 dependencies = [
  "aurora-core",
+ "aurora-shell-common",
  "aurora-system-services",
  "aurora-ui",
  "gtk4",

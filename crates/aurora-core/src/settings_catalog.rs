@@ -13,6 +13,10 @@ pub const SECTIONS: &[(&str, &str)] = &[
     ("Bluetooth", "Bluetooth adapters and paired devices"),
     ("Power", "Battery, charging and power profiles"),
     ("Session", "Desktop session and login preferences"),
+    (
+        "Startup Applications",
+        "Autostart, login programs and background services",
+    ),
     ("Notifications", "Notification preferences and alerts"),
     ("Privacy", "Clipboard and launcher history preferences"),
     ("About", "System information and service availability"),

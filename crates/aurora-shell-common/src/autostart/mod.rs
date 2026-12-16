@@ -1,7 +1,7 @@
 //! Login registry. The first directory to claim a filename wins, even on error.
 //! Unlike the menu there is no recursion, AppStream lookup or NoDisplay filter.
 use crate::{apps, launch};
-use gio::glib;
+use gio::{glib, prelude::*};
 use rustix::fs::{self as rfs, Mode, OFlags, ResolveFlags};
 use serde::Serialize;
 use std::{
@@ -194,9 +194,10 @@ impl Entry {
         {
             return Err("invalid-bus-name");
         }
-        if get("X-KDE-autostart-condition").is_some_and(|s| !s.is_empty())
-            || get("AutostartCondition").is_some()
-        {
+        if let Some(c) = get("X-KDE-autostart-condition").filter(|c| !c.is_empty()) {
+            condition(c.as_str())?
+        }
+        if get("AutostartCondition").is_some() {
             return Err("unsupported-condition");
         }
         if keys.iter().any(|k| {
@@ -222,28 +223,159 @@ impl Entry {
         launch::submit(&app, &[], None).await
     }
     pub fn can_toggle(&self) -> bool {
-        !self.user && self.decision != "hidden" || self.text == MASK
+        matches!(
+            self.decision,
+            "eligible"
+                | "desktop-filtered"
+                | "missing-exec"
+                | "missing-try-exec"
+                | "condition-false"
+        ) || self.user && self.decision == "hidden"
     }
-    pub fn toggle(&self) -> io::Result<()> {
-        if !self.can_toggle() || rustix::process::geteuid().is_root() {
+    pub fn removable(&self) -> bool {
+        self.user && self.text.starts_with(ADDED)
+    }
+    pub fn remove(&self) -> io::Result<()> {
+        if !self.removable() {
             return Err(invalid());
         }
-        let root = user_root().ok_or_else(invalid)?.join("autostart");
-        fs::create_dir_all(&root)?;
-        let dir = opened(&root, true)?;
+        let dir = writable_dir()?;
+        if read_entry(&dir, &self.id)? != self.text {
+            return Err(invalid());
+        }
+        fs::remove_file(anchored(&dir).join(&self.id))
+    }
+    pub fn toggle(&self) -> io::Result<()> {
+        if !self.can_toggle() {
+            return Err(invalid());
+        }
+        let dir = writable_dir()?;
         let path = anchored(&dir).join(&self.id);
-        if self.user {
-            if read_entry(&dir, &self.id)? != MASK {
-                return Err(invalid());
-            }
-            fs::remove_file(path)
-        } else {
-            let mut file = tempfile::NamedTempFile::new_in(anchored(&dir))?;
-            file.write_all(MASK.as_bytes())?;
-            file.persist_noclobber(path)?;
-            Ok(())
+        if !self.user {
+            return create(&dir, &self.id, MASK);
+        }
+        let file = gio::File::for_path(&path);
+        let info = file
+            .query_info(
+                "etag::value",
+                gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,
+                gio::Cancellable::NONE,
+            )
+            .map_err(|_| invalid())?;
+        let tag = info.attribute_string("etag::value").ok_or_else(invalid)?;
+        if read_entry(&dir, &self.id)? != self.text {
+            return Err(invalid());
+        }
+        if self.text == MASK {
+            return fs::remove_file(path);
+        }
+        let k = glib::KeyFile::new();
+        k.load_from_data(
+            &self.text,
+            glib::KeyFileFlags::KEEP_TRANSLATIONS | glib::KeyFileFlags::KEEP_COMMENTS,
+        )
+        .map_err(|_| invalid())?;
+        k.set_boolean(GROUP, "Hidden", self.decision != "hidden");
+        file.replace_contents(
+            k.to_data().as_bytes(),
+            Some(tag.as_str()),
+            false,
+            gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+            gio::Cancellable::NONE,
+        )
+        .map_err(|_| invalid())?;
+        Ok(())
+    }
+}
+const ADDED: &str = "# Added via Aurora Startup Applications\n";
+fn writable_dir() -> io::Result<File> {
+    if rustix::process::geteuid().is_root() {
+        return Err(invalid());
+    }
+    let root = user_root().ok_or_else(invalid)?;
+    let parent = opened(&root, true)?;
+    match rfs::mkdirat(&parent, "autostart", Mode::from_bits_truncate(0o700)) {
+        Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+        Err(e) => return Err(e.into()),
+    }
+    let dir = opened(&root.join("autostart"), true)?;
+    if dir.metadata()?.uid() != rustix::process::geteuid().as_raw() {
+        return Err(invalid());
+    }
+    Ok(dir)
+}
+fn create(dir: &File, id: &str, text: &str) -> io::Result<()> {
+    if Path::new(id).file_name() != Some(id.as_ref()) {
+        return Err(invalid());
+    }
+    let base = anchored(dir);
+    let mut f = tempfile::NamedTempFile::new_in(&base)?;
+    f.write_all(text.as_bytes())?;
+    f.persist_noclobber(base.join(id))?;
+    Ok(())
+}
+pub fn add_installed(id: &str) -> io::Result<()> {
+    let a = apps::lookup(id).ok_or_else(invalid)?;
+    let parent = opened(a.path().parent().ok_or_else(invalid)?, true)?;
+    let s = read_entry(
+        &parent,
+        a.path()
+            .file_name()
+            .and_then(|v| v.to_str())
+            .ok_or_else(invalid)?,
+    )?;
+    apps::parse_entry(&s, a.path()).map_err(|_| invalid())?;
+    if discover()?.iter().any(|e| e.id == id) {
+        return Err(invalid());
+    }
+    create(&writable_dir()?, id, &format!("{ADDED}{s}"))
+}
+// KConfig NoGlobals subset: simple rc basename, group and boolean key. Never
+// interpret paths, localized/immutable keys, expansion or executable predicates.
+fn condition(c: &str) -> Result<(), &'static str> {
+    let parts: Vec<_> = c.split(':').collect();
+    let [file, group, key, default] = parts.as_slice() else {
+        return Err("unsupported-condition");
+    };
+    let simple = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 128
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._- ".contains(&b))
+    };
+    if !simple(file) || file.starts_with('.') || !simple(group) || !simple(key) {
+        return Err("unsupported-condition");
+    }
+    let boolean = |s: &str| match s.to_ascii_lowercase().as_str() {
+        "true" => Ok(()),
+        "false" => Err("condition-false"),
+        _ => Err("unsupported-condition"),
+    };
+    if !matches!(default.to_ascii_lowercase().as_str(), "true" | "false") {
+        return Err("unsupported-condition");
+    }
+    for root in roots() {
+        let d = match opened(root.parent().ok_or("unsupported-condition")?, true) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            _ => return Err("unsupported-condition"),
+        };
+        let s = match read_entry(&d, file) {
+            Ok(s) => s,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            _ => return Err("unsupported-condition"),
+        };
+        if s.contains("[$") || s.contains("][") {
+            return Err("unsupported-condition");
+        }
+        let k = glib::KeyFile::new();
+        k.load_from_data(&s, glib::KeyFileFlags::NONE)
+            .map_err(|_| "unsupported-condition")?;
+        if let Ok(v) = k.string(group, key) {
+            return boolean(v.as_str());
         }
     }
+    boolean(default)
 }
 pub fn discover() -> io::Result<Vec<Entry>> {
     let mut entries = BTreeMap::<String, Entry>::new();

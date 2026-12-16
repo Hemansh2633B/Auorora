@@ -3,6 +3,7 @@ mod devices;
 mod fields;
 mod panel_editor;
 mod recorder;
+mod startup;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -430,6 +431,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
             }
         }
     });
+    startup::build(&pages["Startup Applications"]);
     devices::input(&pages["Mouse"]);
     let test_key = gtk::Button::with_label("Test a physical function key…");
     test_key.connect_clicked(recorder::probe);
