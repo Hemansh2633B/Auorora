@@ -185,6 +185,7 @@ fn main() -> glib::ExitCode {
                 header.pack_start(&b)
             }
         }
+        aurora_ui::context_menu(&n, &menu);
         header.pack_end(
             &gtk::MenuButton::builder()
                 .label("Actions")

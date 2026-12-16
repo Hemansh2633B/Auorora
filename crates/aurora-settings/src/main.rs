@@ -16,6 +16,7 @@ struct Page {
     window: gtk::Window,
     note: gtk::Label,
     monitor: gtk::Label,
+    desktop_path: gtk::Label,
     inputs: Vec<fields::Input>,
     buttons: Vec<gtk::Button>,
     source: RefCell<Option<Snapshot>>,
@@ -50,6 +51,18 @@ impl Page {
             self.note.set_text("Unreadable profile response");
             return;
         };
+        if let Ok(c) = aurora_core::config::Config::parse(&s.text) {
+            self.desktop_path
+                .set_text(
+                    &match aurora_ui::desktop_dir::location(&c.shell.desktop_directory) {
+                        Ok(p) => format!(
+                            "Configured desktop folder: {} (used by GTK shell on next login)",
+                            p.display()
+                        ),
+                        Err(e) => format!("Desktop folder unavailable: {e}"),
+                    },
+                );
+        }
         for input in &self.inputs {
             input.put(&doc)
         }
@@ -363,6 +376,8 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();
     pages["Displays"].append(&monitor);
+    let desktop_path = gtk::Label::builder().wrap(true).xalign(0.).build();
+    pages["Appearance"].append(&desktop_path);
     pages["About"].append(&gtk::Label::builder().label("Aurora 0.9.0 development · native DRM is experimental. Device controls use existing system services and their authorization policies.").wrap(true).build());
     let kernel = gtk::Label::builder().xalign(0.).build();
     pages["About"].append(&kernel);
@@ -439,6 +454,7 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         _providers,
         window: window.upcast(),
         monitor,
+        desktop_path,
         note,
         inputs,
         buttons: buttons.into(),

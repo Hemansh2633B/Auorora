@@ -1,5 +1,6 @@
 //! Staged GTK shell. Only the compositor can validate and activate a task.
 mod chooser;
+mod desktop;
 use aurora_core::config::{Config, PanelEdge};
 use gtk::{gdk, gio, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
@@ -81,6 +82,7 @@ struct Head {
     mon: gdk::Monitor,
     panel: gtk::Window,
     bg: gtk::Window,
+    backdrop: gtk::Overlay,
     spaces: gtk::ComboBoxText,
     apps: gtk::Button,
     listening: Rc<std::cell::Cell<bool>>,
@@ -102,6 +104,7 @@ struct Shell {
     heads: RefCell<HashMap<u64, Head>>,
     popup: RefCell<Option<(u64, gtk::Window)>>,
     recent: RefCell<VecDeque<String>>,
+    desktop: Rc<desktop::Desktop>,
     wallpaper: Option<gdk::Texture>,
     network: gio::NetworkMonitor,
     service_status: RefCell<String>,
@@ -124,11 +127,13 @@ impl Shell {
         }
         bg.add_css_class("wallpaper");
         bg.set_exclusive_zone(-1);
+        let backdrop = gtk::Overlay::new();
+        bg.set_child(Some(&backdrop));
         if let Some(image) = &self.wallpaper {
             let picture = gtk::Picture::for_paintable(image);
             picture.set_can_shrink(true);
             picture.set_content_fit(gtk::ContentFit::Cover);
-            bg.set_child(Some(&picture));
+            backdrop.set_child(Some(&picture));
         }
         bg.present();
         let panel = layer(&mon, "Aurora panel", Layer::Top, KeyboardMode::None);
@@ -259,6 +264,7 @@ impl Shell {
             mon,
             panel,
             bg,
+            backdrop,
             spaces,
             apps,
             listening,
@@ -332,6 +338,17 @@ impl Shell {
                 .set_text(state.titles.get(&id).map_or("", String::as_str));
         }
         heads.retain(|id, _| live.contains(id));
+        let home = heads.keys().min().and_then(|id| heads.get(id));
+        let current = self.desktop.widget.parent().and_downcast::<gtk::Overlay>();
+        if current.as_ref() != home.map(|h| &h.backdrop) {
+            if let Some(old) = current {
+                old.remove_overlay(&self.desktop.widget);
+            }
+            if let Some(head) = home {
+                head.backdrop.add_overlay(&self.desktop.widget);
+            }
+        }
+
         let mut popup = self.popup.borrow_mut();
         if popup
             .as_ref()
@@ -409,6 +426,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let shell = Rc::new(Shell {
         ctl,
+        desktop: desktop::Desktop::new(&cfg.shell.desktop_directory),
         config: cfg,
         monitors: monitors.clone(),
         state: Default::default(),

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 [dependencies]
+rustix={version="1",features=["fs","process"]}
 aurora-core = {path="../aurora-core"}
 gtk = {package="gtk4",version="0.9"}
 [lints]
