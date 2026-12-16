@@ -25,7 +25,7 @@ case ${AURORA_GTK_SHELL-} in
 esac
 [[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services -p aurora-settings -p aurora-config-service)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services -p aurora-settings -p aurora-config-service -p aurora-shell-common --bins)
 fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
@@ -36,12 +36,12 @@ else
 fi
 wallpaper=$(aurora_pick_wallpaper "$wallpapers")
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend= configd=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend= configd= startup=
 cleanup(){
   trap - EXIT TERM INT HUP
   # Give the notification supervisor time to reap its own daemon before
   # considering escalation of that supervisor. Stop the Wayland server last.
-  aurora_stop_children 30 "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
+  aurora_stop_children 30 "$startup" "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
   aurora_stop_children 100 "$notify"
   aurora_stop_children 30 "$configd"
   aurora_stop_children 30 "$comp"
@@ -70,7 +70,7 @@ for ((i=0;i<300;i++)); do
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 aurora_application_exports
-export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=Aurora AURORA_SESSION_STATE="$logs"
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
   source "$here/checkout-controls.sh"
   aurora_checkout_controls "$here/.." "$bin" "$logs"
@@ -86,6 +86,21 @@ fi
 aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
   AURORA_SNI_SESSION=1 GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  if (( i == 0 )); then
+    # One worker belongs to this supervisor, not to any particular shell PID.
+    # Keep other sessions' activation environments untouched if externally owned.
+    (for ((poll=0;poll<200;poll++)); do
+       if [[ -f $logs/shell.ready ]]; then
+         xdir=$runtime/aurora-x11-$socket
+         if [[ -f $xdir/display && -f $xdir/authority ]]; then
+           n=$(head -c6 -- "$xdir/display")
+           if [[ $n =~ ^[0-9]{3,4}$ ]] && (( 10#$n >= 200 && 10#$n < 4000 )); then export DISPLAY=:$n XAUTHORITY=$xdir/authority; fi
+         fi
+         exec "$bin/aurora-sessionctl" autostart supervise
+       fi
+       sleep .05
+     done; echo 'No shell framebuffer readiness; login startup skipped.' >&2) </dev/null >"$logs/autostart.log" 2>&1 & startup=$!
+  fi
   if (( i == 0 )) && [[ -x $bin/aurora-welcome ]]; then
     GDK_BACKEND=wayland "$bin/aurora-welcome" --first-run >>"$logs/welcome.log" 2>&1 & welcome=$!
   fi

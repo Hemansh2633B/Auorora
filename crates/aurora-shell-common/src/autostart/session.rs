@@ -57,7 +57,17 @@ impl Report {
         if !f.metadata()?.is_file() {
             return Err(invalid());
         }
-        Ok(serde_json::from_reader(f.take(1024 * 1024))?)
+        let mut report: Self = serde_json::from_reader(f.take(1024 * 1024))?;
+        if let Ok(data) = read_entry(&d, "children.json") {
+            if let Ok(states) = serde_json::from_str::<BTreeMap<String, String>>(&data) {
+                for (id, state) in states {
+                    if let Some(r) = report.entries.get_mut(&id) {
+                        r.state = state
+                    }
+                }
+            }
+        }
+        Ok(report)
     }
     fn save(&self, dir: &Path) -> io::Result<()> {
         let f = tempfile::NamedTempFile::new_in(dir)?;
@@ -133,13 +143,28 @@ async fn properties(
 fn value(dict: &glib::VariantDict, k: &str) -> String {
     dict.lookup::<String>(k).ok().flatten().unwrap_or_default()
 }
-async fn dispatch(bus: &gio::DBusConnection, manager: bool, e: &Entry) -> Record {
+fn generated(dict: &glib::VariantDict) -> bool {
+    let path = PathBuf::from(value(dict, "FragmentPath"));
+    let Some(runtime) = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) else {
+        return false;
+    };
+    ["generator", "generator.early", "generator.late"]
+        .iter()
+        .any(|s| path.parent() == Some(runtime.join("systemd").join(s).as_path()))
+}
+async fn dispatch(
+    bus: &gio::DBusConnection,
+    manager: bool,
+    e: &Entry,
+    children: &Children,
+) -> Record {
     if manager {
         let name = unit_name(&e.id);
         match properties(bus, &name).await {
             Err(()) => return record("systemd", "ownership-unknown"),
             Ok(Some(props)) if value(&props, "LoadState") != "not-found" => {
-                if value(&props, "LoadState") != "loaded"
+                if !generated(&props)
+                    || value(&props, "LoadState") != "loaded"
                     || value(&props, "SourcePath") != e.path.to_string_lossy()
                     || props.lookup::<bool>("NeedDaemonReload").ok().flatten() != Some(false)
                 {
@@ -175,7 +200,7 @@ async fn dispatch(bus: &gio::DBusConnection, manager: bool, e: &Entry) -> Record
             _ => (),
         }
     }
-    if e.submit().await.is_ok() {
+    if e.submit(children).await.is_ok() {
         record("aurora", "submitted")
     } else {
         record("aurora", "launch-failed")
@@ -196,7 +221,12 @@ async fn bus_owner(bus: &gio::DBusConnection) -> Result<bool, ()> {
     .map(|v| v.0)
     .ok_or(())
 }
-async fn execute(entries: Vec<Entry>, rep: &mut Report, dir: &Path) -> io::Result<()> {
+async fn execute(
+    entries: Vec<Entry>,
+    rep: &mut Report,
+    dir: &Path,
+    children: &Children,
+) -> io::Result<()> {
     let bus = glib::future_with_timeout(
         Duration::from_secs(3),
         gio::bus_get_future(gio::BusType::Session),
@@ -217,6 +247,10 @@ async fn execute(entries: Vec<Entry>, rep: &mut Report, dir: &Path) -> io::Resul
         }
     } else {
         false
+    };
+    let env_ready = match (&bus, manager) {
+        (Some(bus), Some(m)) if !external => update_environment(bus, m).await.is_ok(),
+        _ => false,
     };
     let limit = env::var("AURORA_AUTOSTART_CONCURRENCY")
         .ok()
@@ -255,8 +289,11 @@ async fn execute(entries: Vec<Entry>, rep: &mut Report, dir: &Path) -> io::Resul
                 async move {
                     let r = match (bus, manager) {
                         _ if external => record("systemd", "external-target"),
+                        _ if bus.is_some() && !env_ready => {
+                            record("none", "activation-environment-failed")
+                        }
                         _ if capped => record("aurora", "session-budget"),
-                        (Some(b), Some(m)) => dispatch(b, m, e).await,
+                        (Some(b), Some(m)) => dispatch(b, m, e, children).await,
                         _ => record("none", "bus-unavailable"),
                     };
                     (&e.id, r)
@@ -298,7 +335,132 @@ pub fn run() -> io::Result<()> {
         );
     }
     rep.save(&dir)?;
-    glib::MainContext::default().block_on(execute(entries, &mut rep, &dir))?;
-    rep.complete = true;
-    rep.save(&dir)
+    let children = Children::new(dir.clone());
+    glib::MainContext::default().block_on(async {
+        let work = async {
+            execute(entries, &mut rep, &dir, &children).await?;
+            rep.complete = true;
+            rep.save(&dir)?;
+            std::future::pending::<()>().await;
+            Ok(())
+        };
+        let rc = match futures_util::future::select(Box::pin(work), glib::unix_signal_future(15))
+            .await
+        {
+            futures_util::future::Either::Left((r, _)) => r,
+            _ => Ok(()),
+        };
+        {
+            children.signal(rustix::process::Signal::TERM);
+            glib::timeout_future(Duration::from_millis(300)).await;
+            children.signal(rustix::process::Signal::KILL)
+        }
+        rc
+    })
+}
+
+/// Called by shell clients after the background is configured for rendering.
+pub fn shell_ready() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(dir) = state_dir() {
+            let _ = File::create_new(dir.join("shell.ready"));
+        }
+    });
+}
+
+#[derive(Clone)]
+pub(crate) struct Children {
+    dir: PathBuf,
+    handles: std::rc::Rc<std::cell::RefCell<BTreeMap<String, rustix::fd::OwnedFd>>>,
+    states: std::rc::Rc<std::cell::RefCell<BTreeMap<String, String>>>,
+}
+impl Children {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            dir,
+            handles: Default::default(),
+            states: Default::default(),
+        }
+    }
+    fn set(&self, id: &str, state: &str) {
+        self.states.borrow_mut().insert(id.into(), state.into());
+        let _ = (|| -> io::Result<()> {
+            let f = tempfile::NamedTempFile::new_in(&self.dir)?;
+            serde_json::to_writer(f.as_file(), &*self.states.borrow())?;
+            f.persist(self.dir.join("children.json"))?;
+            Ok(())
+        })();
+    }
+    pub(super) fn track(&self, id: &str, pid: glib::Pid) {
+        use rustix::process::{pidfd_open, Pid, PidfdFlags};
+        if let Some(fd) = Pid::from_raw(pid.0).and_then(|p| pidfd_open(p, PidfdFlags::empty()).ok())
+        {
+            self.handles.borrow_mut().insert(id.into(), fd);
+            self.set(id, "running")
+        }
+        let this = self.clone();
+        let id = id.to_owned();
+        glib::child_watch_add_local(pid, move |_, status| {
+            this.handles.borrow_mut().remove(&id);
+            this.set(
+                &id,
+                if status == 0 {
+                    "exited"
+                } else {
+                    "exited-nonzero"
+                },
+            )
+        });
+    }
+    fn signal(&self, sig: rustix::process::Signal) {
+        for fd in self.handles.borrow().values() {
+            let _ = rustix::process::pidfd_send_signal(fd, sig);
+        }
+    }
+}
+async fn update_environment(bus: &gio::DBusConnection, manager: bool) -> Result<(), ()> {
+    let mut vars = BTreeMap::<String, String>::new();
+    for key in [
+        "XDG_RUNTIME_DIR",
+        "WAYLAND_DISPLAY",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "XDG_SESSION_DESKTOP",
+        "XDG_CONFIG_HOME",
+        "XDG_CONFIG_DIRS",
+        "XDG_DATA_DIRS",
+        "PATH",
+        "AURORA_SESSION_STATE",
+        "DISPLAY",
+        "XAUTHORITY",
+    ] {
+        if let Ok(v) = env::var(key) {
+            vars.insert(key.into(), v);
+        }
+    }
+    call(
+        bus,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        "UpdateActivationEnvironment",
+        (&vars,).to_variant(),
+    )
+    .await
+    .map_err(|_| ())?;
+    if manager {
+        let vars: Vec<String> = vars.into_iter().map(|(k, v)| format!("{k}={v}")).collect();
+        call(
+            bus,
+            SD,
+            MANAGER,
+            SYSTEM,
+            "SetEnvironment",
+            (vars,).to_variant(),
+        )
+        .await
+        .map_err(|_| ())?;
+    }
+    Ok(())
 }

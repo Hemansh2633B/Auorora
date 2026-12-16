@@ -211,7 +211,7 @@ impl Entry {
         }
         Ok(())
     }
-    pub(crate) async fn submit(&self) -> Result<(), String> {
+    pub(crate) async fn submit(&self, children: &session::Children) -> Result<(), String> {
         if self.dbus {
             return launch::activate(self.id.trim_end_matches(".desktop"), None, None).await;
         }
@@ -220,7 +220,7 @@ impl Entry {
         k.load_from_data(&self.text, glib::KeyFileFlags::KEEP_TRANSLATIONS)
             .map_err(|_| "invalid-entry")?;
         let app = gio::DesktopAppInfo::from_keyfile(&k).ok_or("invalid-entry")?;
-        launch::submit(&app, &[], None).await
+        launch::submit_child(&app, |pid| children.track(&self.id, pid))
     }
     pub fn can_toggle(&self) -> bool {
         matches!(

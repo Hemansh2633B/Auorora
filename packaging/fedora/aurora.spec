@@ -123,6 +123,7 @@ install -d %{buildroot}%{_datadir}/aurora/wallpapers
 install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
 install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -m644 icons/hicolor/scalable/apps/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
+install -Dm755 target/release/aurora-sessionctl %{buildroot}%{_bindir}/aurora-sessionctl
 install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
 install -Dm755 target/release/aurora-files %{buildroot}%{_bindir}/aurora-files
 install -Dm644 crates/aurora-files/org.aurora.Files.desktop %{buildroot}%{_datadir}/applications/org.aurora.Files.desktop
@@ -177,6 +178,7 @@ target/release/aurora-compositor --backend winit --diagnose
 %license LICENSE crates/aurora-shell/NOTICE
 %license %{_licensedir}/%{name}/vendor
 %doc README.md CHANGELOG.md CONTRIBUTING.md docs
+%{_bindir}/aurora-sessionctl
 %{_bindir}/aurora-session-info
 %{_bindir}/aurora-compositor
 %{_bindir}/aurora-gtk-shell

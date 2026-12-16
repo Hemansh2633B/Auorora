@@ -82,7 +82,8 @@ for ((i=0;i<200;i++)); do
 done
 [[ -n $socket ]] || { cat "$work/compositor.log" >&2; echo 'Timed out waiting for compositor' >&2; exit 1; }
 aurora_application_exports
-export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora
+unset AURORA_SESSION_STATE
+export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_DESKTOP=Aurora XDG_SESSION_TYPE=wayland
 if [[ ${AURORA_ISOLATED_PREVIEW:-} == 1 ]]; then
   # Launch only now: activated services inherit the *client* socket and runtime,
   # not the display used to host the nested window. No global activation update.

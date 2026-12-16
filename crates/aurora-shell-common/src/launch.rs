@@ -140,3 +140,29 @@ pub(crate) async fn activate(
     .map_err(|_| "Application activation failed")?;
     Ok(())
 }
+
+/// GIO owns Exec parsing, Path and Terminal handling. Block SIGCHLD reaping
+/// until the supervisor has acquired a pidfd; never infer ownership from argv.
+pub(crate) fn submit_child(
+    app: &gio::DesktopAppInfo,
+    mut observe: impl FnMut(glib::Pid),
+) -> Result<(), String> {
+    let devnull = || {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/null")
+            .map_err(|_| "stdio unavailable")
+    };
+    app.launch_uris_as_manager_with_fds(
+        &[],
+        None::<&gio::AppLaunchContext>,
+        glib::SpawnFlags::SEARCH_PATH | glib::SpawnFlags::DO_NOT_REAP_CHILD,
+        None,
+        Some(&mut |_, pid| observe(pid)),
+        &mut devnull()?,
+        &mut devnull()?,
+        &mut devnull()?,
+    )
+    .map_err(|_| "application launch failed".into())
+}
