@@ -301,7 +301,10 @@ pub struct Devices {
 }
 impl Devices {
     pub fn swipe_begin(&mut self, id: &str, fingers: u32) {
-        self.swipe = (fingers == 3 && self.contains(id)).then(|| (id.into(), 0., 0.));
+        if !self.contains(id) || self.swipe.as_ref().is_some_and(|(owner, _, _)| owner != id) {
+            return;
+        }
+        self.swipe = (fingers == 3).then(|| (id.into(), 0., 0.));
     }
     pub fn swipe_delta(&mut self, id: &str, dx: f64, dy: f64) {
         if let Some((owner, x, y)) = &mut self.swipe {
@@ -336,18 +339,15 @@ impl Devices {
         true
     }
     pub fn transition(&mut self, id: &str, p: Press, down: bool) -> bool {
-        if down {
-            self.swipe = None;
-        }
         let was = self.held.values().any(|set| set.contains(&p));
         let Some(set) = self.held.get_mut(id) else {
             return false;
         };
         if down {
-            if set.len() >= 800 {
+            if set.len() >= 800 || !set.insert(p) {
                 return false;
             }
-            set.insert(p);
+            self.swipe = None;
         } else {
             set.remove(&p);
         }
@@ -454,6 +454,24 @@ mod lifecycle_tests {
 #[cfg(test)]
 mod swipe_tests {
     use super::*;
+    #[test]
+    fn removed_device_and_duplicate_events_do_not_cancel_another_pads_swipe() {
+        let mut d = Devices::default();
+        for id in ["pad", "usb", "kbd"] {
+            d.register(id);
+        }
+        let key = Press::Key(42);
+        assert!(d.transition("kbd", key, true));
+        d.remove("usb");
+        d.swipe_begin("pad", 3);
+        d.swipe_delta("pad", -45., 0.);
+        assert!(!d.transition("usb", key, true));
+        assert!(!d.transition("kbd", key, true));
+        d.swipe_begin("usb", 3);
+        d.swipe_delta("pad", -45., 0.);
+        assert_eq!(d.swipe_end("pad", false, 80), Some(Swipe::Next));
+        assert_eq!(d.remove("kbd"), vec![key]);
+    }
     #[test]
     fn only_completed_three_finger_axis_dominant_swipes() {
         let mut d = Devices::default();
