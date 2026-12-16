@@ -1,6 +1,7 @@
 //! Ordinary settings client. No DRM authority and no direct profile filesystem writes.
 mod devices;
 mod fields;
+mod recorder;
 use aurora_ui::{ProfileWatch, Snapshot};
 use gtk::{gio, glib, prelude::*};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -374,6 +375,8 @@ fn activate(app: &gtk::Application, current: &RefCell<Option<Rc<Page>>>) {
         pages.insert(title, page);
     }
     devices::input(&pages["Mouse"]);
+    devices::input(&pages["Keyboard"]);
+    pages["Keyboard"].append(&gtk::Label::builder().wrap(true).xalign(0.).label("Function row: F1–F24 go to applications unless bound. Fn may be handled in firmware. Fn-lock state: not exposed. Use a supported firmware control. Record listens only inside its dialog; Save validates conflicts for next login.").build());
     devices::locks(&pages["Keyboard"]);
     let inputs = fields::Input::all(|title, row| pages[title].append(row));
     let monitor = gtk::Label::builder().wrap(true).xalign(0.).build();

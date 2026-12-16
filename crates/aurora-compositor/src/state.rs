@@ -5,7 +5,11 @@ mod management;
 mod outputs;
 mod popup;
 mod selection;
+mod shortcut_inhibit;
 use aurora_core::output::{OutputId, Topology};
+use smithay::wayland::keyboard_shortcuts_inhibit::{
+    KeyboardShortcutsInhibitState, KeyboardShortcutsInhibitorSeat,
+};
 use smithay::wayland::shell::wlr_layer::WlrLayerShellState;
 pub type Scene = (
     Option<WindowId>,
@@ -143,6 +147,7 @@ pub struct AppState {
     host_focused: bool,
     pointer_time: Option<u32>,
     pointer_target: Option<PointerTarget>,
+    shortcut_inhibit: KeyboardShortcutsInhibitState,
     hotkeys: Option<crate::hotkeys::Worker>,
     #[cfg(feature = "native")]
     pub(crate) pads: HashMap<String, smithay::reexports::input::Device>,
@@ -367,6 +372,7 @@ impl AppState {
         let pointer = seat.add_pointer();
 
         let mut state = Self {
+            shortcut_inhibit: KeyboardShortcutsInhibitState::new::<Self>(&display_handle),
             foreign: smithay::wayland::xdg_foreign::XdgForeignState::new::<Self>(&display_handle),
             _viewporter: smithay::wayland::viewporter::ViewporterState::new::<Self>(
                 &display_handle,
@@ -509,6 +515,14 @@ impl AppState {
                         state.suppressed.remove(&keycode);
                     }
                     return FilterResult::Intercept(None);
+                }
+                if state
+                    .keyboard
+                    .current_focus()
+                    .and_then(|f| state.seat.keyboard_shortcuts_inhibitor_for_surface(&f))
+                    .is_some_and(|i| i.is_active())
+                {
+                    return FilterResult::Forward;
                 }
                 if pressed {
                     let mask = u8::from(mods.logo)

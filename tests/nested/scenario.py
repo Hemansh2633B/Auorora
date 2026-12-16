@@ -210,6 +210,10 @@ try:
     rounds = int(os.environ.get('AURORA_SMOKE_ROUNDS', 1))
     if not 1 <= rounds <= 20:
         raise ValueError('AURORA_SMOKE_ROUNDS must be between 1 and 20')
+    import function_row
+    for layout in ("us", "de"):
+        with ExitStack() as stack:
+            function_row.run(stack,work,binary,start,until,layout)
     for _ in range(rounds):
         for restart in (False, True):
             with ExitStack() as stack:
