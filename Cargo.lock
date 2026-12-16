@@ -388,6 +388,7 @@ version = "0.11.0-dev.1"
 dependencies = [
  "async-channel",
  "aurora-core",
+ "aurora-shell-common",
  "aurora-ui",
  "futures-lite",
  "gdk4-wayland",

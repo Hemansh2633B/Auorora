@@ -260,3 +260,25 @@ except GLib.Error as err:
 else:
     raise AssertionError('backend accepted an application as portal frontend')
 print('Frontend OpenFile and SaveFile, user cancel, Request.Close and direct call rejection passed')
+
+if os.environ.get('AURORA_TEST_OPEN_URI') == '1':
+    uri = 'aurora-fixture://sample/resource'
+    marker = Path.home() / 'received-uri'
+    for accept in (False, True):
+        options = {'ask': GLib.Variant('b', True),
+                   'handle_token': GLib.Variant('s', 'app' + str(next(tokens)))}
+        handle, = outward(front, root, 'org.freedesktop.portal.OpenURI', 'OpenURI',
+                          GLib.Variant('(ssa{sv})', ('', uri, options))).unpack()
+        wait('OpenURI application chooser', lambda: window('Open with'))
+        label = 'Open' if accept else 'Cancel'
+        button = wait('application decision', lambda: visible_node(
+            lambda n: n.name == label and n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+            and n.getState().contains(pyatspi.STATE_SENSITIVE)))
+        assert button.queryAction().doAction(0)
+        code, _ = wait('OpenURI response', lambda: responses.get(handle))
+        assert code == (0 if accept else 1), code
+        wait('retired application chooser', lambda: not window('Open with'))
+        if accept:
+            wait('frontend dispatched selected handler', lambda: marker.exists() and marker.read_text().splitlines() == [uri])
+        else:
+            assert not marker.exists()

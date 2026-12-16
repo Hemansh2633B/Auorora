@@ -1,4 +1,5 @@
-//! FileChooser and public appearance only. No capture API and no document-grant implementation.
+//! FileChooser, AppChooser and public appearance. No capture API and no document-grant implementation.
+mod appchooser;
 mod chooser;
 use async_channel::{Receiver, Sender};
 use aurora_core::config::{Config, Theme};
@@ -27,6 +28,7 @@ fn reject() -> Reply {
 #[derive(Default)]
 struct Authority {
     owner: Option<String>,
+    offers: HashMap<String, appchooser::Offer>,
     pending: HashMap<String, Sender<()>>,
 }
 impl Authority {
@@ -34,6 +36,7 @@ impl Authority {
         for cancel in self.pending.values() {
             let _ = cancel.try_send(());
         }
+        self.offers.clear();
         self.owner = owner
     }
 }
@@ -94,11 +97,16 @@ impl Request {
         Ok(())
     }
 }
+enum Job {
+    File(chooser::Spec),
+    Apps(appchooser::Apps),
+}
 struct Work {
-    spec: chooser::Spec,
+    spec: Job,
     cancel: Receiver<()>,
     done: Sender<Reply>,
 }
+#[derive(Clone)]
 struct Backend {
     ui: Sender<Work>,
     auth: Auth,
@@ -119,15 +127,7 @@ impl Backend {
         save: bool,
     ) -> zbus::fdo::Result<Reply> {
         let sender = access(&self.auth, &h)?.to_owned();
-        if !owns_frontend(c, &sender).await {
-            return Err(zbus::fdo::Error::AccessDenied(
-                "Portal frontend required".into(),
-            ));
-        }
-        let path = call.handle.as_str();
-        if h.primary().body_len() > 65536
-            || !path.starts_with("/org/freedesktop/portal/desktop/request/")
-        {
+        if h.primary().body_len() > 65536 {
             return Ok(reject());
         }
         let Some(spec) =
@@ -135,6 +135,24 @@ impl Backend {
         else {
             return Ok(reject());
         };
+        self.present(c, sender, call.handle, Job::File(spec)).await
+    }
+    async fn present(
+        &self,
+        c: &Connection,
+        sender: String,
+        handle: OwnedObjectPath,
+        spec: Job,
+    ) -> zbus::fdo::Result<Reply> {
+        if !owns_frontend(c, &sender).await {
+            return Err(zbus::fdo::Error::AccessDenied(
+                "Portal frontend required".into(),
+            ));
+        }
+        let path = handle.as_str();
+        if !path.starts_with("/org/freedesktop/portal/desktop/request/") {
+            return Ok(reject());
+        }
         let (cancel, rx) = async_channel::bounded(1);
         {
             let mut a = self
@@ -146,6 +164,9 @@ impl Backend {
                 || a.pending.contains_key(path)
             {
                 return Ok(reject());
+            }
+            if let Job::Apps(apps) = &spec {
+                a.offers.insert(path.into(), apps.offer.clone());
             }
             a.pending.insert(path.into(), cancel.clone());
         }
@@ -184,6 +205,17 @@ impl Backend {
             .lock()
             .map_err(|_| zbus::fdo::Error::Failed("Authority unavailable".into()))?;
         a.pending.remove(path);
+        if let Some(offer) = a.offers.remove(path) {
+            if response.0 == 0
+                && !response
+                    .1
+                    .get("choice")
+                    .and_then(|v| <&str>::try_from(v).ok())
+                    .is_some_and(|id| offer.contains(id))
+            {
+                response = reject();
+            }
+        }
         if a.owner.as_deref() != Some(&sender) {
             response = reject()
         } else if rx.try_recv().is_ok() {
@@ -371,9 +403,16 @@ pub fn run(deadline: Duration) -> Result<(), Box<dyn std::error::Error>> {
             .serve_at(
                 PATH,
                 Backend {
-                    ui,
+                    ui: ui.clone(),
                     auth: auth.clone(),
                 },
+            )?
+            .serve_at(
+                PATH,
+                appchooser::AppBackend(Backend {
+                    ui,
+                    auth: auth.clone(),
+                }),
             )?
             .serve_at(PATH, Settings(values.clone()))?
             .build()
@@ -415,7 +454,10 @@ pub fn run(deadline: Duration) -> Result<(), Box<dyn std::error::Error>> {
         let calls = glib::spawn_future_local(async move {
             while let Ok(work) = events.recv().await {
                 glib::spawn_future_local(async move {
-                    let response = work.spec.show(work.cancel, deadline).await;
+                    let response = match work.spec {
+                        Job::File(s) => s.show(work.cancel, deadline).await,
+                        Job::Apps(s) => s.show(work.cancel, deadline).await,
+                    };
                     let _ = work.done.try_send(response);
                 });
             }
