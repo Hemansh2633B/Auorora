@@ -1,4 +1,19 @@
-# 0.3.1 development compatibility matrix
+# Compatibility scope
+
+## 0.10 validation targets
+
+| Class | Current representative fixture | Exclusion |
+|---|---|---|
+| GTK4 and GTK3 Wayland | Files/Terminal/Monitor and a GTK3 selection source, GTK4 receiver, transient/chooser and focus workflows | Not all GTK versions, IMEs or drag targets |
+| Qt Wayland | PyQt5/QtWayland client with focus, key delivery and close | Not Qt6 certification |
+| X11 opt-in | Authenticated rootless satellite, transients, selection conversion | Not a full X11 session or general legacy-app guarantee |
+| Layer shell | GTK panels, launchers, workspace overview and notifications; SCTK fallback | SCTK has no GTK accessible tree |
+| Terminal programs | Real VTE PTY input/output, tab/child exit and resize | No guarantee of restoring unsaved jobs |
+| Portal clients | Public OpenFile/SaveFile and cancellation, separate FUSE document-grant test | No screen capture or remote desktop |
+
+The [0.10 ledger](QUALIFICATION_0.10.md) identifies which candidate was exercised. Do not relabel historical results as candidate PASS.
+
+## Historical 0.3.1 development matrix
 
 **Historical baseline.** These results and design notes refer to the revisions discussed below. For current behavior and test evidence see [architecture](ARCHITECTURE.md) and [0.9 qualification](QUALIFICATION_0.9.md).
 

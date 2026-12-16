@@ -88,6 +88,9 @@
 
 ## Testing and qualification
 
+- [Current 0.10 reliability ledger](QUALIFICATION_0.10.md)
+- [Road to 1.0: support scope and gates](ROAD_TO_1.0.md)
+
 - [0.9 development qualification — not signed off](QUALIFICATION_0.9.md)
 - [Release readiness: Aurora 0.9](RELEASE_CHECKLIST.md)
 - [0.9 documentation audit](DOCUMENTATION_AUDIT_0.9.md)

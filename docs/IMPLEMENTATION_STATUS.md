@@ -14,6 +14,10 @@ Implementation means code exists; the verification column describes its **oracle
 | Notifications / clipboard / portals | Notification service and center, explicit history, limited FileChooser/Settings backend | Private bus, cancellation, owner loss, document grant and selection tests | Real sandbox and assistive-technology review incomplete | No capture or remote-desktop portal |
 | Fedora login / suite | Optional package splits; base install not default login | RPM build, installed preview, upgrade and removal fixtures | GDM/VT recovery NOT RUN | Qualify supported hardware |
 
+## 0.10 reliability slices
+
+The new GTK overview is backed by mapped compositor tasks, not a GTK window model. Portal tests join public handle, backend registration and visible chooser; notification IDs no longer cross daemon owners. KMS diagnostics and supervisor/gesture regressions are software evidence only. See [candidate-specific results](QUALIFICATION_0.10.md). The 0.9 table above is the integration baseline; no row establishes physical 0.10 qualification.
+
 ## Historical records
 
 The following observations belong to their original milestones, not to the 0.9 merge.

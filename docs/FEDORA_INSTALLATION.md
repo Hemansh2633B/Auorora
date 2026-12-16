@@ -1,4 +1,4 @@
-# Fedora 44: build, install and remove Aurora 0.9
+# Fedora 44: build, install and remove Aurora
 
 Aurora is a development package, not an official Fedora package. Keep a known-working login. Use administrator privileges for DNF transactions, **not** for building or running Aurora.
 
@@ -76,6 +76,10 @@ If a source build cannot find `libseat.pc`, run `scripts/test-native-session.sh 
 
 ## Upgrade and remove
 
-Upgrade matching subpackages together, outside the Aurora session. Installing a new RPM does not restart a running compositor with the new code. Sign in again and check the printed revision. The [Fedora upgrade fixture](../.github/workflows/fedora.yml) starts with the merged 0.8 build and checks synthetic user config and data across upgrade and removal; see [qualification](QUALIFICATION_0.9.md) for observed runs.
+Upgrade matching subpackages together, outside the Aurora session. Installing a new RPM does not restart a running compositor with the new code. Sign in again and check the printed revision. The [Fedora upgrade fixture](../.github/workflows/fedora.yml) starts with the previous merged development build and checks synthetic user config and data across upgrade and removal; see [qualification](QUALIFICATION_0.9.md) for observed runs.
 
 To remove the login entry, sign in to your other desktop, run `sudo dnf remove aurora-desktop-session` and **review the proposed transaction**. Removing the required session split can also remove the suite metapackage. Removing only the metapackage need not remove the session split. Verify the entry is gone with `test ! -e /usr/share/wayland-sessions/aurora-experimental.desktop`. Removing RPMs is not a request to erase your profile or desktop files.
+
+## 0.10 development transaction
+
+The 0.10 candidate uses RPM `0.10.0~dev.1` and Cargo `0.10.0-dev.1`. The upgrade job now builds the actual merged **0.9** predecessor `0ce4d54b6033aa8a107c205d9688822d450ab32c` and verifies config and data hashes after upgrade/removal. The independent Settings install includes its matching config split, not the compositor or a chooser entry. Prefix/glob examples above still apply: use a directory containing only one matching build. Interrupted transactions and a real display-manager login remain separate gates; never test those on your only usable login.

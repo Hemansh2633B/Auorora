@@ -81,3 +81,5 @@ python3 scripts/check-doc-links.py
 **Limits:** no general multi-GPU, universal Fn-lock, haptic control or Aurora screen locker. A green nested test does not establish suspend recovery, physical output quality or screen-reader usability. See the [limitations register](docs/KNOWN_LIMITATIONS.md) before relying on the native login.
 
 Licensed under [GPL-3.0-only](LICENSE).
+
+**0.10 development:** see the [qualification ledger](docs/QUALIFICATION_0.10.md) for exact CI revisions, and [Road to 1.0](docs/ROAD_TO_1.0.md) for the sixteen open acceptance gates. Hardware and manual Orca results require operators; a green nested run does not qualify a laptop.

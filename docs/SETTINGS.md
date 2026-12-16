@@ -19,3 +19,5 @@ The Session page offers confirmed login1 power operations and an explicit idle i
 Keyboard includes **Record shortcut…**, **Test a physical function key…**, and **Check laptop controls**. The first two require focused shortcut inhibition; the last reads service capabilities, not key events. See [shortcut configuration](KEYBOARD_SHORTCUTS.md).
 
 If another Settings window saves first, read the latest profile before reapplying your change. A successful save does not imply that a native device changed immediately: distinguish next-session preferences from explicit provider actions such as **Set keyboard backlight**. See [keyboard lighting](KEYBOARD_BACKLIGHT.md) for the readback test.
+
+On 0.10 the laptop worker binds notification replacement IDs to the unique notification daemon that issued them. Read-only discovery retries after a provider acquires its bus name before publishing its objects; writes are not replayed. If an operation spans an owner change, read the replacement provider's current state before choosing an action again.
