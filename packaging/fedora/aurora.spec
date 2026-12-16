@@ -120,7 +120,7 @@ cargo build --offline --locked --workspace --release --no-default-features
 install -Dm755 target/release/aurora-welcome %{buildroot}%{_bindir}/aurora-welcome
 install -Dm644 services/settings/org.aurora.Welcome.desktop %{buildroot}%{_datadir}/applications/org.aurora.Welcome.desktop
 install -d %{buildroot}%{_datadir}/aurora/wallpapers
-install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
+install -m644 wallpapers/aurora-polar.png wallpapers/aurora-alpine.png wallpapers/aurora-ember.png %{buildroot}%{_datadir}/aurora/wallpapers/
 install -d %{buildroot}%{_datadir}/icons/hicolor/scalable/apps
 install -m644 icons/hicolor/scalable/apps/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 install -Dm644 services/session/aurora-login@.target %{buildroot}%{_prefix}/lib/systemd/user/aurora-login@.target

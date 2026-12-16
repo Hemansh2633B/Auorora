@@ -4,7 +4,7 @@
 aurora_pick_wallpaper(){
   local dir=$1 path
   local -a pictures=()
-  for path in "$dir"/*.{jpg,jpeg,png}; do
+  for path in "$dir"/aurora-{alpine,ember,polar}.png; do
     [[ -f $path && -r $path ]] && pictures+=("$path")
   done
   if (( ${#pictures[@]} )); then

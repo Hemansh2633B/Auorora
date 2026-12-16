@@ -1,0 +1,4 @@
+# Distribute only original Aurora scenes in source archives.
+wallpapers/*.jpg export-ignore
+wallpapers/*.png export-ignore
+wallpapers/aurora-*.png -export-ignore

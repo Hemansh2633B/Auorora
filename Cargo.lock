@@ -438,6 +438,8 @@ dependencies = [
 name = "aurora-shell-common"
 version = "0.11.0-dev.1"
 dependencies = [
+ "async-channel",
+ "aurora-core",
  "futures-util",
  "gdk-pixbuf",
  "gio",

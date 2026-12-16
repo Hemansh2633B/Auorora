@@ -32,6 +32,8 @@ def click(title):
     button=wait(lambda:node(title,pyatspi.ROLE_PUSH_BUTTON),title)
     assert button.queryAction().doAction(0)
 
+rust_editor = sys.argv[1].endswith('/debug/aurora-settings')
+save = 'Save profile' if rust_editor else 'Save for next login'
 original = '# keep this comment\nschema_version = 1\nmax_windows = 11\n[shell]\npanel_height = 34\n'
 call('Apply',GLib.Variant('(ss)', (call('Read')[0],original)))
 start=time.monotonic_ns()
@@ -43,7 +45,7 @@ try:
     wait(lambda:height() and height().queryValue().currentValue==34,'initial revision')
     print('::notice::%s Settings spawn to accessible loaded field %.1f ms' % (sys.argv[1],(time.monotonic_ns()-start)/1e6))
     height().queryValue().currentValue=46
-    click('Save for next login')
+    click(save)
     wait(lambda:call('Read')[1]==original.replace('34','46'),'only edited value changed')
     # Readback observes the service commit before the editor has necessarily
     # processed its acknowledgement. Start a fresh editor at the saved revision
@@ -58,7 +60,7 @@ try:
                                                          'Profile changed. Reload before editing.')), 'external change warning')
     click('Reload profile')
     wait(lambda:height() and height().queryValue().currentValue==38,'explicit reload')
-    if sys.argv[1].endswith('/debug/aurora-settings'):
+    if rust_editor:
         # A second invocation must navigate the existing window, not create
         # another writer. Structural edits stay local until explicitly saved.
         import tomllib
@@ -68,7 +70,7 @@ try:
             click(label)
             wait(lambda:node(f'Panels in draft: {count}',pyatspi.ROLE_LABEL), f'draft after {label}')
         assert call('Read')[:2] == (rev, text)
-        click('Save for next login')
+        click(save)
         def migrated():
             new_rev, new_text, valid = call('Read')
             if rev == new_rev: return False
@@ -81,6 +83,20 @@ try:
             assert main['thickness'] == 38 and extra['edge'] == 'bottom'
             return True
         wait(migrated, 'saved distinct panel presets via accessible actions')
+        subprocess.run([sys.argv[1], 'Appearance'], check=True, timeout=4)
+        rev, text, _ = call('Read')
+        click('Alpine Day'); click('Polar Lights')
+        assert call('Read')[:2] == (rev, text), 'appearance draft escaped before save'
+        click(save)
+        def personalized():
+            after, raw, valid = call('Read')
+            if after == rev: return False
+            cfg = tomllib.loads(raw)['shell']
+            assert valid and '# keep this comment' in raw and cfg['theme'] == 'light'
+            assert cfg['wallpaper'] == 'polar' and cfg['accent'] == 0x367461
+            assert cfg['panels'] == tomllib.loads(text)['shell']['panels']
+            return True
+        wait(personalized, 'personalization preserves custom panels')
 finally:
     child.terminate();child.wait(timeout=5)
 print('AT-SPI revision-aware Settings profile contract passed')

@@ -97,6 +97,7 @@ struct Shell {
     settings: ShellConfig,
     font: Option<ab_glyph::FontArc>,
     wallpaper: Option<gdk_pixbuf::Pixbuf>,
+    artwork: aurora_shell_common::wallpaper::Loader,
     workspace: u8,
     peeking: bool,
     spaces: Vec<(u8, String)>,
@@ -241,6 +242,9 @@ fn session(
     )?;
     let shm = Shm::bind(&globals, &qh)?;
     let apps = apps::discover_with_icons(&settings.favorites, &settings.icon_theme);
+    let signal = ev.get_signal();
+    let (artwork, images) = aurora_shell_common::wallpaper::Loader::start(move || signal.wakeup())?;
+    artwork.select(&settings.wallpaper);
     let mut app = Shell {
         activation: globals.bind(&qh, 1..=1, ()).ok(),
         keyboard_seat: None,
@@ -258,7 +262,8 @@ fn session(
         ctl,
         palette: settings.chrome_palette(),
         font: paint::font(&settings.font_family),
-        wallpaper: wallpaper::load(),
+        wallpaper: None,
+        artwork,
         settings,
         workspace: 1,
         peeking: false,
@@ -286,6 +291,12 @@ fn session(
     while running.load(Ordering::Relaxed) {
         if let Some(cfg) = profile.as_ref().and_then(profile::Watch::take) {
             app.update_layout(cfg, &qh);
+        }
+        if let Ok((key, image)) = images.try_recv() {
+            if key == app.settings.wallpaper {
+                app.wallpaper = image.map(|i| i.pixbuf());
+                app.invalidate(Kind::Background);
+            }
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
         if app.minute != now / 60 {
@@ -328,6 +339,29 @@ fn session(
 }
 impl Shell {
     fn update_layout(&mut self, cfg: ShellConfig, qh: &QueueHandle<Self>) {
+        if self.settings.wallpaper != cfg.wallpaper {
+            self.settings.wallpaper.clone_from(&cfg.wallpaper);
+            self.wallpaper = None;
+            self.artwork.select(&cfg.wallpaper);
+            self.invalidate(Kind::Background);
+        }
+        if self.settings.background != cfg.background
+            || self.settings.accent != cfg.accent
+            || self.settings.theme != cfg.theme
+            || self.settings.font_family != cfg.font_family
+        {
+            if self.settings.font_family != cfg.font_family {
+                self.font = paint::font(&cfg.font_family);
+                self.settings.font_family.clone_from(&cfg.font_family);
+            }
+            self.settings.background = cfg.background;
+            self.settings.accent = cfg.accent;
+            self.settings.theme = cfg.theme;
+            self.palette = cfg.chrome_palette();
+            for kind in [Kind::Panel, Kind::Launcher, Kind::Background] {
+                self.invalidate(kind);
+            }
+        }
         if self.settings.favorites != cfg.favorites || self.settings.icon_theme != cfg.icon_theme {
             self.settings.favorites.clone_from(&cfg.favorites);
             self.settings.icon_theme.clone_from(&cfg.icon_theme);

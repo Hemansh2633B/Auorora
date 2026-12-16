@@ -125,6 +125,8 @@ pub struct ShellConfig {
     pub workspace_names: String,
     pub client: ShellClient,
     pub desktop_directory: String,
+    /// Empty: session image. `solid`: background color. Landscape key or absolute local image path otherwise.
+    pub wallpaper: String,
     pub theme: Theme,
     pub gtk_theme: String,
     pub icon_theme: String,
@@ -172,6 +174,7 @@ impl Default for ShellConfig {
             workspace_names: String::new(),
             client: Default::default(),
             desktop_directory: String::new(),
+            wallpaper: String::new(),
             theme: Theme::Dark,
             gtk_theme: String::new(),
             icon_theme: String::new(),
@@ -299,6 +302,18 @@ impl Config {
         {
             return Err(ConfigError::InvalidValue(
                 "invalid clipboard or notification bounds",
+            ));
+        }
+        let art = &self.shell.wallpaper;
+        if !art.is_empty()
+            && art != "solid"
+            && crate::appearance::Landscape::named(art).is_none()
+            && (!Path::new(art).is_absolute()
+                || art.len() > 4096
+                || art.chars().any(char::is_control))
+        {
+            return Err(ConfigError::InvalidValue(
+                "select session artwork, a built-in landscape, solid, or an absolute local image path",
             ));
         }
         for name in [&self.shell.gtk_theme, &self.shell.icon_theme] {
@@ -449,6 +464,7 @@ mod tests {
         Config::parse(include_str!("../../../examples/desktop.toml")).unwrap();
         for invalid in [
             "[outputs]\nscale=0",
+            "[shell]\nwallpaper='https://example.org/photo.jpg'",
             "[outputs]\nprimary_output='/tmp/no'",
             "[shell]\ngtk_theme='../themes'",
             "[shell]\nicon_theme='/etc'",

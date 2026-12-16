@@ -1,6 +1,9 @@
 //! Names are stable Settings destinations, not programs or user-supplied commands.
 pub const SECTIONS: &[(&str, &str)] = &[
-    ("Appearance", "Themes, colors, fonts and desktop appearance"),
+    (
+        "Appearance",
+        "Personalize wallpaper, desktop colors, theme, font and icons",
+    ),
     (
         "Keyboard",
         "Shortcuts, function keys, keybindings and input",

@@ -154,12 +154,34 @@ struct Shell {
     popup: RefCell<Option<(u64, gtk::Window)>>,
     recent: RefCell<VecDeque<String>>,
     desktop: Rc<desktop::Desktop>,
-    wallpaper: Option<gdk::Texture>,
+    wallpaper: RefCell<Option<gdk::Texture>>,
+    artwork: aurora_shell_common::wallpaper::Loader,
+    colors: gtk::CssProvider,
     network: gio::NetworkMonitor,
     service_status: RefCell<String>,
     trash_status: RefCell<std::rc::Weak<trash::Status>>,
 }
+fn set_picture(backdrop: &gtk::Overlay, image: Option<&gdk::Texture>) {
+    if let Some(image) = image {
+        let picture = gtk::Picture::for_paintable(image);
+        picture.set_can_shrink(true);
+        picture.set_content_fit(gtk::ContentFit::Cover);
+        backdrop.set_child(Some(&picture));
+    } else {
+        backdrop.set_child(None::<&gtk::Widget>);
+    }
+}
+fn set_colors(css: &gtk::CssProvider, shell: &aurora_core::config::ShellConfig) {
+    css.load_from_data(&format!("window.wallpaper {{background-color: #{:06x};}} window.accent-panel {{background-color: #{:06x};}}",shell.background,shell.accent));
+}
 impl Shell {
+    fn set_wallpaper(&self, image: Option<gdk::Texture>) {
+        for h in self.heads.borrow().values() {
+            set_picture(&h.backdrop, image.as_ref());
+        }
+        self.wallpaper.replace(image);
+    }
+
     fn send(&self, text: &str) {
         if let Err(e) = self.ctl.send(text.as_bytes()) {
             eprintln!("shell control: {e}")
@@ -179,12 +201,7 @@ impl Shell {
         bg.set_exclusive_zone(-1);
         let backdrop = gtk::Overlay::new();
         bg.set_child(Some(&backdrop));
-        if let Some(image) = &self.wallpaper {
-            let picture = gtk::Picture::for_paintable(image);
-            picture.set_can_shrink(true);
-            picture.set_content_fit(gtk::ContentFit::Cover);
-            backdrop.set_child(Some(&picture));
-        }
+        set_picture(&backdrop, self.wallpaper.borrow().as_ref());
         bg.add_tick_callback(|_, _| {
             aurora_shell_common::autostart::session::shell_ready();
             gtk::glib::ControlFlow::Break
@@ -206,16 +223,20 @@ impl Shell {
         }
     }
     fn update_layout(self: &Rc<Self>, cfg: aurora_core::config::ShellConfig) {
-        {
-            let old = self.panel_settings.borrow();
-            if old.panels == cfg.panels
-                && old.panel_height == cfg.panel_height
-                && old.panel_edge == cfg.panel_edge
-            {
-                return;
-            }
+        let old = self.panel_settings.replace(cfg.clone());
+        if old.wallpaper != cfg.wallpaper {
+            self.set_wallpaper(None);
+            self.artwork.select(&cfg.wallpaper);
         }
-        self.panel_settings.replace(cfg);
+        if old.background != cfg.background || old.accent != cfg.accent {
+            set_colors(&self.colors, &cfg);
+        }
+        if old.panels == cfg.panels
+            && old.panel_height == cfg.panel_height
+            && old.panel_edge == cfg.panel_edge
+        {
+            return;
+        }
         let explicit = self.panel_settings.borrow().panels.is_some();
         for (id, h) in self.heads.borrow_mut().iter_mut() {
             let mut prior = std::mem::take(&mut h.panels);
@@ -841,12 +862,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ctl.connect(dir.join(format!("aurora-control-{name}")))?;
     ctl.set_nonblocking(true)?;
     let monitors = gdk::Display::default().ok_or("no display")?.monitors();
-    let wallpaper = aurora_shell_common::wallpaper().map(|p| gdk::Texture::for_pixbuf(&p));
+    let (artwork, images) = aurora_shell_common::wallpaper::Loader::start(|| {})?;
+    artwork.select(&cfg.shell.wallpaper);
     let css = gtk::CssProvider::new();
-    css.load_from_data(&format!(
-        "window.wallpaper {{ background-color: #{:06x}; }} window.accent-panel {{ background-color: #{:06x}; }}",
-        cfg.shell.background,cfg.shell.accent
-    ));
+    set_colors(&css, &cfg.shell);
     gtk::style_context_add_provider_for_display(
         &gdk::Display::default().unwrap(),
         &css,
@@ -862,7 +881,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         heads: Default::default(),
         popup: Default::default(),
         recent: Default::default(),
-        wallpaper,
+        wallpaper: Default::default(),
+        artwork,
+        colors: css,
         network: gio::NetworkMonitor::default(),
         service_status: Default::default(),
         trash_status: Default::default(),
@@ -872,10 +893,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let weak = Rc::downgrade(&shell);
     let live_layout = args.is_empty();
+    let peer = Rc::downgrade(&shell);
+    glib::spawn_future_local(async move {
+        while let Ok((key, image)) = images.recv().await {
+            let Some(s) = peer.upgrade() else {
+                break;
+            };
+            if s.panel_settings.borrow().wallpaper == key {
+                s.set_wallpaper(image.map(|i| gdk::Texture::for_pixbuf(&i.pixbuf())));
+            }
+        }
+    });
     let _profile = aurora_ui::watch_profile(move |profile| {
         let Some(c) = profile else { return };
-        chrome.configure(&c.shell);
         if let Some(s) = weak.upgrade().filter(|_| live_layout) {
+            chrome.configure(&c.shell);
             s.update_layout(c.shell);
         }
     });

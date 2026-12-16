@@ -13,7 +13,8 @@ enum Action {
 type Entry = (String, String, Option<gio::Icon>, Action);
 fn application_rows(shell: &Shell, mut catalog: Vec<aurora_shell_common::apps::App>) -> Vec<Entry> {
     let mut rows = vec![];
-    let favorites = &shell.config.shell.favorites;
+    let settings = shell.panel_settings.borrow();
+    let favorites = &settings.favorites;
     let pinned: Vec<_> = favorites.split_whitespace().collect();
 
     catalog.sort_by_key(|a| {
@@ -119,7 +120,7 @@ pub(super) fn chooser(
     }
     w.set_child(Some(&body));
     let mut entries = vec![];
-    let catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
+    let catalog = aurora_shell_common::apps::discover(&shell.panel_settings.borrow().favorites);
     for (id, title, app) in tasks {
         let icon = aurora_shell_common::apps::identify(&catalog, app)
             .and_then(aurora_shell_common::apps::App::desktop_info)
@@ -362,7 +363,8 @@ pub(super) fn chooser(
         let refill = populate.clone();
         let handler = monitor.connect_changed(move |_| {
             if let (Some(s), Some(input)) = (weak.upgrade(), input.upgrade()) {
-                let catalog = aurora_shell_common::apps::discover(&s.config.shell.favorites);
+                let catalog =
+                    aurora_shell_common::apps::discover(&s.panel_settings.borrow().favorites);
                 let mut rows = entries.borrow_mut();
                 rows.retain(|r| !matches!(&r.3, Action::App(..)));
                 rows.extend(application_rows(&s, catalog));

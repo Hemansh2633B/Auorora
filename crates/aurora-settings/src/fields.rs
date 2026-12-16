@@ -15,6 +15,12 @@ struct Field(&'static str, &'static str, &'static str, Kind);
 use Kind::*;
 const FIELDS: &[Field] = &[
     Field(
+        "Appearance",
+        "Desktop wallpaper",
+        "shell.wallpaper",
+        Text(""),
+    ),
+    Field(
         "Windows",
         "Workspace names (1 to 9, separated by semicolons)",
         "shell.workspace_names",
@@ -102,7 +108,7 @@ const FIELDS: &[Field] = &[
         "Appearance",
         "Font family (empty uses default)",
         "shell.font_family",
-        Text(""),
+        Text("monospace"),
     ),
     Field(
         "Appearance",
@@ -116,12 +122,12 @@ const FIELDS: &[Field] = &[
         "shell.icon_theme",
         Text(""),
     ),
-    Field("Appearance", "Accent", "shell.accent", Color(0x85e0bd)),
+    Field("Appearance", "Accent", "shell.accent", Color(0x5147ce)),
     Field(
         "Appearance",
         "Background",
         "shell.background",
-        Color(0x182b37),
+        Color(0x0b0d1f),
     ),
     Field(
         "Appearance",
@@ -457,7 +463,11 @@ impl Input {
                     Output => Control::Choice(gtk::ComboBoxText::new()),
                     Text(_) => {
                         let w = gtk::Entry::new();
-                        w.set_max_length(128);
+                        w.set_max_length(if spec.2 == "shell.wallpaper" {
+                            4096
+                        } else {
+                            128
+                        });
                         Control::Text(w)
                     }
                     Choice(choices, _) => {
@@ -487,6 +497,11 @@ impl Input {
                 row.append(&label);
                 widget.set_halign(gtk::Align::Start);
                 row.append(widget);
+                if spec.2 == "shell.wallpaper" {
+                    if let Control::Text(entry) = &control {
+                        super::appearance::wallpaper(&row, entry);
+                    }
+                }
                 if spec.2.starts_with("keybindings.bindings.") {
                     if let (Control::Text(entry), Text(default)) = (&control, spec.3) {
                         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -523,6 +538,23 @@ impl Input {
         if !w.set_active_id(Some(saved)) {
             w.append(Some(saved), &format!("{saved} (not connected)"));
             w.set_active_id(Some(saved));
+        }
+    }
+    pub fn stage_palette(&self, theme: &str, accent: u32, background: u32) {
+        match (&self.control, self.spec.2) {
+            (Control::Choice(w), "shell.theme") => {
+                w.set_active_id(Some(theme));
+            }
+            (Control::Color(w), key @ ("shell.accent" | "shell.background")) => {
+                let c = if key == "shell.accent" {
+                    accent
+                } else {
+                    background
+                };
+                let rgb = |shift: u32| ((c >> shift) & 255) as f32 / 255.;
+                w.set_rgba(&gdk::RGBA::new(rgb(16), rgb(8), rgb(0), 1.));
+            }
+            _ => (),
         }
     }
     pub fn refresh_outputs(&self) {
