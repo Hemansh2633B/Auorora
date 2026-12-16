@@ -1,5 +1,5 @@
-# Panel, main text, secondary text, hovered surface. Shared by SCTK and GTK UI.
-dark = [0x15232d, 0xeaf2f2, 0x9eb4bc, 0x324b59]
-light = [0xeaf2f2, 0x15232d, 0x354953, 0xc8d9dc]
-radius = 6
-spacing = 8
+# Pixel World shell colors. Keep text and focus states legible.
+dark = [0x0b0d1f, 0xe8e7ff, 0xa8a4e8, 0x272b68]
+light = [0xf4f2ff, 0x17152a, 0x534f89, 0xdedbff]
+radius = 0
+spacing = 4
