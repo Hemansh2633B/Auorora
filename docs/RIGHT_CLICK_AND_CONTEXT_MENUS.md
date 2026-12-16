@@ -1,6 +1,6 @@
 # Context menus and input ownership
 
-`aurora_ui::context_menu` uses a local GTK button-3 gesture and Menu/Shift+F10 key controller; `item_menu` installs actions on the row rather than a process-global menu. GTK positions a popover relative to the click and handles dismissal. No compositor-wide button-3 binding intercepts other clients.
+`aurora_ui::context_menu` uses a local GTK button-3 gesture and Menu/Shift+F10 key controller; `item_menu` installs actions on the row rather than a process-global menu. GTK positions a popover relative to the click and handles dismissal. The GTK desktop background instead presents its action buttons inside its own layer, dismissing them on activation, Escape or focus loss. Icon menus still belong to their individual rows. No compositor-wide button-3 binding intercepts other clients.
 
 | Target | Actions |
 |---|---|

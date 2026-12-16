@@ -238,9 +238,16 @@ def run(
         return named("New tab")
 
     wait(terminal_ready, "launched Terminal window")
+    # AT-SPI can see a GTK widget before its initial Wayland buffer commit.
+    # Alt+Tab must be delivered with client focus, not to the retiring launcher.
+    wait(lambda: " client_keyboard=true" in compositor(), "Terminal acquired seat keyboard")
     start = time.monotonic()
     key("alt+Tab")
-    wait(lambda: named("Switch windows"), "task chooser opened")
+    try:
+        wait(lambda: named("Switch windows"), "task chooser opened")
+    except TimeoutError:
+        print(compositor(), flush=True)
+        raise
     wait(
         lambda: node(lambda n: "Terminal" in n.name and " · " in n.name),
         "task identity",

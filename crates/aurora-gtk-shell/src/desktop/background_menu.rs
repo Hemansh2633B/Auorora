@@ -97,8 +97,12 @@ pub(super) fn install(d: &Rc<Desktop>, entries: &[(&'static str, &str)]) {
     });
     host.add_controller(keys);
     let focus = gtk::EventControllerFocus::new();
-    let popup = menu.clone();
-    focus.connect_leave(move |_| popup.set_visible(false));
+    let popup = menu.downgrade();
+    focus.connect_leave(move |_| {
+        if let Some(popup) = popup.upgrade() {
+            popup.set_visible(false);
+        }
+    });
     menu.add_controller(focus);
     host.connect_unmap(move |_| menu.set_visible(false));
 }

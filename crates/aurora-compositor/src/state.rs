@@ -298,6 +298,8 @@ impl AppState {
             self.active_workspace()
         );
         let _ = write!(info, " protocol=2 compositor={} host_focused={} active_output={} gtk_peer={} panel_keyboard={} chooser_output={}", env!("CARGO_PKG_VERSION"),self.host_focused,self.topology.active.map_or(0,|id|id.0),self.visual_switcher,self.panel_keyboard.map_or(0,|id|id.0),self.launcher.map_or(0,|id|id.0));
+        let focused = self.keyboard.current_focus().and_then(|s| self.id_for(&s));
+        let _ = write!(info, " client_keyboard={}", focused.is_some());
         for (id, m) in self.topology.iter().take(8) {
             let name: String = m
                 .name
@@ -825,6 +827,13 @@ impl AppState {
             if let Some(id) = id {
                 self.activate(id, active);
             }
+        }
+        // A desktop click gives the background focus on demand, not forever.
+        // A newly activated toplevel supersedes that click even when it was
+        // opened by the launcher without another pointer event. Exclusive
+        // layers still take precedence until their actual dismissal.
+        if current.is_some() && self.demand_focus.take().is_some() {
+            self.update_layer_focus();
         }
         let target = current
             .filter(|_| self.host_focused)
