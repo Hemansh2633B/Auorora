@@ -22,6 +22,36 @@ aurora_bus_path(){
   done
   printf '%s' "$out"
 }
+# A helper PID may outlive its job table entry or already have been reused.
+# Signal only a *current direct child* of this Bash process. Never signal a
+# session-wide process group or an application started by another owner.
+aurora_owns_child(){
+  local pid=$1 key value rest
+  [[ $pid =~ ^[1-9][0-9]*$ && -r /proc/$pid/status ]] || return 1
+  while read -r key value rest; do
+    if [[ $key == PPid: ]]; then [[ $value == "$BASHPID" ]]; return; fi
+  done <"/proc/$pid/status"
+  return 1
+}
+aurora_stop_children(){
+  local p i live grace=$1; shift
+  for p in "$@"; do
+    if aurora_owns_child "$p"; then kill -TERM "$p" 2>/dev/null || :; fi
+  done
+  for ((i=0;i<grace;i++)); do
+    live=0
+    for p in "$@"; do if aurora_owns_child "$p"; then live=1; break; fi; done
+    ((live)) || break
+    sleep .05
+  done
+  for p in "$@"; do
+    if aurora_owns_child "$p"; then
+      printf 'Escalating shutdown of unresponsive child pid=%s\n' "$p" >&2
+      kill -KILL "$p" 2>/dev/null || :
+    fi
+    if [[ -n $p ]]; then wait "$p" 2>/dev/null || :; fi
+  done
+}
 # Append-only, private lifecycle evidence; no method arguments, profile or clipboard data.
 aurora_stage(){ printf 'service=%s state=%s %s\n' "$2" "$3" "${4:-}" >>"$1/services.log"; }
 aurora_start_portal(){
@@ -60,7 +90,7 @@ aurora_start_notifications(){
   [[ $("${query[@]}" --method "$bus.NameHasOwner" "$name") == '(false,)' ]] || { aurora_stage "$1" notifications not-requested existing-owner-or-bus-unavailable; return 0; }
   (
     child=
-    trap 'trap - TERM INT HUP; if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null || :; wait "$child" || :; fi; exit 0' TERM INT HUP
+    trap 'trap - TERM INT HUP; aurora_stop_children 30 "$child"; exit 0' TERM INT HUP
     for attempt in 1 2 3 4; do
       if (( attempt == 1 )); then aurora_stage "$1" notifications starting; else aurora_stage "$1" notifications restarting "attempt=$attempt"; fi
       GDK_BACKEND=wayland "$service" & child=$!
@@ -75,7 +105,7 @@ aurora_start_notifications(){
       done
       printf 'notification attempt=%d child=%d ready=%d\n' "$attempt" "$child" "$ready"
       if (( ready )); then aurora_stage "$1" notifications ready "pid=$child"; fi
-      if (( ! ready )); then kill -TERM "$child" 2>/dev/null || :; fi
+      if (( ! ready )); then aurora_stop_children 30 "$child"; fi
       rc=0; wait "$child" || rc=$?; child=
       printf 'notification attempt=%d exit=%d\n' "$attempt" "$rc" >&2
       if (( ready && rc == 0 )); then aurora_stage "$1" notifications stopped "exit=$rc"; break; fi # intentional daemon exit

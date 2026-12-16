@@ -14,7 +14,8 @@ fi
 args=(); if (( $# )); then [[ $# == 2 && $1 == --config ]] || fail 'usage: aurora-native-session [--config FILE]'; args=(--config "$(realpath -- "$2")"); fi
 here=$(cd "$(dirname "$0")" && pwd)
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  bin=${CARGO_TARGET_DIR:-$here/../target}/debug
+  target=${CARGO_TARGET_DIR:-target}; [[ $target == /* ]] || target=$here/../$target
+  bin=$(realpath -m -- "$target/debug")
   (cd "$here/.." && cargo build --locked -p aurora-core --bin aurora-session-info)
 else bin=$here; fi
 case ${AURORA_GTK_SHELL-} in
@@ -24,7 +25,7 @@ case ${AURORA_GTK_SHELL-} in
 esac
 [[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services -p aurora-settings -p aurora-config-service)
 fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
@@ -35,12 +36,15 @@ else
 fi
 wallpaper=$(aurora_pick_wallpaper "$wallpapers")
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend= configd=
 cleanup(){
   trap - EXIT TERM INT HUP
-  if [[ -n $welcome ]] && jobs -pr | grep -Fxq "$welcome"; then kill -TERM "$welcome" 2>/dev/null || :; wait "$welcome" || :; fi
-  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
-  for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
+  # Give the notification supervisor time to reap its own daemon before
+  # considering escalation of that supervisor. Stop the Wayland server last.
+  aurora_stop_children 30 "$welcome" "$sampler" "$frontend" "$portal" "$agent" "$shell"
+  aurora_stop_children 100 "$notify"
+  aurora_stop_children 30 "$configd"
+  aurora_stop_children 30 "$comp"
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -n ${socket:-} ]]; then
     if [[ ! -e $runtime/$socket && ! -e $runtime/aurora-control-$socket ]]; then
       printf 'owned sockets removed\n' >"$logs/cleanup.log"
@@ -66,6 +70,11 @@ for ((i=0;i<300;i++)); do
 done
 [[ -n $socket && -S $runtime/$socket && -S $runtime/aurora-control-$socket ]] || fail 'timed out acquiring seat/output; inspect compositor.log'
 export WAYLAND_DISPLAY=$socket XDG_CURRENT_DESKTOP=Aurora:X-Aurora XDG_SESSION_TYPE=wayland
+if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
+  source "$here/checkout-controls.sh"
+  aurora_checkout_controls "$here/.." "$bin" "$logs"
+  aurora_checkout_profile "$bin" "$logs" || echo 'Settings profile service unavailable; check the login session bus and configd.log.' >&2
+fi
 aurora_start_portal "$logs"
 # Optional UI service; do not replace an existing bus owner or start on the host preview bus.
 # Reuse a distribution-provided *unprivileged* polkit authentication agent.
@@ -82,7 +91,7 @@ for ((i=0;i<4;i++)); do
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
   aurora_stage "$logs" shell failed "pid=$shell exit=$rc"
-  shell=; sleep .4
+  shell=; if (( i < 3 )); then sleep "0.$((2 << i))"; fi
 done
 echo 'Shell restart limit reached; retaining native clients' >&2
 rc=0; wait "$comp" || rc=$?; comp=; exit "$rc"

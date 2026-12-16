@@ -16,3 +16,5 @@
 Share only the revision, kernel/compositor version, non-unique model, tested layout, named special key and observed result. Do not attach passwords, raw input logs, full device serials or recordings of normal typing. Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification).
 
 If the probe sees F5 but the application shortcut does not work, first close the probe, check focus and look for a conflicting saved binding. If it sees a brightness symbol instead, test that provider’s readback before changing the profile. If neither appears, compare a known external keyboard in the same session; do not change `/dev/input` permissions or start a global key logger. Record the distinction on the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification).
+
+If failure coincides with a blank or reconnected display, record the native compositor's [card epoch and pending flips](DISPLAY_RECOVERY.md) before changing bindings. Shortcut suppression during reacquisition and a firmware-only key are different conditions. After recovery release the key and press it again in a focused client.

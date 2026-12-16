@@ -8,18 +8,18 @@ PASS/FAIL refer to completed checks; PENDING means no terminal conclusion at ins
 
 | Workflow | Run status | Job and status | What the fixture checks (not physical qualification) |
 |---|---|---|---|
-| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PENDING | [rpm](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094/job/153230352005) · PENDING | Offline build of vendored dependencies, payload listing and RPM artifact. |
-| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PENDING | base-install · PENDING | Base ownership and no selectable session; independent app installs. No job conclusion returned yet. |
-| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PENDING | installed · PENDING | Installed suite, descriptor and helper paths; graphical session on virtual outputs. No job conclusion returned yet. |
-| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PENDING | upgrade · PENDING | Upgrade/removal across versions with synthetic profile and files. No job conclusion returned yet. |
+| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PASS | [rpm](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094/job/153230352005) · PASS | Offline build of vendored dependencies, payload listing and RPM artifact. |
+| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PASS | [upgrade](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094/job/153237198817) · PASS | Upgrade/removal across versions with synthetic profile and files. |
+| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PASS | [base-install](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094/job/153237198834) · PASS | Base ownership and no selectable session; independent app installs. |
+| [Fedora package](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094) | PASS | [installed](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293094/job/153237198914) · PASS | Installed suite, descriptor and helper paths; graphical session on virtual outputs. |
 | [Native backend](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293098) | PASS | [native](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293098/job/153230351229) · PASS | Native-feature workspace build/tests, Clippy, rustdoc and seat diagnostics; no physical connector. |
 | [Desktop services](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104) | PASS | [laptop-controls](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104/job/153230351251) · PASS | Private provider buses and Rust function-row hotkey worker. |
 | [Desktop services](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104) | PASS | [portal](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104/job/153230351645) · PASS | Reference portal backend, clipboard, provider turnover and virtual audio. |
 | [Desktop services](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104) | PASS | [document-grant](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293104/job/153230351796) · PASS | Document portal grant and revocation in a controlled environment. |
-| [Rust CI](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293116) | PENDING | [Rust checks (stable)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293116/job/153230351956) · PENDING | Winit-only workspace, Clippy, tests, rustdoc, recorder, nested clients, supervision and service soak. |
-| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PENDING | [Wayland suite (1800s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230351776) · PENDING | SCTK nested soak; not an installed laptop workload. |
-| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PENDING | [GTK desktop soak (1800s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230352360) · PENDING | GTK nested soak with activity and recovery resource samples. |
-| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PENDING | [Wayland suite (0s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230352414) · PASS | Rendered app actions, error paths and GTK shell review via AT-SPI. |
+| [Rust CI](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293116) | PASS | [Rust checks (stable)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293116/job/153230351956) · PASS | Winit-only workspace, Clippy, tests, rustdoc, recorder, nested clients, supervision and service soak. |
+| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PASS | [Wayland suite (1800s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230351776) · PASS | SCTK nested soak; not an installed laptop workload. |
+| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PASS | [GTK desktop soak (1800s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230352360) · PASS | GTK nested soak with activity and recovery resource samples. |
+| [Native application suite](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142) | PASS | [Wayland suite (0s)](https://github.com/Hemansh2633B/Auorora/actions/runs/49741293142/job/153230352414) · PASS | Rendered app actions, error paths and GTK shell review via AT-SPI. |
 
 ## Keyboard, GTK and accessibility coverage
 
@@ -40,3 +40,5 @@ PASS/FAIL refer to completed checks; PENDING means no terminal conclusion at ins
 ## Earlier evidence
 
 [0.8 qualification](QUALIFICATION_0.8.md) and the [0.9 starting audit](USABILITY_AUDIT_0.9.md) are historical. PR #14 candidate `74767e54cdb580f4feaa6b1b6306f55a0997df1f` has separate [Rust CI](https://github.com/Hemansh2633B/Auorora/actions/runs/49738520216); its retries neither pass nor fail the merge. When qualifying a release, start a fresh [release checklist](RELEASE_CHECKLIST.md) against the actual release artifacts.
+
+This completed merge snapshot is historical for [0.10 qualification](QUALIFICATION_0.10.md); none of its results are automatically carried forward.

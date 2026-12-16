@@ -73,8 +73,9 @@ def run(
     )
     wait(
         lambda: node(
-            lambda n: n.name == "Applications"
-            and n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+            lambda n: (
+                n.name == "Applications" and n.getRole() == pyatspi.ROLE_PUSH_BUTTON
+            )
         ),
         "Applications button",
     )
@@ -169,11 +170,25 @@ def run(
     wait(lambda: not named(fixture.name), "removed file disappears")
     # Click blank space on the first output, outside the panel and grid rows.
     hx, hy, _, hh = host_box
-    sp.run(["/usr/bin/xdotool", "mousemove", str(hx + 120), str(hy + hh // 2), "click", "3"], check=True, timeout=3)
+    sp.run(
+        [
+            "/usr/bin/xdotool",
+            "mousemove",
+            str(hx + 120),
+            str(hy + hh // 2),
+            "click",
+            "3",
+        ],
+        check=True,
+        timeout=3,
+    )
     # A GTK menu may expose the text on a child of the actionable menu item.
     # Don't repeatedly invoke it while waiting for the filesystem side effect.
     try:
-        entry = wait(lambda: named("New Folder"), "visible New Folder menu entry after right-click")
+        entry = wait(
+            lambda: named("New Folder"),
+            "visible New Folder menu entry after right-click",
+        )
         for _ in range(4):
             if not entry:
                 raise AssertionError("New Folder has no accessible action ancestor")
@@ -199,8 +214,10 @@ def run(
     key("Super_L+F10")
     wait(
         lambda: node(
-            lambda n: n.name == "Applications"
-            and n.getState().contains(pyatspi.STATE_FOCUSED)
+            lambda n: (
+                n.name == "Applications"
+                and n.getState().contains(pyatspi.STATE_FOCUSED)
+            )
         ),
         "keyboard focus enters panel",
     )
@@ -208,8 +225,10 @@ def run(
     key("Tab")
     wait(
         lambda: node(
-            lambda n: n.getState().contains(pyatspi.STATE_FOCUSED)
-            and n.name != "Applications"
+            lambda n: (
+                n.getState().contains(pyatspi.STATE_FOCUSED)
+                and n.name != "Applications"
+            )
         ),
         "panel focus advances",
     )
@@ -220,8 +239,10 @@ def run(
     key("Super_L+d")
     wait(
         lambda: node(
-            lambda n: n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY)
-            and n.getState().contains(pyatspi.STATE_FOCUSED)
+            lambda n: (
+                n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY)
+                and n.getState().contains(pyatspi.STATE_FOCUSED)
+            )
         ),
         "launcher search has keyboard focus",
     )
@@ -240,7 +261,10 @@ def run(
     wait(terminal_ready, "launched Terminal window")
     # AT-SPI can see a GTK widget before its initial Wayland buffer commit.
     # Alt+Tab must be delivered with client focus, not to the retiring launcher.
-    wait(lambda: " client_keyboard=true" in compositor(), "Terminal acquired seat keyboard")
+    wait(
+        lambda: " client_keyboard=true" in compositor(),
+        "Terminal acquired seat keyboard",
+    )
     start = time.monotonic()
     key("alt+Tab")
     try:
@@ -266,8 +290,10 @@ def run(
     key("Super_L+d")
     wait(
         lambda: node(
-            lambda n: n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY)
-            and n.getState().contains(pyatspi.STATE_FOCUSED)
+            lambda n: (
+                n.getRole() in (pyatspi.ROLE_TEXT, pyatspi.ROLE_ENTRY)
+                and n.getState().contains(pyatspi.STATE_FOCUSED)
+            )
         ),
         "second launcher search",
     )
@@ -279,9 +305,11 @@ def run(
 
     def focused_task(app):
         return node(
-            lambda n: " · " in n.name
-            and app in n.name
-            and n.getState().contains(pyatspi.STATE_FOCUSED)
+            lambda n: (
+                " · " in n.name
+                and app in n.name
+                and n.getState().contains(pyatspi.STATE_FOCUSED)
+            )
         )
 
     wait(lambda: focused_task("Terminal"), "previous task highlighted")
@@ -305,16 +333,57 @@ def run(
     # Observe compositor workspace changes, not just synthetic key delivery.
     key("Super_L+2")
     wait(lambda: " workspace=2 " in compositor(), "switched to workspace 2")
-    key("Super_L+1")
-    wait(lambda: " workspace=1 " in compositor(), "returned to workspace 1")
+    key("Super_L+d")
+    button = wait(lambda: named("Show all workspaces"), "overview launcher action")
+    assert button.queryAction().doAction(0)
+    wait(
+        lambda: node(
+            lambda n: (
+                (n.name or "").startswith("Workspace 1 · ")
+                and "Terminal" in n.name
+                and n.getRole() == pyatspi.ROLE_LIST_ITEM
+            )
+        ),
+        "Terminal overview row on inactive workspace",
+    )
+    # Focus the real row and activate through the keyboard; compositor state
+    # and an actual PTY operation must agree, not just a GTK selection.
+    # GTK on Wayland need not implement the AT-SPI Component.GrabFocus RPC.
+    # Navigate as the operator does and observe each real seat-driven change.
+    key("Home")
+
+    def current_row():
+        return node(
+            lambda n: (
+                (n.name or "").startswith("Workspace 1 · ")
+                and n.getState().contains(pyatspi.STATE_FOCUSED)
+            )
+        )
+
+    for _ in range(3):
+        name = wait(current_row, "overview keyboard focus").name
+        if "Terminal" in name:
+            break
+        key("Down")
+        wait(lambda: (r := current_row()) and r.name != name, "overview next row")
+    assert "Terminal" in wait(current_row, "selected overview row").name
+    key("Return")
+    wait(
+        lambda: " workspace=1 " in compositor(), "overview switched to task's workspace"
+    )
+    type_text(": > ~/overview-restored")
+    key("Return")
+    wait((Path.home() / "overview-restored").exists, "overview activated Terminal")
     key("Super_L+d")
     wait(
         lambda: named("Search applications and windows"), "launcher before cancellation"
     )
     key("Escape")
     wait(
-        lambda: " chooser_output=0" in compositor()
-        and not named("Search applications and windows"),
+        lambda: (
+            " chooser_output=0" in compositor()
+            and not named("Search applications and windows")
+        ),
         "launcher dismissed without launching",
     )
     key("Super_L+Shift_L+o")
@@ -335,8 +404,10 @@ def run(
     start = time.monotonic()
     os.kill(pid, signal.SIGTERM)
     wait(
-        lambda: shell_pid() not in (None, pid)
-        and panels() == ["Aurora panel · aurora-0", "Aurora panel · aurora-1"],
+        lambda: (
+            shell_pid() not in (None, pid)
+            and panels() == ["Aurora panel · aurora-0", "Aurora panel · aurora-1"]
+        ),
         "supervised GTK panel replacement",
     )
     metrics["restart_to_two_panels_ms"] = elapsed(start)

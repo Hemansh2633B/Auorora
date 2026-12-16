@@ -86,9 +86,21 @@ impl Drop for Editor {
         let _ = self.0.wait();
     }
 }
+#[cfg(feature = "native")]
+#[derive(Default)]
+pub(crate) struct KmsStatus {
+    pub owner: Option<String>,
+    pub epoch: u64,
+    pub published: u64,
+    pub pending: usize,
+    pub routes: BTreeMap<String, u32>,
+    pub last_failure: Option<&'static str>,
+}
 #[derive(Default)]
 pub(crate) struct Displays {
     pub modes: BTreeMap<String, Vec<Mode>>,
+    #[cfg(feature = "native")]
+    pub kms: KmsStatus,
     pub recreate: bool,
     pub atomic_ready: bool,
     pub restoring: Option<Vec<Connector>>,
@@ -417,6 +429,16 @@ impl AppState {
         }
     }
     #[cfg(feature = "native")]
+    pub(crate) fn lost_restoration_owner(&mut self) {
+        if self.displays.restoring.take().is_some() {
+            self.displays.kms.last_failure = Some("restoration-owner-lost");
+            tracing::warn!("previous card unavailable; cannot restore its scanouts");
+            if let Some(e) = self.displays.editor.as_ref() {
+                let _ = e.2.send(b"rollback failed: prior card unavailable");
+            }
+        }
+    }
+    #[cfg(feature = "native")]
     pub(crate) fn restored_frame(&mut self) {
         if let Some(prior) = self.displays.restoring.take() {
             let lost = prior
@@ -424,6 +446,7 @@ impl AppState {
                 .filter(|h| !self.displays.modes.contains_key(&h.name))
                 .count();
             if lost != 0 {
+                self.displays.kms.last_failure = Some("restoration-output-lost");
                 tracing::warn!(
                     lost,
                     "incomplete restoration: prior outputs physically unavailable"
@@ -773,6 +796,16 @@ mod tests {
         assert!(s.check_restoration().unwrap_err().contains("aurora-1"));
         s.displays.modes.remove("aurora-1");
         assert!(s.check_restoration().is_ok());
+        s.restored_frame();
+        assert!(s
+            .session_info()
+            .contains("last_failure=restoration-output-lost"));
+        s.displays.restoring = Some(s.scanout_snapshot());
+        s.lost_restoration_owner();
+        assert!(s.displays.restoring.is_none());
+        assert!(s
+            .session_info()
+            .contains("last_failure=restoration-owner-lost"));
     }
     #[cfg(feature = "native")]
     #[test]

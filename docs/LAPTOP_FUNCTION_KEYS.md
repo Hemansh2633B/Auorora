@@ -51,3 +51,5 @@ Copy this sheet per machine. Record revision/RPM, non-unique model, kernel, sess
 | OSD/accessibility | Readable name/icon/value, large text and screen reader, correct screen, one transient surface under burst input | NOT RUN |
 
 **Tested hardware matrix:** no physical machines qualified on this branch. Do not add a model until this sheet has observations. Native Wayland nested fixtures, mock buses and virtual audio are separate evidence, not laptop or firmware results.
+
+For 0.10 include a held modifier across graphics recovery, a pad swipe during external keyboard removal, and a brightness-provider replacement. Distinguish a real light level from an old daemon's late reply; compare the new owner's level before retrying a mutation. Attach the worksheet to [hardware evidence](HARDWARE_VALIDATION.md#publish-a-010-compatibility-record); no worksheet has been completed by CI.

@@ -17,3 +17,5 @@ The GTK panel window name includes the connector, e.g. “Aurora panel · aurora
 ## 0.9 checks
 
 Use **Super+F10**, then Tab to visit panel controls, and Escape to leave panel-focus mode. After dismissing a desktop menu, activate a window and confirm keystrokes go to that window. Compare the [automated GTK results](QUALIFICATION_0.9.md) with the [manual Orca worksheet](SHELL_ACCESSIBILITY_TESTING.md); leave listening results NOT RUN until observed.
+
+For the 0.10 overview, launch two distinct applications, switch to an empty workspace, open **Show all workspaces** in the GTK launcher and navigate with Home/Up/Down. Confirm that the row announces workspace, output, active/minimized state and title, and that Return restores input to the chosen app. Repeat after closing one listed window, with large text and HighContrast. Check Escape and the row context menu by keyboard. Record **what Orca actually spoke**, including failures; the [AT-SPI test](../tests/apps/shell_review.py) observes roles, focus and a real PTY effect, not speech. Manual Orca: NOT RUN.

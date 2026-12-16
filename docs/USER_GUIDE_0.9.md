@@ -14,3 +14,5 @@ To recover from a bad shell choice, leave the preview or log in to your previous
 Check [qualification](QUALIFICATION_0.9.md) before relying on any of these paths for a daily login.
 
 For function-row behavior see [laptop keys](LAPTOP_FUNCTION_KEYS.md), [rebinding shortcuts](KEYBOARD_SHORTCUTS.md) and [safe input diagnostics](INPUT_DIAGNOSTICS.md). Start with the focused probe if the printed F-key legend and application behavior differ.
+
+**On the 0.10 development build**, GTK's Desktop → **Task overview**, or **Show all workspaces** in the launcher, lists up to 40 mapped windows by workspace/output. Home and the arrow keys select a row; Return activates/restores it on its workspace. The row menu offers move and follow operations. A vanished window cannot be activated by its old ID. The overview uses text rather than thumbnails. Alt+Tab retains the current-workspace switcher; SCTK does not gain a widget overview.

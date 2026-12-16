@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0-dev.1 — reliability work in progress
+
+Request-specific portal concurrency checks, a metadata-only GTK task overview, native input turnover regressions and an installed upgrade gate from the merged 0.9 workspace. This development series does not expand the qualified hardware scope or declare 1.0 ready.
+
 ## 0.9.0-dev.1 — integrated experimental desktop
 
 Merged in [PR #14](https://github.com/Hemansh2633B/Auorora/pull/14) at [34bc9b7](https://github.com/Hemansh2633B/Auorora/commit/34bc9b767d4358e55b31e71e7687f3f4283c619e). This is a development milestone, not a stable release tag.

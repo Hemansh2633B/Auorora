@@ -4,11 +4,11 @@
 
 <p align="center"><strong>A pixel-world desktop environment.</strong><br>Rust-native · Wayland-first · Modular Linux desktop environment</p>
 
-# Aurora 0.9 development desktop
+# Aurora 0.10 development desktop
 
 Aurora is an experimental Wayland desktop for Linux. It combines a Rust/Smithay compositor, a replaceable shell, and small graphical applications. You can try the file desktop in a window without switching logins, or install only Files, Terminal or System Monitor on Fedora.
 
-**Release status:** the [0.9 integration](CHANGELOG.md) is merged. Cargo declares `0.9.0-dev.1`; the Fedora build is `0.9.0~dev.1`. Neither is a stable daily-driver release. [Qualification by revision](docs/QUALIFICATION_0.9.md) distinguishes software checks from physical hardware tests.
+**Release status:** the [0.9 integration](CHANGELOG.md) is merged. The reliability branch is `0.10.0-dev.1` (Fedora `0.10.0~dev.1`). Neither is a stable daily-driver release. [Qualification by revision](docs/QUALIFICATION_0.9.md) distinguishes software checks from physical hardware tests.
 
 | Choose | What runs | What this demonstrates |
 |---|---|---|
@@ -81,3 +81,5 @@ python3 scripts/check-doc-links.py
 **Limits:** no general multi-GPU, universal Fn-lock, haptic control or Aurora screen locker. A green nested test does not establish suspend recovery, physical output quality or screen-reader usability. See the [limitations register](docs/KNOWN_LIMITATIONS.md) before relying on the native login.
 
 Licensed under [GPL-3.0-only](LICENSE).
+
+**0.10 development:** see the [qualification ledger](docs/QUALIFICATION_0.10.md) for exact CI revisions, and [Road to 1.0](docs/ROAD_TO_1.0.md) for the sixteen open acceptance gates. Hardware and manual Orca results require operators; a green nested run does not qualify a laptop.

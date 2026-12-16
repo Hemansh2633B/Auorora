@@ -12,6 +12,13 @@ use std::{
     rc::Rc,
 };
 type Task = (u64, String, String);
+#[derive(Clone, PartialEq)]
+struct OverviewRow {
+    ws: u8,
+    out: u64,
+    id: u64,
+    label: String,
+}
 #[derive(Default)]
 struct State {
     ids: HashMap<String, u64>,
@@ -22,6 +29,7 @@ struct State {
     switch: bool,
     backward: bool,
     tasks: Vec<Task>,
+    overview: Option<Vec<OverviewRow>>,
     titles: HashMap<u64, String>,
 }
 impl State {
@@ -52,6 +60,15 @@ impl State {
                 ["space", id, name, empty] => {
                     s.spaces
                         .push((id.parse().ok()?, (*name).into(), *empty == "1"))
+                }
+                ["overview"] => s.overview = Some(Vec::new()),
+                ["row", ws, out, id, status, title, app] => {
+                    s.overview.as_mut()?.push(OverviewRow {
+                        ws: ws.parse().ok()?,
+                        out: out.parse().ok()?,
+                        id: id.parse().ok()?,
+                        label: format!("{status}: {title} · {app}"),
+                    })
                 }
                 ["task", id, title, app] => {
                     s.tasks
@@ -231,6 +248,18 @@ impl Shell {
                 }
             });
         }
+        let overview = gtk::Button::with_label("Task overview");
+        let weak = Rc::downgrade(self);
+        let menu_popup = pop.downgrade();
+        overview.connect_clicked(move |_| {
+            if let Some(p) = menu_popup.upgrade() {
+                p.popdown();
+            }
+            if let Some(s) = weak.upgrade() {
+                s.send(&format!("3 overview {id}"));
+            }
+        });
+        links.append(&overview);
         let space_admin = gtk::MenuButton::builder()
             .label("Manage workspaces")
             .build();
@@ -423,14 +452,18 @@ impl Shell {
             if let Some(h) = heads.get(&state.open) {
                 *popup = Some((
                     state.open,
-                    chooser::chooser(
-                        self,
-                        &h.mon,
-                        state.open,
-                        &state.tasks,
-                        state.switch,
-                        state.backward,
-                    ),
+                    if let Some(rows) = &state.overview {
+                        chooser::overview(self, &h.mon, rows)
+                    } else {
+                        chooser::chooser(
+                            self,
+                            &h.mon,
+                            state.open,
+                            &state.tasks,
+                            state.switch,
+                            state.backward,
+                        )
+                    },
                 ));
             }
         }
@@ -579,7 +612,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let old = s.state.replace(st);
                     let changed = {
                         let st = s.state.borrow();
-                        old.switch != st.switch || st.switch && old.tasks != st.tasks
+                        old.overview != st.overview
+                            || old.switch != st.switch
+                            || st.switch && old.tasks != st.tasks
                     };
                     s.sync(changed);
                 }

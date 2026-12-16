@@ -15,6 +15,7 @@ bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 ctx = GLib.MainContext.default()
 level = 1
 stall = False
+release_during_write = False
 late = []
 writes = []
 notices = []
@@ -76,6 +77,8 @@ def keyboard(conn, sender, path, iface, method, args, inv):
     if method == "SetBrightness":
         (target,) = args.unpack()
         writes.append(target)
+        if release_during_write:
+            daemon("ReleaseName", "(s)", (up,))
         # Simulate a provider that clamps requests; OSD must use readback.
         level = min(2, target)
         inv.return_value(GLib.Variant("()", ()))
@@ -286,6 +289,21 @@ with ExitStack() as stack:
     assert media_calls == ["PlayPause", "PlayPause"] and idle_calls == ["PlayPause"]
     key("media_next")
     assert notices[-1][4] == "NOT AVAILABLE"
+    # The old connection and object remain alive but lose the well-known name
+    # during Set. Its delayed readback must not be reported for the new owner.
+    release_during_write = True
+    prior = len(writes)
+    key("keyboard_light_up")
+    assert len(writes) == prior+1 and notices[-1][4] == "NOT AVAILABLE"
+    daemon("ReleaseName", "(s)", (ni,))
+    registration(stack, "/org/freedesktop/Notifications", interface(
+        ni, [("Notify", ["s", "u", "s", "s", "s", "as", "a{sv}", "i"], ["u"])]), notify, connection=idle)
+    own(ni, idle)
+    key("pad_on")
+    assert notices[-1][1] == 0 and notices[-1][4] == "Enabled"
+    key("pad_off")
+    assert notices[-1][1] == 73 and notices[-1][4] == "Disabled"
+
 print(
     "Confirmed backlight clamp/readback, absent/reacquired owner, OSD replacement and MPRIS dispatch"
 )

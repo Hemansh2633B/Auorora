@@ -335,6 +335,9 @@ impl State {
         );
     }
     fn schedule(self: &Rc<Self>) {
+        self.schedule_after(Duration::from_millis(180))
+    }
+    fn schedule_after(self: &Rc<Self>, delay: Duration) {
         self.generation.set(self.generation.get().wrapping_add(1));
         if self.busy.get() {
             self.dirty.set(true);
@@ -344,13 +347,11 @@ impl State {
             return;
         }
         let s = self.clone();
-        self.scheduled.replace(Some(glib::timeout_add_local_once(
-            Duration::from_millis(180),
-            move || {
+        self.scheduled
+            .replace(Some(glib::timeout_add_local_once(delay, move || {
                 s.scheduled.take();
                 s.fetch();
-            },
-        )));
+            })));
     }
     fn finish(self: &Rc<Self>, r: Result<View, String>) {
         self.busy.set(false);
@@ -361,8 +362,9 @@ impl State {
             .is_some_and(|e| missing_object(e) || e == POWER_NOT_READY)
             && self.startup_retries.get() < 3
         {
-            self.startup_retries.set(self.startup_retries.get() + 1);
-            self.schedule();
+            let retries = self.startup_retries.get();
+            self.startup_retries.set(retries + 1);
+            self.schedule_after(Duration::from_millis(180 << retries));
             return;
         }
         if self.dirty.replace(false) {

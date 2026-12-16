@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."; umask 077
 variant=${1:-candidate}
-case $variant in reference|candidate) ;; *) echo 'Expected reference or candidate' >&2; exit 2;; esac
+case $variant in baseline|reference|candidate) ;; *) echo 'Expected baseline, reference or candidate' >&2; exit 2;; esac
 seconds=${AURORA_SOAK_SECONDS:-300}; [[ $seconds =~ ^[0-9]{1,4}$ ]] && ((10#$seconds>=120 && 10#$seconds<=3600)) || exit 2
 work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work"/{data/dbus-1/services,config,runtime,home,state}
@@ -11,8 +11,9 @@ export AURORA_SOAK_VARIANT=$variant AURORA_REFERENCE_ROOT="$work/reference"
 export CARGO_TARGET_DIR=$(realpath -m "${CARGO_TARGET_DIR:-target}")
 export AURORA_BUILD_BIN=$CARGO_TARGET_DIR/debug
 source_root=$PWD
-if [[ $variant == reference ]]; then
+if [[ $variant != candidate ]]; then
   export AURORA_SAMPLE_REVISION=5e3ffcb2bf6aac2d5a98b5d955315dc849e1fe6b
+  if [[ $variant == baseline ]]; then export AURORA_SAMPLE_REVISION=0ce4d54b6033aa8a107c205d9688822d450ab32c; fi
   mkdir "$AURORA_REFERENCE_ROOT"
   git archive "$AURORA_SAMPLE_REVISION" | tar -x -C "$AURORA_REFERENCE_ROOT"
   source_root=$AURORA_REFERENCE_ROOT

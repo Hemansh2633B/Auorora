@@ -186,6 +186,11 @@ impl Spec {
         cancel: async_channel::Receiver<()>,
         timeout: std::time::Duration,
     ) -> Reply {
+        // Close/owner loss can arrive after admission but before this GTK task
+        // first runs. A cancelled request must never flash a fresh chooser.
+        if cancel.try_recv().is_ok() {
+            return (1, Options::new());
+        }
         let Some((dialog, filters)) = self.dialog() else {
             return super::reject();
         };
@@ -237,6 +242,16 @@ impl Spec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cancellation_before_dispatch_needs_no_display() {
+        let spec = Spec::parse("", "", "", false, Options::new()).unwrap();
+        let (tx, rx) = async_channel::bounded(1);
+        tx.try_send(()).unwrap();
+        let (code, fields) =
+            futures_lite::future::block_on(spec.show(rx, std::time::Duration::ZERO));
+        assert_eq!(code, 1);
+        assert!(fields.is_empty());
+    }
     #[test]
     fn unsupported_options_and_parents_fail_closed() {
         let mut o = Options::new();

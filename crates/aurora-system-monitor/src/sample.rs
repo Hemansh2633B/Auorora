@@ -74,7 +74,7 @@ pub struct Prior {
     time: Option<Instant>,
     cpus: HashMap<String, (u64, u64)>,
     procs: HashMap<(i32, u64), u64>,
-    net: Option<(u64, u64)>,
+    net: HashMap<String, (u64, u64)>,
 }
 pub struct Sample {
     pub prior: Prior,
@@ -90,6 +90,36 @@ fn delta(current: (u64, u64), old: (u64, u64)) -> Option<f64> {
     let all = current.0.checked_sub(old.0)?;
     let idle = current.1.checked_sub(old.1)?;
     (all > 0 && idle <= all).then(|| 100. * (all - idle) as f64 / all as f64)
+}
+fn interfaces(text: &str) -> HashMap<String, (u64, u64)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, counters) = line.rsplit_once(':')?;
+            let mut fields = counters.split_whitespace();
+            Some((
+                name.trim().to_owned(),
+                (fields.next()?.parse().ok()?, fields.nth(7)?.parse().ok()?),
+            ))
+        })
+        .collect()
+}
+// A new interface may already have large counters. Summing before differencing
+// would turn another device's lifetime traffic into a one-interval spike.
+fn network_rate(
+    now: &HashMap<String, (u64, u64)>,
+    old: &HashMap<String, (u64, u64)>,
+    seconds: f64,
+) -> Option<(f64, f64)> {
+    if now.is_empty() || now.len() != old.len() {
+        return None;
+    }
+    let mut delta = (0u64, 0u64);
+    for (name, (rx, tx)) in now {
+        let (a, b) = old.get(name)?;
+        delta.0 = delta.0.checked_add(rx.checked_sub(*a)?)?;
+        delta.1 = delta.1.checked_add(tx.checked_sub(*b)?)?;
+    }
+    Some((delta.0 as f64 / seconds, delta.1 as f64 / seconds))
 }
 pub fn collect(old: Prior) -> Sample {
     let text = |f| fs::read_to_string(Path::new("/proc").join(f)).unwrap_or_default();
@@ -139,32 +169,8 @@ pub fn collect(old: Prior) -> Sample {
     };
     let mem = memory("MemTotal:", "MemAvailable:");
     let swap = memory("SwapTotal:", "SwapFree:");
-    let net = text("net/dev");
-    if !net.is_empty() {
-        let mut n = (0u64, 0u64);
-        for l in net
-            .lines()
-            .filter_map(|l| l.split_once(':').map(|(_, t)| t))
-        {
-            let v: Vec<_> = l.split_whitespace().collect();
-            if let Some((r, t)) = v
-                .first()
-                .and_then(|p| p.parse::<u64>().ok())
-                .zip(v.get(8).and_then(|p| p.parse::<u64>().ok()))
-            {
-                n.0 = n.0.saturating_add(r);
-                n.1 = n.1.saturating_add(t)
-            }
-        }
-        prior.net = Some(n)
-    }
-    let network = prior
-        .net
-        .zip(old.net)
-        .zip(elapsed)
-        .and_then(|(((r, t), (a, b)), s)| {
-            Some((r.checked_sub(a)? as f64 / s, t.checked_sub(b)? as f64 / s))
-        });
+    prior.net = interfaces(&text("net/dev"));
+    let network = elapsed.and_then(|seconds| network_rate(&prior.net, &old.net, seconds));
     let mut processes = vec![];
     if let Ok(entries) = fs::read_dir("/proc") {
         let _measure = super::profile::Scope::new("enumeration");
@@ -236,6 +242,16 @@ mod tests {
         signal(&p, false).unwrap();
         assert!(!child.wait().unwrap().success());
         assert!(signal(&p, true).is_err());
+    }
+    #[test]
+    fn turnover_or_reset_is_not_a_bandwidth_measurement() {
+        let a = interfaces("eth0: 100 0 0 0 0 0 0 0 100");
+        let b = interfaces("eth0: 124 0 0 0 0 0 0 0 128");
+        let usb = interfaces("usb0: 9999 0 0 0 0 0 0 0 9999");
+        assert_eq!(network_rate(&b, &a, 2.), Some((12., 14.)));
+        assert_eq!(network_rate(&usb, &b, 2.), None);
+        assert_eq!(network_rate(&a, &b, 2.), None);
+        assert_eq!(network_rate(&HashMap::new(), &HashMap::new(), 2.), None);
     }
     #[test]
     fn fractions() {

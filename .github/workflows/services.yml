@@ -15,8 +15,8 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install public portal frontend and native toolkit
         run: |
-          sudo apt-get update
-          sudo apt-get install -y xdg-desktop-portal python3-gi python3-pyatspi at-spi2-core gir1.2-gtk-3.0 gir1.2-gtk-4.0 dbus-daemon xvfb xauth xdotool
+          .github/scripts/ubuntu-apt.sh update
+          .github/scripts/ubuntu-apt.sh install -y xdg-desktop-portal python3-gi python3-pyatspi at-spi2-core gir1.2-gtk-3.0 gir1.2-gtk-4.0 dbus-daemon xvfb xauth xdotool
       - name: Clipboard history on a disposable display and bus
         run: |
           if ! GDK_BACKEND=x11 timeout 30 xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/history.py >/tmp/history 2>&1; then
@@ -32,7 +32,7 @@ jobs:
           fi
       - name: Test provider absence, arrival, removal and restart on disposable buses
         run: |
-          sudo apt-get install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
+          .github/scripts/ubuntu-apt.sh install -y python3-dbusmock pipewire pipewire-pulse wireplumber pulseaudio-utils
           if ! xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/services/system-pages.py >/tmp/pages 2>&1; then
             tail -c 3800 /tmp/pages | python3 -c 'import sys;print("::error::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'
             exit 1
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - run: sudo apt-get update && sudo apt-get install -y libglib2.0-dev python3-gi dbus-daemon
+      - run: .github/scripts/ubuntu-apt.sh update && .github/scripts/ubuntu-apt.sh install -y libglib2.0-dev python3-gi dbus-daemon
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Function-row service worker on private provider buses
@@ -66,8 +66,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: |
-          sudo apt-get update
-          sudo apt-get install -y fuse3 xdg-desktop-portal python3-gi dbus-daemon
+          .github/scripts/ubuntu-apt.sh update
+          .github/scripts/ubuntu-apt.sh install -y fuse3 xdg-desktop-portal python3-gi dbus-daemon
           test -c /dev/fuse || sudo modprobe fuse
           export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
           dbus-run-session -- /usr/bin/python3 tests/services/document-grant.py

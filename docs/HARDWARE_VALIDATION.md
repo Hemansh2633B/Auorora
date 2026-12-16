@@ -4,7 +4,7 @@
 
 ## Opt in on a disposable test login
 
-1. Prepare Fedora with a supported-by-Mesa kernel driver and libseat provider. Have another VT or recovery login available. Record Fedora/kernel/Mesa versions, GPU PCI ID + kernel driver, libseat provider, connector/cable, EDID mode list, actual selected mode/refresh/scale/transform and input-device models. Do not publish device serial numbers or key input traces.
+1. Prepare Fedora with a supported-by-Mesa kernel driver and libseat provider. Have another VT or recovery login available. Record Fedora/kernel/Mesa versions, GPU vendor/class and kernel driver, libseat provider, connector class, advertised modes, actual selected mode/refresh/scale/transform and input-device classes. Do not publish device serial numbers or key input traces.
 2. From the local VT as the logged-in user run `cargo run --locked -p aurora-compositor -- --backend drm --diagnose`. Resolve missing prerequisites first. Run `scripts/test-native-session.sh --take-seat [config.toml]` only when ready to modeset. Without opt-in the script refuses to start. It records inventory and logs in a new private evidence directory and prints the path. For two monitors, configure different resolutions or integer scales and record both.
 3. Verify **visible pixels** on each physical monitor: background, panel, readable clock, active workspace and cursor. Launch two ordinary Wayland apps from the actual desktop launcher, focus both, type in the configured XKB layout, test key repeat, relative motion, wheel/touchpad axes/buttons, move/resize, popup grabs, maximize/fullscreen, application transfer and restoration. Record an external photograph/independent capture if appropriate. A page flip by itself proves none of these visual/input checks.
 4. Kill only the shell process. Verify existing apps survive, panels return once per connector, work areas and keyboard focus recover. Unplug/replug a keyboard while a modifier is held; repeat with a pointer during a drag. Confirm no stuck buttons, duplicate events or lingering grabs.
@@ -38,7 +38,7 @@ AURORA_GTK_SHELL=1 scripts/test-native-session.sh --installed --take-seat /absol
 python3 scripts/native-report.py --annotate /private/evidence/report.json observations.json > reviewed.json
 ```
 
-`--installed` checks the package owner and embedded build revision before starting `/usr/bin/aurora-native-session`; no Cargo fallback. The inventory and annotation tools run outside the installed session. The default source harness can gather optional five-second PSS/CPU/FD samples; missing samples in installed mode are **NOT AVAILABLE**, not zeros. Preserve the raw directory privately; do not share private contents, EDID serials or keyboard events. Use only `PASS`, `FAIL`, `NOT RUN`, `NOT AVAILABLE` per scenario.
+`--installed` checks the package owner and embedded build revision before starting `/usr/bin/aurora-native-session`; no Cargo fallback. The inventory and annotation tools run outside the installed session. The default source harness can gather optional five-second PSS/CPU/FD samples; missing samples in installed mode are **NOT AVAILABLE**, not zeros. Preserve the raw directory privately; do not share private contents, EDID serials or keyboard events. Use `PASS`, `FAIL`, `PARTIAL`, `NOT RUN`, `NOT AVAILABLE` per scenario.
 
 | Scenario | Required observation (not just successful command) | Agent physical result |
 |---|---|---|
@@ -51,3 +51,19 @@ python3 scripts/native-report.py --annotate /private/evidence/report.json observ
 | GTK and SCTK restart; top/bottom panel keyboard and contrast | two independent visible panels, workspace reserved area, correct focus after restart, unrelated apps survive | NOT RUN |
 | Orca with enlarged text | announcements and actual keyboard traversal per [worksheet](SHELL_ACCESSIBILITY_TESTING.md) | NOT RUN |
 | Repeated shutdown / start | no owned child/socket/FD accumulation; prior VT usable | NOT RUN |
+
+## Publish a 0.10 compatibility record
+
+On a **disposable local session**, keep a fallback VT/login available. Build/install the exact revision first. Follow the opt-in `--installed --take-seat` procedure above. Do not test an unattended suspend or revoke another user's devices. Inspect the generated private report; annotate only what you observed, including the [function-row worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification). Record PASS, FAIL, PARTIAL, NOT AVAILABLE (actually checked and absent), or NOT RUN. Native startup and shutdown remain automatic results; do not edit them in the observation file.
+
+Use `scripts/native-report.py --annotate` as above to produce `reviewed.json`. Create `metadata.json` with the exact keys shown below. Replace placeholders with observed facts, or `unknown` for an unknown string. Do not include personal names, serials, EDID, keyboard traces, usernames or command lines. There is no automatic upload.
+
+```json
+{"package_version":"<installed NEVRA>","test_date":"YYYY-MM-DD","gpu_vendor_class":"<vendor and GPU class>","driver":"<driver>","input_classes":["keyboard","touchpad"],"keyboard_layout":"<layout>","power_provider":"<provider>","audio_provider":"<provider>","operator_notes":"<brief expected versus observed behavior without identifiers>"}
+```
+
+```sh
+python3 scripts/hardware-evidence.py reviewed.json metadata.json > compatibility.json
+```
+
+The [schema](evidence/compatibility/aurora-hardware-schema.json) fixes field names, outcome vocabulary and dimensions. The exporter checks the reviewed report's shape and separates software startup from manually observed hardware. Its digest identifies the private source artifact; review/redact before sharing. Validation **cannot certify that a human performed a test**. Keep unobserved fields NOT RUN. The validator tests contain synthetic data, not supported hardware entries.

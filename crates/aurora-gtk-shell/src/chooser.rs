@@ -51,6 +51,16 @@ pub(super) fn chooser(
     let note = gtk::Label::new(None);
     note.set_wrap(true);
     body.append(&note);
+    if !switch {
+        let button = gtk::Button::with_label("Show all workspaces");
+        let peer = Rc::downgrade(shell);
+        button.connect_clicked(move |_| {
+            if let Some(s) = peer.upgrade() {
+                s.send(&format!("3 overview {output}"));
+            }
+        });
+        body.append(&button);
+    }
     w.set_child(Some(&body));
     let mut entries = vec![];
     for (id, title, app) in tasks {
@@ -153,7 +163,12 @@ pub(super) fn chooser(
                 ]);
                 if let Action::Task(id) = action {
                     if let Some(shell) = peer.upgrade() {
-                        task_menu(&item, &shell, output, *id);
+                        task_menu(
+                            &item,
+                            &shell,
+                            format!("3 task {output} {id}"),
+                            shell.state.borrow().ws,
+                        );
                     }
                 }
                 list.append(&item);
@@ -242,13 +257,13 @@ pub(super) fn chooser(
     w
 }
 
-fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, output: u64, id: u64) {
+fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, prefix: String, workspace: u8) {
     let group = gio::SimpleActionGroup::new();
     let invoke = gio::SimpleAction::new("perform", Some(glib::VariantTy::STRING));
     let weak = Rc::downgrade(shell);
     invoke.connect_activate(move |_, v| {
         if let (Some(shell), Some(op)) = (weak.upgrade(), v.and_then(|v| v.str())) {
-            shell.send(&format!("3 task {output} {id} {op}"));
+            shell.send(&format!("{prefix} {op}"));
         }
     });
     group.add_action(&invoke);
@@ -290,7 +305,7 @@ fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, output: u64, id: u64) 
     ] {
         let spaces = gio::Menu::new();
         for (n, name, _) in &state.spaces {
-            if *n != state.ws {
+            if *n != workspace {
                 add(
                     &spaces,
                     &format!("Workspace {name}"),
@@ -303,4 +318,108 @@ fn task_menu(widget: &gtk::ListBoxRow, shell: &Rc<Shell>, output: u64, id: u64) 
         }
     }
     aurora_ui::context_menu(widget, &menu);
+}
+
+/// A bounded metadata view; actions name the observed membership, not a row index.
+pub(super) fn overview(shell: &Rc<Shell>, mon: &gdk::Monitor, rows: &[OverviewRow]) -> gtk::Window {
+    let w = layer(
+        mon,
+        "Task overview",
+        Layer::Overlay,
+        KeyboardMode::Exclusive,
+    );
+    w.set_default_size(420, 320);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let title = if rows.is_empty() {
+        "No open windows"
+    } else {
+        "Task overview · up to 40 windows"
+    };
+    body.append(&gtk::Label::new(Some(title)));
+    let list = gtk::ListBox::new();
+    let state = shell.state.borrow();
+    let mut group = None;
+    let mut commands = Vec::new();
+    for r in rows {
+        let key = (r.ws, r.out);
+        let out = state
+            .ids
+            .iter()
+            .find(|(_, v)| **v == r.out)
+            .map(|(s, _)| s.as_str())
+            .unwrap_or("output");
+        let header = format!("Workspace {} · {out}", r.ws);
+        let row = gtk::ListBoxRow::new();
+        if group != Some(key) {
+            row.set_header(Some(&gtk::Label::new(Some(&header))));
+            group = Some(key);
+        }
+        let text = gtk::Label::new(Some(&r.label));
+        text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        text.set_xalign(0.);
+        row.set_child(Some(&text));
+        row.update_property(&[gtk::accessible::Property::Label(&format!(
+            "{header}: {}",
+            r.label
+        ))]);
+        let command = format!("3 visit {} {} {}", r.ws, r.out, r.id);
+        task_menu(&row, shell, command.clone(), r.ws);
+        commands.push(command);
+        list.append(&row);
+    }
+    let count = commands.len() as i32;
+    let peer = Rc::downgrade(shell);
+    list.connect_row_activated(move |_, row| {
+        if let (Some(s), Some(command)) = (peer.upgrade(), commands.get(row.index() as usize)) {
+            s.send(&format!("{command} focus"));
+        }
+    });
+    let keys = gtk::EventControllerKey::new();
+    let peer = Rc::downgrade(shell);
+    let rows = list.clone();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, _| {
+        match key {
+            gdk::Key::Escape => {
+                if let Some(s) = peer.upgrade() {
+                    s.send("1 launcher 0");
+                }
+            }
+            gdk::Key::Home | gdk::Key::Up | gdk::Key::Down => {
+                if count > 0 {
+                    let from = rows.selected_row().map_or(0, |r| r.index());
+                    let index = if key == gdk::Key::Home {
+                        0
+                    } else {
+                        (from + if key == gdk::Key::Up { -1 } else { 1 }).rem_euclid(count)
+                    };
+                    if let Some(r) = rows.row_at_index(index) {
+                        rows.select_row(Some(&r));
+                        r.grab_focus();
+                    }
+                }
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if let Some(r) = rows.selected_row() {
+                    gtk::prelude::WidgetExt::activate(&r);
+                }
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    w.add_controller(keys);
+    body.append(
+        &gtk::ScrolledWindow::builder()
+            .child(&list)
+            .vexpand(true)
+            .build(),
+    );
+    w.set_child(Some(&body));
+    w.present();
+    if let Some(row) = list.row_at_index(0) {
+        list.select_row(Some(&row));
+        row.grab_focus();
+    }
+    w
 }

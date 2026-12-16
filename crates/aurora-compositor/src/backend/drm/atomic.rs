@@ -247,6 +247,9 @@ impl Card {
     pub fn pending(&self) -> bool {
         self.flight.is_some()
     }
+    pub fn pending_crtcs(&self) -> usize {
+        self.flight.as_ref().map_or(0, |f| f.fence.pending())
+    }
     pub fn has_outputs(&self) -> bool {
         !self.active.pipes.is_empty() || self.pending()
     }
@@ -605,6 +608,12 @@ impl Card {
                 &state.monitors[&id].output,
             ));
         }
+        state.displays.kms.routes = next
+            .pipes
+            .values()
+            .map(|p| (p.policy.name.clone(), p.route.crtc))
+            .collect();
+        state.displays.kms.published = state.displays.kms.published.saturating_add(1);
         state.scanout_published();
         state.finish_physical_layout();
         let mut old = std::mem::replace(&mut self.active, next);

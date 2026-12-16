@@ -49,3 +49,7 @@ Still gating broader claims: satellite bounded streaming/deadlines, DnD peer los
 0.5 gates: [AT-SPI and manual listening worksheet](SHELL_ACCESSIBILITY_TESTING.md); matched Monitor CPU/FD/PSS phases; virtual transaction failure and rollback; installed GTK restart and discovery; [physical recovery](HARDWARE_VALIDATION.md). Native atomic multi-head remains unsupported. Keep the fallback and staged login entry until separately qualified.
 
 For PR #12 record the final SHA and each independent Fedora build/upgrade/installed job in the [qualification ledger](QUALIFICATION_0.5.md). An explicit replay of a historical artifact is not the final candidate's installed job. Require live output-specific panel names, committed work areas, full-resolution host pixels, actual panel/launcher keyboard routing, app survival and clean teardown before marking this draft ready.
+
+## Applying the checklist to 0.10 and 1.0
+
+Use the [sixteen acceptance gates](ROAD_TO_1.0.md) and [0.10 revision ledger](QUALIFICATION_0.10.md) for the current development series. Attach the reviewed hardware record and operator observations, not only a `--diagnose` transcript. Confirm same-host paired service measurements, all three application jobs, and the installed upgrade from the actual 0.9 RPM. Keep the historical checklists above tied to their original revisions.

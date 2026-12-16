@@ -111,6 +111,22 @@ impl Barrier {
 mod tests {
     use super::*;
     #[test]
+    fn replacement_card_reusing_crtcs_requires_only_new_completions() {
+        for epoch in 1..=32 {
+            let mut old = Barrier::new(epoch, [2, 3]);
+            assert!(!old.acknowledge(epoch, 3));
+            // Card removal retires the entire old wait set. Connector and CRTC
+            // numbers can be identical after a driver reset or replacement.
+            let mut new = Barrier::new(epoch + 1, [2, 3]);
+            assert!(!new.acknowledge(epoch, 2));
+            assert!(!new.acknowledge(epoch + 1, 2));
+            assert!(!new.acknowledge(epoch, 3));
+            assert_eq!(new.pending(), 1);
+            assert!(new.acknowledge(epoch + 1, 3));
+            assert_eq!(old.pending(), 1);
+        }
+    }
+    #[test]
     fn failed_second_allocation_does_not_leak_or_touch_front() {
         use std::rc::Rc;
         let front = Rc::new(());
