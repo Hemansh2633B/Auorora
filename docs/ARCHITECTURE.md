@@ -1,4 +1,6 @@
-# Aurora 0.9 architecture
+# Aurora architecture
+
+This document describes the current development architecture. Verify version-specific details against the source tree before treating it as a release contract.
 
 Aurora is a Wayland server, two alternative shell clients, and a set of user processes. A launcher can **request** that a task be activated; only the compositor can decide whether that task still exists on that output and change seat focus. GTK is not embedded in the compositor.
 
