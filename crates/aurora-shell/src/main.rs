@@ -682,6 +682,9 @@ impl Shell {
                         };
                         let caption = match widget.kind {
                             WidgetKind::PeekDesktop if self.peeking => "Restore windows".into(),
+                            WidgetKind::Pager if widget.pager.numbers_only => {
+                                format!("WS {}", self.workspace)
+                            }
                             WidgetKind::Pager => self
                                 .spaces
                                 .iter()
@@ -1250,6 +1253,29 @@ impl PointerHandler for Shell {
                 };
                 let index =
                     ((pos.max(0.) as usize) * spec.widgets.len()) / (extent.max(1) as usize);
+                if let PointerEventKind::Axis {
+                    vertical,
+                    horizontal,
+                    ..
+                } = &e.kind
+                {
+                    if let Some(widget) = spec
+                        .widgets
+                        .get(index)
+                        .filter(|w| w.kind == WidgetKind::Pager)
+                    {
+                        let delta = if vertical.discrete != 0 {
+                            vertical.discrete
+                        } else {
+                            horizontal.discrete
+                        };
+                        let ids: Vec<_> = self.spaces.iter().map(|r| r.0).collect();
+                        if let Some(n) = widget.pager.scroll_target(&ids, self.workspace, delta) {
+                            self.send(format!("1 workspace {n}"));
+                        }
+                        continue;
+                    }
+                }
                 match spec.widgets.get(index).map(|w| w.kind) {
                     Some(WidgetKind::Launcher) => 0,
                     Some(WidgetKind::Tasks) => -2,

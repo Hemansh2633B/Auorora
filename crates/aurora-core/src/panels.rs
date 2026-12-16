@@ -243,6 +243,29 @@ impl Kind {
         }
     }
 }
+/// Presentation and wheel navigation belong to this pager instance only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PagerOptions {
+    pub numbers_only: bool,
+    pub wrap_scroll: bool,
+}
+impl PagerOptions {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+    pub fn scroll_target(self, ids: &[u8], active: u8, delta: i32) -> Option<u8> {
+        let i = ids.iter().position(|&id| id == active)? as i64;
+        let len = ids.len() as i64;
+        let target = i + i64::from(delta);
+        let target = if self.wrap_scroll {
+            target.rem_euclid(len)
+        } else {
+            target.clamp(0, len - 1)
+        };
+        (target != i).then(|| ids[target as usize])
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widget {
@@ -252,6 +275,8 @@ pub struct Widget {
     pub kind: Kind,
     #[serde(default)]
     pub hour12: bool,
+    #[serde(default, skip_serializing_if = "PagerOptions::is_default")]
+    pub pager: PagerOptions,
 }
 impl Widget {
     pub fn new(kind: Kind) -> Self {
@@ -260,6 +285,7 @@ impl Widget {
             id: format!("{kind:?}").to_ascii_lowercase(),
             kind,
             hour12: false,
+            pager: Default::default(),
         }
     }
 }
@@ -498,8 +524,9 @@ pub fn validate(panels: &[Panel]) -> Result<(), ConfigError> {
                 || !valid_id(&w.id)
                 || !wids.insert(&w.id)
                 || w.hour12 && w.kind != Kind::Clock
+                || !w.pager.is_default() && w.kind != Kind::Pager
             {
-                return Err(bad("invalid widget ID or clock option"));
+                return Err(bad("invalid widget ID or kind-specific option"));
             }
         }
     }
@@ -531,9 +558,21 @@ mod tests {
         assert_eq!(Config::parse(text).unwrap().shell, s);
     }
     #[test]
+    fn pager_scroll_respects_sparse_workspace_ids_and_edges() {
+        let mut p = PagerOptions::default();
+        let ids = [1, 4, 8];
+        assert_eq!(p.scroll_target(&ids, 1, -1), None);
+        assert_eq!(p.scroll_target(&ids, 1, 1), Some(4));
+        p.wrap_scroll = true;
+        assert_eq!(p.scroll_target(&ids, 1, -1), Some(8));
+        assert_eq!(p.scroll_target(&ids, 8, 1), Some(1));
+        assert_eq!(p.scroll_target(&[], 1, 1), None);
+    }
+    #[test]
     fn reject_bad_manifests() {
         for field in [
             "widgets=[{api=99,id='x',kind='clock'}]",
+            "widgets=[{id='x',kind='clock',pager={wrap_scroll=true}}]",
             "edge='diagonal'",
             "thickness=1",
             "output='../../home'",

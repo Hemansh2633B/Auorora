@@ -126,6 +126,7 @@ struct PanelView {
     battery: gtk::Button,
     spaces: gtk::ComboBoxText,
     space_rows: Vec<(u8, String, bool)>,
+    numbers_only: bool,
     space_admin: gtk::MenuButton,
     first: Option<gtk::Widget>,
     listening: Rc<std::cell::Cell<bool>>,
@@ -317,6 +318,29 @@ impl Shell {
                 }
             }
         });
+        let pager = spec
+            .widgets
+            .iter()
+            .find(|w| w.kind == WidgetKind::Pager)
+            .map(|w| w.pager)
+            .unwrap_or_default();
+        let scroll = gtk::EventControllerScroll::new(
+            gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
+        );
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |_, dx, dy| {
+            if let Some(shell) = weak.upgrade() {
+                let state = shell.state.borrow();
+                let ids: Vec<_> = state.spaces.iter().map(|r| r.0).collect();
+                let delta = if dy != 0. { dy } else { dx };
+                if let Some(n) = pager.scroll_target(&ids, state.ws, delta as i32) {
+                    shell.send(&format!("1 workspace {n}"));
+                }
+            }
+            glib::Propagation::Stop
+        });
+        spaces.add_controller(scroll);
         spaces.update_property(&[gtk::accessible::Property::Label("Current workspace")]);
         let title = gtk::Label::new(None);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -551,6 +575,7 @@ impl Shell {
             spaces,
             space_admin,
             space_rows: vec![],
+            numbers_only: pager.numbers_only,
             first,
             listening,
             title,
@@ -699,7 +724,7 @@ impl Shell {
                         let (label, op) = if let Some((_, name, empty)) =
                             state.spaces.iter().find(|r| r.0 == n)
                         {
-                            let title = if name == &n.to_string() {
+                            let title = if h.numbers_only || name == &n.to_string() {
                                 format!("Workspace {n}")
                             } else {
                                 format!("{n}: {name}")

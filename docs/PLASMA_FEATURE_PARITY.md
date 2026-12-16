@@ -28,7 +28,7 @@ For the pinned source-component and per-setting audit, see [Plasma Desktop sourc
 |---|---|---|---|---|---|---|
 | W01 | Application Launcher and Application Menu | R: desktop-entry launcher | PARTIAL | shell clients | registry + provider snapshots | Choose compact/category presentation and activate by keyboard. |
 | W02 | Task Manager and grouped Task Manager | R: compositor tasks | PARTIAL | shell clients | registry + provider snapshots | Group two windows, restore one by stable identity. |
-| W03 | Workspace pager and Activity switcher | R: workspace control only | PARTIAL | shell clients | registry + provider snapshots | Switch workspace without changing activity and vice versa. |
+| W03 | Workspace pager and Activity switcher | R: workspace control with per-pager number/name display; discrete wheel navigation and optional wrap | PARTIAL | shell clients | registry + provider snapshots | Switch workspace without changing activity and vice versa. |
 | W04 | Digital clock, calendar, multiple zones and alternate calendars | R: GTK calendar | PARTIAL | shell clients | registry + provider snapshots | Compare zones and choose Vietnamese lunar or Bikram Sambat calendar. |
 | W05 | System tray and notifications | S: notification center and GTK activation-only SNI menu | PARTIAL | shell clients | registry + provider snapshots | Open real tray actions separately from history. |
 | W06 | Battery/power and battery health | S: UPower summary | PARTIAL | shell clients | registry + provider snapshots | Missing health remains unknown, never zero. |
