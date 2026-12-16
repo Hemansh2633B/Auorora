@@ -234,6 +234,13 @@ jobs:
             detail=$(tail -c 3500 /tmp/preview.log); echo "::error::${detail//$'\n'/'%0A'}"; exit 1
           fi
           cat /tmp/preview.log
+      - name: Installed desktop entry activation on a private user bus
+        if: ${{ !inputs.replay_run }}
+        shell: bash
+        run: |
+          install -m644 tests/compat/desktop-launch.py /tmp/desktop-launch.py
+          runuser -u aurora-test -- /usr/bin/python3 /tmp/desktop-launch.py /usr/bin/aurora-shell
+          runuser -u aurora-test -- dbus-run-session -- aurora-compat-info
       - name: Compare historical Xvfb fixture with calibrated host using identical RPMs
         if: ${{ inputs.replay_run && !inputs.full_review }}
         shell: bash

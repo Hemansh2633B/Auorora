@@ -148,6 +148,18 @@ def scenario(stack, restart):
             assert qt.wait(timeout=5)==0 and b'Qt received close' in trace.read_bytes()
             samples.append(interaction.pss(aurora.pid))
         interaction.record(f'Qt widget launch/close compositor PSS KiB {samples}')
+    if not restart and os.getenv('AURORA_TEST_KDE'):
+        # A distribution KF application, not another toolkit demo. No X11
+        # fallback or host bus. Exercise a real map and compositor-initiated close.
+        env = dict(client, QT_QPA_PLATFORM='wayland', WAYLAND_DEBUG='client',
+                   HOME=str(work), XDG_CURRENT_DESKTOP='Aurora:X-Aurora')
+        env.pop('DISPLAY', None)
+        proc, trace = start(stack, 'kcalc', ['dbus-run-session', '--', 'kcalc'], env)
+        until('KCalc native frame and app identity', lambda: acknowledged_frame(trace) and
+              re.search(rb'set_app_id\("[^"\n]*kcalc[^"\n]*"\)', trace.read_bytes(), re.I), proc)
+        sp.run(['xdotool', 'key', 'ctrl+q'], check=True, timeout=4)
+        assert proc.wait(timeout=8) == 0 and b'.close()' in trace.read_bytes()
+        interaction.record('packaged KCalc native Wayland frame, identity and close')
     if not restart:
         env = dict(client, GDK_BACKEND='wayland', GTK_A11Y='none')
         probe = Path(__file__).with_name('gtk_selection.py')

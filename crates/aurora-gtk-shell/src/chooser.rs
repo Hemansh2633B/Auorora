@@ -10,6 +10,45 @@ enum Action {
     Desktop(&'static str),
 }
 
+type Entry = (String, String, Option<gio::Icon>, Action);
+fn application_rows(shell: &Shell, mut catalog: Vec<aurora_shell_common::apps::App>) -> Vec<Entry> {
+    let mut rows = vec![];
+    let favorites = &shell.config.shell.favorites;
+    let pinned: Vec<_> = favorites.split_whitespace().collect();
+
+    catalog.sort_by_key(|a| {
+        (
+            pinned
+                .iter()
+                .position(|id| *id == a.id)
+                .unwrap_or(usize::MAX),
+            shell
+                .recent
+                .borrow()
+                .iter()
+                .position(|id| *id == a.id)
+                .unwrap_or(usize::MAX),
+        )
+    });
+    for entry in catalog {
+        let Some(app) = entry.desktop_info().map(|a| a.upcast::<gio::AppInfo>()) else {
+            continue;
+        };
+        let categories = app
+            .downcast_ref::<gio::DesktopAppInfo>()
+            .and_then(|a| a.categories())
+            .map(|c| c.replace(';', " "))
+            .unwrap_or_default();
+        let detail = format!("{} {}", app.description().unwrap_or_default(), categories);
+        rows.push((
+            app.display_name().to_string(),
+            detail,
+            app.icon(),
+            Action::App(app, entry.search, entry.categories),
+        ));
+    }
+    rows
+}
 pub(super) fn chooser(
     shell: &Rc<Shell>,
     mon: &gdk::Monitor,
@@ -80,7 +119,7 @@ pub(super) fn chooser(
     }
     w.set_child(Some(&body));
     let mut entries = vec![];
-    let mut catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
+    let catalog = aurora_shell_common::apps::discover(&shell.config.shell.favorites);
     for (id, title, app) in tasks {
         let icon = aurora_shell_common::apps::identify(&catalog, app)
             .and_then(aurora_shell_common::apps::App::desktop_info)
@@ -157,46 +196,15 @@ pub(super) fn chooser(
             input.grab_focus();
         });
         body.append(&categories);
-        let favorites = &shell.config.shell.favorites;
-        let pinned: Vec<_> = favorites.split_whitespace().collect();
-
-        catalog.sort_by_key(|a| {
-            (
-                pinned
-                    .iter()
-                    .position(|id| *id == a.id)
-                    .unwrap_or(usize::MAX),
-                shell
-                    .recent
-                    .borrow()
-                    .iter()
-                    .position(|id| *id == a.id)
-                    .unwrap_or(usize::MAX),
-            )
-        });
-        for entry in catalog {
-            let Some(app) = entry.desktop_info().map(|a| a.upcast::<gio::AppInfo>()) else {
-                continue;
-            };
-            let categories = app
-                .downcast_ref::<gio::DesktopAppInfo>()
-                .and_then(|a| a.categories())
-                .map(|c| c.replace(';', " "))
-                .unwrap_or_default();
-            let detail = format!("{} {}", app.description().unwrap_or_default(), categories);
-            entries.push((
-                app.display_name().to_string(),
-                detail,
-                app.icon(),
-                Action::App(app, entry.search, entry.categories),
-            ));
-        }
+        entries.extend(application_rows(shell, catalog));
     }
+    let entries = Rc::new(RefCell::new(entries));
     let actions = Rc::new(RefCell::new(Vec::new()));
     let populate = {
         let peer = Rc::downgrade(shell);
         let list = list.clone();
         let actions = actions.clone();
+        let entries = entries.clone();
         move |text: &str| {
             while let Some(r) = list.row_at_index(0) {
                 list.remove(&r)
@@ -224,6 +232,7 @@ pub(super) fn chooser(
                 .unwrap_or_else(|| text.trim_start_matches('@'))
                 .trim()
                 .to_lowercase();
+            let entries = entries.borrow();
             for (name, detail, icon, action) in result.iter().chain(entries.iter()) {
                 let include = match action {
                     Action::Place(_) => {
@@ -339,7 +348,32 @@ pub(super) fn chooser(
             list.select_row(list.row_at_index(0).as_ref());
         }
     };
+    let populate = Rc::new(populate);
     populate("");
+    if !switch {
+        // Keep the visible result set current. Do not replace the focused
+        // SearchEntry or let a disposed popup retain a global observer.
+        let monitor = gio::AppInfoMonitor::get();
+        let input = search.downgrade();
+        let weak = Rc::downgrade(shell);
+        let refill = populate.clone();
+        let handler = monitor.connect_changed(move |_| {
+            if let (Some(s), Some(input)) = (weak.upgrade(), input.upgrade()) {
+                let catalog = aurora_shell_common::apps::discover(&s.config.shell.favorites);
+                let mut rows = entries.borrow_mut();
+                rows.retain(|r| !matches!(&r.3, Action::App(..)));
+                rows.extend(application_rows(&s, catalog));
+                drop(rows);
+                refill(&input.text());
+            }
+        });
+        let handler = RefCell::new(Some(handler));
+        w.connect_unmap(move |_| {
+            if let Some(id) = handler.take() {
+                monitor.disconnect(id);
+            }
+        });
+    }
     search.connect_changed(move |s| populate(&s.text()));
     if switch {
         let n = actions.borrow().len() as i32;

@@ -38,7 +38,7 @@ jobs:
             libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxcb-xinput-dev \
             libxcb-randr0-dev libxcb-xkb-dev \
-            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pyatspi python3-pil python3-xlib python3-pyqt5 qtwayland5 python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
+            libxkbcommon-x11-0 libegl-mesa0 xvfb xauth x11-utils xdotool weston wayland-protocols libgl1-mesa-dri xdg-desktop-portal at-spi2-core python3-pyatspi python3-pil python3-xlib python3-pyqt5 qtwayland5 kcalc python3-gi gir1.2-gtk-3.0 gir1.2-gtk-4.0 python3-tomlkit gir1.2-gtklayershell-0.1 libnotify-bin dbus-daemon libxcb-cursor-dev libclang-dev xwayland
       - name: Install GTK4 layer-shell development library
         run: .github/scripts/gtk4-layer-shell.sh
       - name: Install stable Rust
@@ -70,9 +70,11 @@ jobs:
       - name: Desktop registry and real GIO activation
         run: |
           cargo build --locked -p aurora-shell
-          /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell
           metrics=$(cargo run --locked -q -p aurora-shell-common --example registry-cost)
           echo "::notice title=Registry workload::$metrics"
+          if ! /usr/bin/python3 tests/compat/desktop-launch.py target/debug/aurora-shell >/tmp/desktop-probe 2>&1; then
+            tail -c 3000 /tmp/desktop-probe | python3 -c 'import sys;print("::error title=Desktop activation::"+sys.stdin.read().replace("%","%25").replace("\n","%0A"))'; exit 1
+          fi
       - name: Explain nested startup without a host display
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
@@ -155,13 +157,14 @@ jobs:
       - name: Record runtime package versions for compatibility matrix
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         run: |
-          packages=$(dpkg-query -W -f='${binary:Package}=${Version} ' gir1.2-gtk-3.0 gir1.2-gtk-4.0 libqt5core5t64 xwayland python3-xlib libxkbcommon0)
+          packages=$(dpkg-query -W -f='${binary:Package}=${Version} ' gir1.2-gtk-3.0 gir1.2-gtk-4.0 libqt5core5t64 xwayland python3-xlib libxkbcommon0 kcalc)
           echo "::notice::Toolkit evidence: $packages; satellite=6f6b617"
           mkdir -p "$RUNNER_TEMP/aurora-evidence"
           printf '%s\n' "$packages" > "$RUNNER_TEMP/aurora-evidence/packages.txt"
       - name: Nested XDG client and framebuffer smoke test
         if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
         env:
+          AURORA_TEST_KDE: 1
           AURORA_TEST_QT: 1
           AURORA_TEST_X11: 1
           PYTHON: /usr/bin/python3

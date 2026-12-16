@@ -242,6 +242,8 @@ fn session(
     } else {
         None
     };
+    let mut registry_generation = 0;
+    let mut registry_source = None;
     while running.load(Ordering::Relaxed) {
         if let Some(cfg) = profile.as_ref().and_then(profile::Watch::take) {
             app.update_layout(cfg, &qh);
@@ -252,6 +254,27 @@ fn session(
             app.invalidate(Kind::Panel);
         }
         app.sync_launcher(&qh);
+        if let Some((generation, fd)) = apps::changes_since(registry_generation) {
+            if let Some(token) = registry_source.take() {
+                ev.handle().remove(token);
+            }
+            registry_generation = generation;
+            if let Some(fd) = fd {
+                registry_source = Some(ev.handle().insert_source(
+                    Generic::new(fd, Interest::READ, Mode::Level),
+                    |_, _, s| {
+                        s.apps = apps::discover_with_icons(
+                            &s.settings.favorites,
+                            &s.settings.icon_theme,
+                        );
+                        s.selected = 0;
+                        s.invalidate(Kind::Launcher);
+                        s.invalidate(Kind::Panel);
+                        Ok(PostAction::Continue)
+                    },
+                )?);
+            }
+        }
         app.render()?;
         conn.flush()?;
         ev.dispatch(Some(Duration::from_secs(60 - now % 60)), &mut app)?;
@@ -265,6 +288,14 @@ fn session(
 }
 impl Shell {
     fn update_layout(&mut self, cfg: ShellConfig, qh: &QueueHandle<Self>) {
+        if self.settings.favorites != cfg.favorites || self.settings.icon_theme != cfg.icon_theme {
+            self.settings.favorites.clone_from(&cfg.favorites);
+            self.settings.icon_theme.clone_from(&cfg.icon_theme);
+            self.apps = apps::discover_with_icons(&cfg.favorites, &cfg.icon_theme);
+            self.selected = 0;
+            self.invalidate(Kind::Launcher);
+            self.invalidate(Kind::Panel);
+        }
         let explicit_changed = self.settings.panels.is_some() != cfg.panels.is_some();
         if !explicit_changed && self.settings.panel_layout() == cfg.panel_layout() {
             return;

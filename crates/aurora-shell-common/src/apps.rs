@@ -173,7 +173,8 @@ fn parse(s: &str, path: &Path) -> Option<App> {
     let get = |k: &str| fields.get(k).copied().unwrap_or("");
     let current = env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "Aurora:X-Aurora".into());
     let aurora = |name: &str| !name.is_empty() && current.split(':').any(|s| s == name);
-    if get("Type") != "Application"
+    if get("X-KDE-SubstituteUID") == "true"
+        || get("Type") != "Application"
         || ["Hidden", "NoDisplay"].iter().any(|k| get(k) == "true")
         || (!get("TryExec").is_empty() && !executable(get("TryExec")))
         || (!get("OnlyShowIn").is_empty() && !get("OnlyShowIn").split(';').any(aurora))
@@ -286,6 +287,7 @@ fn roots() -> Vec<PathBuf> {
 /// Snapshot cache per UI thread. A dirty watch is discarded along with all
 /// derived data. No worker thread or permanent service is needed to stay idle.
 struct Snapshot {
+    generation: u64,
     apps: Vec<App>,
     watch: Option<rustix::fd::OwnedFd>,
     theme: Option<String>,
@@ -326,7 +328,9 @@ fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
             use rustix::fs::inotify::{self, CreateFlags};
             let mut watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK).ok();
             let apps = scan(roots(), |p| observe(&mut watch, p));
+            let generation = cache.as_ref().map_or(1, |s| s.generation.wrapping_add(1));
             *cache = Some(Snapshot {
+                generation,
                 apps,
                 watch,
                 theme: None,
@@ -365,6 +369,20 @@ fn catalog(favorites: &str, theme: Option<&str>) -> Vec<App> {
             .unwrap_or(usize::MAX)
     });
     apps
+}
+/// A duplicated descriptor for readiness only. The cache owns/drains events.
+/// Re-arm after every generation change (the old watch set has been retired).
+pub fn changes_since(previous: u64) -> Option<(u64, Option<rustix::fd::OwnedFd>)> {
+    CACHE.with_borrow(|c| {
+        let s = c.as_ref()?;
+        if s.generation == previous {
+            return None;
+        }
+        Some((
+            s.generation,
+            s.watch.as_ref().and_then(|fd| fd.try_clone().ok()),
+        ))
+    })
 }
 pub fn discover(favorites: &str) -> Vec<App> {
     catalog(favorites, None)
