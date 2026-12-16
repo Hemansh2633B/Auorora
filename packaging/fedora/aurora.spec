@@ -25,9 +25,11 @@ session subpackage to register the chooser entry without setting a default.
 %package session
 Summary: Selectable experimental Wayland session for Aurora
 Requires: %{name} = %{version}-%{release}
+Requires: %{name}-terminal = %{version}-%{release}
 
 %description session
-Installs a session descriptor without changing any display-manager defaults.
+Registers the session and includes Aurora Terminal in its application launcher
+without changing any display-manager defaults.
 
 %package suite
 Summary: Everyday Aurora desktop and applications

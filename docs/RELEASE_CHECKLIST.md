@@ -1,8 +1,8 @@
 # Release readiness
 
-## Current 0.11 candidate
+## Current candidate: 1.0.0-rc.1
 
-Qualify a single commit, not a collection of green steps from different builds. Record the commit, workflow run IDs, the Fedora artifact ID and the digest printed by the [RPM manifest verifier](FEDORA_INSTALLATION.md#verify-a-ci-candidate). Install these same bytes for the physical and manual accessibility runs. The upgrade baseline for this series is merged 0.10 (`6811d7bc`). Required software runs on this commit:
+Qualify a single commit, not a collection of green steps from different builds. Record the commit, workflow run IDs, the Fedora artifact ID and the digest printed by the [RPM manifest verifier](FEDORA_INSTALLATION.md#verify-a-ci-candidate). Install these same bytes for the physical and manual accessibility runs. The upgrade baseline for this series is merged 0.11 (`2a8e0d37`). Required software runs on this commit:
 
 - Rust CI and Native backend, including nested X11 startup correlation, portal responses, player owner turnover and paired service measurements.
 - Desktop services: portal, laptop controls (including a packaged VLC player), host document revocation and `flatpak-document` (the sandbox must actually lose read access).
@@ -10,6 +10,17 @@ Qualify a single commit, not a collection of green steps from different builds. 
 - Fedora package: RPM build, clean base/apps, upgrade/removal, and installed graphical user. A historical replay or a source-tree launch is not the installed candidate gate.
 
 Use the [physical worksheet](HARDWARE_VALIDATION.md#08-operator-worksheet-separate-run-per-shell), [manual accessibility procedure](SHELL_ACCESSIBILITY_TESTING.md) and [full release gates](ROAD_TO_1.0.md) for the remaining observations. See [compatibility evidence](COMPATIBILITY_TESTING.md#evidence-boundary) for results that apply only to earlier commits. This checklist is not a sign-off.
+
+### Launcher acceptance before promotion
+
+Run this on the proposed release revision, not on a previous successful build. Record the SHA, package versions (or checkout command), shell, and observed result.
+
+- [ ] In both the default SCTK shell and the GTK shell, press **Super+D**, search for **Aurora Terminal**, press **Enter**, and run `pwd`. A matching row alone does not prove the app can launch.
+- [ ] Repeat in a checkout session without a system-installed Aurora Terminal, then on the installed Fedora login session and desktop suite without the checkout on `PATH`.
+- [ ] Verify the base-only install does not advertise an uninstalled Terminal. Install just `aurora-desktop-terminal`, reopen the launcher, and repeat the launch check.
+- [ ] Verify a user `Hidden=true` override suppresses the packaged entry; perform this check only in a disposable XDG data directory.
+
+**Decision:** retain candidate status until the exact-build software, hardware, and accessibility gates have recorded results. Version consistency and successful documentation checks are not release sign-off.
 
 ## Historical Aurora 0.9 checklist
 

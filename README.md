@@ -19,20 +19,22 @@ The compositor owns focus, tiling, snap/restore, outputs and shortcut dispatch. 
 
 ## Try the GTK desktop without changing your login
 
-From a Linux graphical session with the [build dependencies](docs/FEDORA_INSTALLATION.md#build) installed, run this **as your normal user** from the checkout:
+From a graphical Linux session with the [build dependencies](docs/FEDORA_INSTALLATION.md#build) installed, run these commands as your normal user in the checkout:
 
 ```bash
-# Keep preview files separate from your real desktop folder.
 preview_files=$(mktemp -d -- "$HOME/aurora-preview-files.XXXXXXXX")
-AURORA_DESKTOP_DIR="$preview_files" AURORA_GTK_SHELL=1 \
-  scripts/run-integrated-preview.sh --config examples/desktop.toml
+AURORA_DESKTOP_DIR="$preview_files" AURORA_GTK_SHELL=1 scripts/run-integrated-preview.sh
 ```
 
-The preview opens **one host window with two virtual outputs**. Press **Super+D**, type `Aurora Files`, then press **Enter**. Right-click empty space on the GTK desktop and choose **New Folder**; the resulting folder is in `$preview_files`. Stop the supervisor with **Ctrl+C** in the starting terminal. The preview’s private runtime and profile are disposable; the files you created are not. This is not a filesystem sandbox. Set `AURORA_GTK_SHELL=0` to try SCTK instead.
+Click inside the preview, press **Super+D**, type **Aurora Terminal**, and press **Enter**. Type `pwd` to confirm the shell is ready. Next, open **Aurora Settings → Appearance**, choose a wallpaper, and select **Save profile**. To stop the preview, press **Ctrl+C in the host terminal** where you started it.
+
+The integrated preview uses a disposable profile. Files you create in `$preview_files` remain after it closes; applications are not confined to that folder. To try the example with two virtual outputs instead, append `--config examples/desktop.toml`. That pins the example configuration rather than following live profile edits.
+
+**Next:** [First-session guide](docs/USER_GUIDE.md) · [Terminal help](docs/TERMINAL.md) · [Configure panels](docs/PANEL_SYSTEM.md)
 
 ## Install on Fedora
 
-If you have a repository containing matching Aurora candidate RPMs, `sudo dnf install aurora-desktop-suite` installs the experimental login and apps. If you have local RPMs instead, use the [local installation command](docs/FEDORA_INSTALLATION.md#install-the-suite). Installing only Files, Terminal or System Monitor does **not** require installing a login session. The `aurora-desktop-session` split, not the base package, adds the login chooser entry. Keep your current desktop available for [recovery](docs/NATIVE_SESSION.md).
+If a repository with matching Aurora candidate packages is configured, `sudo dnf install aurora-desktop-suite` installs the desktop, Terminal, and the other first-party applications. To use Terminal on your existing desktop, install only `aurora-desktop-terminal`; it does not add a login session. For local RPMs, upgrade instructions, and removal, see [Fedora installation](docs/FEDORA_INSTALLATION.md#install-the-suite). Installing the Aurora session adds a chooser entry but does not make it the default. Keep a [fallback login](docs/NATIVE_SESSION.md).
 
 ## Everyday components
 
@@ -76,7 +78,7 @@ cargo build --locked --workspace                                # full native-en
 python3 scripts/check-doc-links.py
 ```
 
-[User guide](docs/USER_GUIDE_0.9.md) · [Application catalogue](docs/APPLICATIONS.md) · [Documentation index](docs/README.md) · [Development and tests](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md)
+[User guide](docs/USER_GUIDE.md) · [Application catalogue](docs/APPLICATIONS.md) · [Documentation index](docs/README.md) · [Development and tests](docs/DEVELOPMENT.md) · [Contributing](CONTRIBUTING.md)
 
 **Limits:** no general multi-GPU, universal Fn-lock, haptic control or Aurora screen locker. A green nested test does not establish suspend recovery, physical output quality or screen-reader usability. See the [limitations register](docs/KNOWN_LIMITATIONS.md) before relying on the native login.
 

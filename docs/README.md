@@ -1,18 +1,18 @@
 # Aurora documentation
 
-**Linux/KDE interoperability:** [architecture](COMPATIBILITY_ARCHITECTURE.md) · [matrix](COMPATIBILITY_MATRIX.md) · [compatibility lab](COMPATIBILITY_TESTING.md).
+**Version: 1.0.0-rc.1.** Start with a windowed preview if you have not used Aurora before. The Fedora login session remains experimental; the [release checklist](RELEASE_CHECKLIST.md) distinguishes planned checks from verified results.
 
-**1.0.0 candidate:** [personalize your desktop](PERSONALIZATION.md) · [release gates](ROAD_TO_1.0.md).
+## Start here
 
-**Desktop foundation:** [capability inventory](PLASMA_FEATURE_PARITY.md) · [upstream source map](PLASMA_DESKTOP_REFERENCE.md) · [architecture](PLASMA_PARITY_ARCHITECTURE.md) · [programme](PLASMA_PARITY_ROADMAP.md) · [panels](PANEL_SYSTEM.md) · [widgets](WIDGET_API.md).
-
-**First time?** [Start Aurora in a window](../README.md#try-the-gtk-desktop-without-changing-your-login), then follow the [everyday user guide](USER_GUIDE_0.9.md). **Testing a laptop?** Use the [physical worksheet](LAPTOP_FUNCTION_KEYS.md#physical-qualification), not a nested screenshot. **Contributing?** Start with [development](DEVELOPMENT.md) and [the source-of-truth policy](DOCUMENTATION_POLICY.md).
-
-## Getting started
-
-- [Using the 0.9 development desktop](USER_GUIDE_0.9.md)
-- [First login and Welcome](FIRST_RUN.md)
-- [Fedora 44: build, install and remove the candidate](FEDORA_INSTALLATION.md)
+| I want to… | Guide |
+|---|---|
+| Try Aurora without changing my login | [Start the GTK preview](../README.md#try-the-gtk-desktop-without-changing-your-login) |
+| Open an app and learn the default shortcuts | [Your first session](USER_GUIDE.md) |
+| Find Terminal in Super+D | [Open or troubleshoot Aurora Terminal](TERMINAL.md) |
+| Change my wallpaper, colors, or desktop icons | [Personalize the desktop](PERSONALIZATION.md) |
+| Add a dock or arrange panel widgets | [Configure panels](PANEL_SYSTEM.md) |
+| Install the desktop suite or a single app | [Fedora 44 installation](FEDORA_INSTALLATION.md) |
+| Evaluate the candidate for release | [Release checklist](RELEASE_CHECKLIST.md) and [support gates](ROAD_TO_1.0.md) |
 
 ## Everyday desktop use
 
@@ -73,6 +73,12 @@
 - [Roadmap after the 0.9 integration](ROADMAP.md)
 - [Aurora 0.9 implementation status](IMPLEMENTATION_STATUS.md)
 
+## Design and interoperability
+
+- [Plasma capability inventory](PLASMA_FEATURE_PARITY.md), [upstream reference map](PLASMA_DESKTOP_REFERENCE.md), and [parity roadmap](PLASMA_PARITY_ROADMAP.md)
+- [Linux/KDE compatibility matrix](COMPATIBILITY_MATRIX.md) and [compatibility lab](COMPATIBILITY_TESTING.md)
+- [Panel widget contract](WIDGET_API.md)
+
 ## Architecture and internals
 
 - [Aurora 0.9 architecture](ARCHITECTURE.md)
@@ -94,11 +100,11 @@
 
 ## Testing and qualification
 
-- [Current 0.10 reliability ledger](QUALIFICATION_0.10.md)
+- [Historical 0.10 reliability ledger](QUALIFICATION_0.10.md)
 - [Road to 1.0: support scope and gates](ROAD_TO_1.0.md)
 
 - [0.9 development qualification — not signed off](QUALIFICATION_0.9.md)
-- [Release readiness: Aurora 0.9](RELEASE_CHECKLIST.md)
+- [Release readiness checklist](RELEASE_CHECKLIST.md)
 - [0.9 documentation audit](DOCUMENTATION_AUDIT_0.9.md)
 - [Aurora 0.9 limitations](KNOWN_LIMITATIONS.md)
 - [Hardware validation record](HARDWARE_VALIDATION.md)
@@ -112,7 +118,7 @@
 
 ## Earlier milestones
 
-Historical baselines, proposals and test results below describe their original revision. Use the 0.9 guides above for current install or login instructions.
+Historical baselines, proposals and test results below describe their original revision. For current install and login instructions, use [Fedora installation](FEDORA_INSTALLATION.md) and [Your first session](USER_GUIDE.md).
 
 - [0.8 development architecture](ARCHITECTURE_0.8.md)
 - [0.8 development qualification](QUALIFICATION_0.8.md)

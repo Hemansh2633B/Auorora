@@ -48,6 +48,8 @@ jobs:
           fi
           rpm -qlp /tmp/rpms/RPMS/*/aurora-desktop-[0-9]*.rpm
           rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-[0-9]*.rpm
+          terminal=(/tmp/rpms/RPMS/*/aurora-desktop-terminal-[0-9]*.rpm)
+          rpm -qpR /tmp/rpms/RPMS/*/aurora-desktop-session-[0-9]*.rpm | grep -Fx "aurora-desktop-terminal = $(rpm -qp --qf '%{VERSION}-%{RELEASE}' "${terminal[0]}")"
       - name: Identify the exact Fedora candidate and lockfile
         run: python3 scripts/fedora-candidate.py stage /tmp/package-artifact --rpms /tmp/rpms/RPMS
       - uses: actions/upload-artifact@v4

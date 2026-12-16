@@ -8,7 +8,7 @@ Aurora is a development package, not an official Fedora package. Keep a known-wo
 |---|---|---|
 | Run one application on your existing desktop | `aurora-desktop-files`, `aurora-desktop-terminal` or `aurora-desktop-system-monitor` | None; these apps do not require the Aurora compositor. |
 | Run the basic nested session | `aurora-desktop` | None. With a native build the base includes a staged descriptor under `/usr/share/aurora/staging/`. |
-| Add only the experimental login | `aurora-desktop-session` and its base dependency | Adds **Aurora (experimental DRM session)**. Does not set it as the default. |
+| Add the experimental login with Terminal | `aurora-desktop-session` (requires the base and Terminal packages) | Adds **Aurora (experimental DRM session)**. Does not set it as the default. |
 | Try the full desktop | `aurora-desktop-suite` | Pulls in the session plus Settings (including Welcome), config, notifications, portal, Files, Terminal and System Monitor. XWayland is a separate opt-in. |
 
 The session and suite splits require a **native-enabled** build. All RPMs in a transaction should come from the same build. The [RPM spec](../packaging/fedora/aurora.spec) lists the exact dependencies and file ownership.

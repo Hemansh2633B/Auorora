@@ -4,7 +4,7 @@ Names below are for Fedora's native-enabled build. Package names in the table om
 
 | Application / desktop ID | Package and launch | What works; where it stops | Verification |
 |---|---|---|---|
-| [Files](FILES.md) · `org.aurora.Files` | `files` · `aurora-files` | Standalone GTK4/GIO local file manager; bounded listings, staged copies, explicit trash. Not a network filesystem client or backup tool. | Application workload, transfers and installed app actions |
+| [Files](FILES.md) · `org.aurora.Files` | `files` · `aurora-files` | GTK4/GIO file manager with bounded listings, staged local copies, explicit trash, and read-only browsing of supported remote resources. Not a backup tool. | Application workload, transfers and installed app actions |
 | [Terminal](TERMINAL.md) · `org.aurora.Terminal` | `terminal` · `aurora-terminal` | Standalone GTK4/VTE PTY and tabs. Commands run with the user's privileges; no process sandbox. | PTY output/interaction and installed actions |
 | [System Monitor](SYSTEM_MONITOR.md) · `org.aurora.SystemMonitor` | `system-monitor` · `aurora-system-monitor` | Standalone Linux process/resource samples, filtering, graphs and identity-checked signals. `/proc` access and kernel support limit what is observable. | Synthetic process and sampler/visibility tests |
 | [Welcome](FIRST_RUN.md) · `org.aurora.Welcome` | `settings` · `aurora-welcome` | GTK guide; explicit launch works outside Aurora. Native supervisor handles first-run entry; guide does not install a session. | RPM payload/desktop entry; first-login experience needs a person |
