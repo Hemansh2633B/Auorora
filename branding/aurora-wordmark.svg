@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 300" role="img" aria-labelledby="title desc">
+  <title id="title">Aurora — Polar Light</title><desc id="desc">Aurora desktop environment wordmark and northern-light symbol.</desc>
+  <defs><linearGradient id="wordline" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#58E6C8"/><stop offset=".5" stop-color="#76BFFF"/><stop offset="1" stop-color="#B59AFF"/></linearGradient></defs>
+  <g transform="translate(16 8) scale(.54)">
+  <title id="title">Aurora mark</title><desc id="desc">Layered northern-light ribbons rising over a quiet horizon.</desc>
+  <defs>
+    <linearGradient id="aurora" x1="74" y1="384" x2="432" y2="126" gradientUnits="userSpaceOnUse"><stop stop-color="#58E6C8"/><stop offset=".48" stop-color="#76BFFF"/><stop offset="1" stop-color="#B59AFF"/></linearGradient>
+    <linearGradient id="second" x1="108" y1="378" x2="408" y2="224" gradientUnits="userSpaceOnUse"><stop stop-color="#73E8D4"/><stop offset=".56" stop-color="#8CB9FF"/><stop offset="1" stop-color="#D4A7FF"/></linearGradient>
+    <linearGradient id="star" x1="310" y1="95" x2="366" y2="151" gradientUnits="userSpaceOnUse"><stop stop-color="#FFE4A8"/><stop offset="1" stop-color="#FFAB91"/></linearGradient>
+  </defs>
+  <path d="M74 354c57-112 113-171 166-157 38 10 52 65 91 72 34 6 75-26 107-92" fill="none" stroke="url(#aurora)" stroke-width="34" stroke-linecap="round"/>
+  <path d="M98 397c66-91 121-121 174-94 43 22 68 46 108 26 21-11 39-31 55-54" fill="none" stroke="url(#second)" stroke-width="19" stroke-linecap="round" opacity=".94"/>
+  <path d="M112 426h288" stroke="#D4E9FF" stroke-opacity=".34" stroke-width="8" stroke-linecap="round"/>
+  <path d="M337 94l9 24 24 9-24 9-9 24-9-24-24-9 24-9z" fill="url(#star)"/>
+  <circle cx="149" cy="190" r="6" fill="#D8FFF4" opacity=".9"/>
+</g>
+  <text x="330" y="155" fill="#EDF5FF" font-family="Inter, Manrope, sans-serif" font-size="112" font-weight="750" letter-spacing="9">AURORA</text>
+  <text x="338" y="213" fill="#91A8C8" font-family="Inter, Manrope, sans-serif" font-size="29" font-weight="500" letter-spacing="8">A QUIETER KIND OF DESKTOP</text>
+  <path d="M340 245h510" stroke="url(#wordline)" stroke-width="5" stroke-linecap="round"/>
+</svg>
