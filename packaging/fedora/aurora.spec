@@ -115,6 +115,9 @@ cargo build --offline --locked --workspace --release --no-default-features
 %endif
 
 %install
+install -Dm755 target/release/aurora-welcome %{buildroot}%{_bindir}/aurora-welcome
+install -Dm644 services/settings/org.aurora.Welcome.desktop %{buildroot}%{_datadir}/applications/org.aurora.Welcome.desktop
+for icon in artwork/icons/*.svg; do install -Dm644 "$icon" "%{buildroot}%{_datadir}/icons/hicolor/scalable/apps/${icon##*/}"; done
 install -d %{buildroot}%{_datadir}/aurora/wallpapers
 install -m644 wallpapers/*.jpg wallpapers/*.png %{buildroot}%{_datadir}/aurora/wallpapers/
 install -Dm755 target/release/aurora-session-info %{buildroot}%{_bindir}/aurora-session-info
@@ -182,16 +185,19 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_datadir}/aurora/
 
 %files files
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Files.svg
 %license LICENSE
 %{_bindir}/aurora-files
 %{_datadir}/applications/org.aurora.Files.desktop
 
 %files terminal
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Terminal.svg
 %license LICENSE
 %{_bindir}/aurora-terminal
 %{_datadir}/applications/org.aurora.Terminal.desktop
 
 %files system-monitor
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.SystemMonitor.svg
 %license LICENSE
 %{_bindir}/aurora-system-monitor
 %{_datadir}/applications/org.aurora.SystemMonitor.desktop
@@ -209,6 +215,10 @@ target/release/aurora-compositor --backend winit --diagnose
 %{_datadir}/applications/aurora-notifications.desktop
 
 %files settings
+%{_datadir}/icons/hicolor/scalable/apps/aurora-settings.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.aurora.Welcome.svg
+%{_bindir}/aurora-welcome
+%{_datadir}/applications/org.aurora.Welcome.desktop
 %license LICENSE
 %{_libexecdir}/aurora/aurora-settings
 %{_libexecdir}/aurora/aurora-status

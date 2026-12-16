@@ -120,7 +120,7 @@ impl Shell {
             &mon,
             "Aurora background",
             Layer::Background,
-            KeyboardMode::None,
+            KeyboardMode::OnDemand,
         );
         for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
             bg.set_anchor(edge, true)

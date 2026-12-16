@@ -1,5 +1,6 @@
 [package]
 name="aurora-settings"
+default-run="aurora-settings"
 description="GTK4 revision-aware Aurora profile editor"
 version.workspace=true
 edition.workspace=true

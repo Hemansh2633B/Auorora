@@ -176,7 +176,10 @@ impl Desktop {
         let dir = gio::File::for_path(f.pinned());
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let result=async{let e=dir.enumerate_children_future("standard::name,standard::display-name,standard::icon,standard::type,standard::is-hidden,standard::is-symlink,standard::content-type,time::modified",gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,glib::Priority::DEFAULT_IDLE).await?;let mut items=Vec::new();let mut capped=false;loop{let batch=e.next_files_future(128,glib::Priority::DEFAULT_IDLE).await?;if batch.is_empty(){break}if items.len()==LIMIT{capped=true;break}items.extend(batch.into_iter().take(LIMIT-items.len()));}Ok::<_,glib::Error>((items,capped))}.await;
+            let result = async {
+                let e = dir.enumerate_children_future("standard::name,standard::display-name,standard::icon,standard::type,standard::is-hidden,standard::is-symlink,standard::content-type,time::modified",gio::FileQueryInfoFlags::NOFOLLOW_SYMLINKS,glib::Priority::DEFAULT_IDLE).await?;
+                let mut items=Vec::new();let mut capped=false;loop{let batch=e.next_files_future(128,glib::Priority::DEFAULT_IDLE).await?;if batch.is_empty(){break}
+                    if items.len()==LIMIT{capped=true;break}items.extend(batch.into_iter().take(LIMIT-items.len()));}Ok::<_,glib::Error>((items,capped))}.await;
             if let Some(d) = weak.upgrade() {
                 d.busy.set(false);
                 match result {

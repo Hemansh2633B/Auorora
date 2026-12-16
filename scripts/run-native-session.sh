@@ -35,9 +35,10 @@ else
 fi
 wallpaper=$(aurora_pick_wallpaper "$wallpapers")
 umask 077
-logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= portal= frontend=
+logs=$(mktemp -d -- "$runtime/aurora-session.XXXXXXXX"); comp= shell= sampler= notify= agent= welcome= portal= frontend=
 cleanup(){
   trap - EXIT TERM INT HUP
+  if [[ -n $welcome ]] && jobs -pr | grep -Fxq "$welcome"; then kill -TERM "$welcome" 2>/dev/null || :; wait "$welcome" || :; fi
   for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || kill -TERM "$p" 2>/dev/null || :; done
   for p in "$sampler" "$frontend" "$portal" "$notify" "$agent" "$shell" "$comp"; do [[ -z $p ]] || wait "$p" || :; done
   if [[ -n ${AURORA_NATIVE_LOG_DIR:-} && -n ${socket:-} ]]; then
@@ -75,6 +76,9 @@ fi
 aurora_start_notifications "$logs"
 for ((i=0;i<4;i++)); do
   GDK_BACKEND=wayland AURORA_WALLPAPER="$wallpaper" "$bin/$shell_program" "${args[@]}" >>"$logs/shell.log" 2>&1 & shell=$!
+  if (( i == 0 )) && [[ -x $bin/aurora-welcome ]]; then
+    GDK_BACKEND=wayland "$bin/aurora-welcome" --first-run >>"$logs/welcome.log" 2>&1 & welcome=$!
+  fi
   rc=0; wait -n -p exited "$comp" "$shell" || rc=$?
   if [[ ${exited:-} == "$comp" ]]; then comp=; exit "$rc"; fi
   aurora_stage "$logs" shell failed "pid=$shell exit=$rc"
