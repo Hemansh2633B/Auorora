@@ -1,7 +1,10 @@
 use crate::state::AppState;
 use aurora_core::native::{Devices, Press};
 use smithay::backend::{
-    input::{ButtonState, Event, InputEvent, KeyState, KeyboardKeyEvent, PointerButtonEvent},
+    input::{
+        ButtonState, Event, GestureBeginEvent, GestureEndEvent, GestureSwipeUpdateEvent,
+        InputEvent, KeyState, KeyboardKeyEvent, PointerButtonEvent,
+    },
     libinput::LibinputInputBackend,
 };
 pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState, d: &mut Devices) {
@@ -83,6 +86,33 @@ pub(super) fn dispatch(event: InputEvent<LibinputInputBackend>, s: &mut AppState
                 event.state() == ButtonState::Pressed,
             ) {
                 s.seat_button(b, event.state(), event.time_msec());
+            }
+        }
+        InputEvent::GestureSwipeBegin { event } => {
+            d.swipe_begin(
+                event.device().sysname(),
+                if s.accepts_system_swipe() {
+                    event.fingers()
+                } else {
+                    0
+                },
+            );
+        }
+        InputEvent::GestureSwipeUpdate { event } => {
+            let device = event.device();
+            if s.accepts_system_swipe() {
+                d.swipe_delta(device.sysname(), event.delta_x(), event.delta_y());
+            } else {
+                let _ = d.swipe_end(device.sysname(), true, 1);
+            }
+        }
+        InputEvent::GestureSwipeEnd { event } => {
+            if let Some(action) = d.swipe_end(
+                event.device().sysname(),
+                event.cancelled() || !s.accepts_system_swipe(),
+                s.config.native.input.swipe_threshold,
+            ) {
+                s.finish_system_swipe(action);
             }
         }
         other => {

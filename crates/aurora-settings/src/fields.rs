@@ -137,6 +137,18 @@ const FIELDS: &[Field] = &[
     ),
     Field(
         "Mouse",
+        "Three-finger system swipes (native)",
+        "native.input.gestures",
+        Bool(true),
+    ),
+    Field(
+        "Mouse",
+        "Swipe distance threshold",
+        "native.input.swipe_threshold",
+        Int(80, 24, 400),
+    ),
+    Field(
+        "Mouse",
         "Pointer speed",
         "native.input.pointer_speed",
         Int(0, -100, 100),
