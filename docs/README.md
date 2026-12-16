@@ -32,6 +32,17 @@ The 0.9 user guide documents the integrated desktop baseline. Where behavior has
 - [Notifications](NOTIFICATIONS.md)
 - [Clipboard](CLIPBOARD.md)
 
+## Device controls and session integration
+
+- [Audio](AUDIO.md)
+- [Bluetooth](BLUETOOTH.md)
+- [Network](NETWORK.md)
+- [Power](POWER.md)
+- [Autostart applications](AUTOSTART.md)
+- [Keyboard backlight](KEYBOARD_BACKLIGHT.md)
+- [Haptic feedback capability](HAPTIC_FEEDBACK.md)
+- [Display outputs](OUTPUTS.md)
+
 ## Installation and recovery
 
 - [Fedora build, install, upgrade and removal](FEDORA_INSTALLATION.md)
@@ -67,6 +78,16 @@ Native-session instructions are for controlled testing. Keep a working fallback 
 - [Performance budgets and measurements](PERFORMANCE.md)
 
 Automated accessibility and hardware fixtures are not substitutes for manual Orca testing, keyboard-only observation or physical-device validation. Record unperformed checks as **NOT RUN**.
+
+## Desktop feature compatibility and visual identity
+
+- [Plasma feature inventory](PLASMA_FEATURE_PARITY.md)
+- [Plasma compatibility architecture](PLASMA_PARITY_ARCHITECTURE.md)
+- [Plasma parity roadmap](PLASMA_PARITY_ROADMAP.md)
+- [Desktop reference map](PLASMA_DESKTOP_REFERENCE.md)
+- [Panel widget API](WIDGET_API.md)
+- [Application icons and themes](APP_ICONS_AND_THEMES.md)
+- [Pixel World visual identity](BRAND_IDENTITY.md)
 
 ## Development and contribution
 
