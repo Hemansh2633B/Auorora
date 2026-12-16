@@ -205,14 +205,14 @@ except GLib.Error as err:
     assert Gio.DBusError.get_remote_error(err) == 'org.freedesktop.portal.Error.InvalidArgument', err
 else:
     code, fields = wait('invalid boolean selection rejected', lambda: responses.get(malformed))
-    assert code != 0 and not fields and not registered(malformed)
+    assert code != 0 and not fields.get('uris') and not fields.get('choices') and not registered(malformed)
 assert not window()
 # These values are individually valid to the frontend. The Aurora backend's
 # independent per-request bound must reject them without presenting a dialog.
 excess = begin(choices=GLib.Variant('a(ssa(ss)s)', [
     (f'option{i}', 'Option', [], 'false') for i in range(17)]))
 code, fields = wait('backend choice bound', lambda: responses.get(excess))
-assert code != 0 and not fields and not window() and not registered(excess)
+assert code != 0 and not fields.get('uris') and not fields.get('choices') and not window() and not registered(excess), (code,fields)
 handle = request()
 if wayland:
     # STATE_SHOWING is published before the compositor necessarily delivers

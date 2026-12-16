@@ -6,11 +6,30 @@ import subprocess as sp
 import sys
 import time
 from gi.repository import Gio, GLib
+import pyatspi
 
 path = Path(os.environ['HOME'], 'private-document.txt')
 path.write_bytes(b'Aurora portal fixture\n')
 app = sys.argv[1]
 sandbox = ['flatpak', 'run', '--env=AURORA_DENIED_PATH='+str(path), app]
+def focused(editable=False):
+    end = time.monotonic() + 8
+    while time.monotonic() < end:
+        try:
+            for app_node in pyatspi.Registry.getDesktop(0):
+                for dialog in app_node:
+                    if dialog.name != 'Aurora — Open file':
+                        continue
+                    node = pyatspi.findDescendant(dialog, lambda n:
+                        n.getState().contains(pyatspi.STATE_FOCUSED) and
+                        (not editable or n.getState().contains(pyatspi.STATE_EDITABLE)))
+                    if node:
+                        return node
+        except (LookupError, RuntimeError, AttributeError):
+            pass  # widget disappeared during a tree update
+        time.sleep(.04)
+    raise AssertionError('no focused ' + ('location entry' if editable else 'chooser widget'))
+
 for mode in ('cancel', 'open'):
     with sp.Popen([*sandbox, mode], stdout=sp.PIPE, text=True) as p:
         try:
@@ -25,11 +44,12 @@ for mode in ('cancel', 'open'):
             def xd(*args):
                 sp.run(['xdotool', *args], check=True, timeout=4)
             xd('windowfocus', '--sync', window.stdout.splitlines()[-1])
+            focused()
             if mode == 'cancel':
                 xd('key', 'Escape')
             else:
                 xd('key', 'ctrl+l')
-                xd('type', '--delay', '5', str(path))
+                assert focused(editable=True).queryEditableText().setTextContents(str(path))
                 xd('key', 'Return')
             out, _ = p.communicate(timeout=15)
             assert p.returncode == 0, mode
