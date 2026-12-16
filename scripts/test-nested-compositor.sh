@@ -7,7 +7,7 @@ cargo build --no-default-features --locked -p aurora-compositor -p aurora-shell 
 # from the probe binaries above. Compile before measuring time to pixels.
 # Keep the launcher and the existing runtime deadline unchanged.
 cargo build --locked -p aurora-core --bin aurora-session-info
-cargo build --locked --no-default-features -p aurora-compositor -p aurora-shell -p aurora-xwayland
+cargo build --locked --no-default-features -p aurora-compositor -p aurora-shell -p aurora-xwayland -p aurora-terminal
 umask 077
 work=$(mktemp -d)
 cleanup() {

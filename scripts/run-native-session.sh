@@ -25,7 +25,7 @@ case ${AURORA_GTK_SHELL-} in
 esac
 [[ $shell_program == aurora-gtk-shell || $shell_program == aurora-shell ]] || exit 1
 if [[ -f $here/../crates/aurora-compositor/Cargo.toml ]]; then
-  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services -p aurora-settings -p aurora-config-service -p aurora-shell-common --bins)
+  (cd "$here/.." && cargo build --locked --features aurora-compositor/native -p aurora-compositor -p "$shell_program" -p aurora-xwayland -p aurora-system-services -p aurora-settings -p aurora-config-service -p aurora-shell-common -p aurora-terminal --bins)
 fi
 if [[ -f $here/session-services.sh ]]; then
   source "$here/session-services.sh"
