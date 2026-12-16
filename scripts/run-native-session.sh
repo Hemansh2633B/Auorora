@@ -54,6 +54,7 @@ cleanup(){
   rm -rf -- "$logs"
 }
 trap cleanup EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+touch "$logs/login.start"
 unset WAYLAND_SOCKET
 printf 'Aurora native session logs: %s\n' "$logs" >&2
 "$bin/aurora-compositor" --backend drm "${args[@]}" >"$logs/compositor.log" 2>&1 & comp=$!

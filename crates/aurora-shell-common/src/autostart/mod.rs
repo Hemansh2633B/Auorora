@@ -74,6 +74,29 @@ fn opened(path: &Path, directory: bool) -> io::Result<File> {
     trusted(&f)?;
     Ok(f)
 }
+fn local_program(cmd: &str) -> bool {
+    let p = Path::new(cmd);
+    let resolved = if p.is_absolute() {
+        p.to_owned()
+    } else {
+        let dirs = env::var_os("PATH").unwrap_or_default();
+        let mut resolved = None;
+        for dir in env::split_paths(&dirs) {
+            if !dir.is_absolute() {
+                return false;
+            }
+            let path = dir.join(cmd);
+            if path.is_file() && rfs::access(&path, rfs::Access::EXEC_OK).is_ok() {
+                resolved = Some(path);
+                break;
+            }
+        }
+        let Some(p) = resolved else { return false };
+        p
+    };
+    rfs::open(resolved, OFlags::PATH | OFlags::CLOEXEC, Mode::empty())
+        .is_ok_and(|fd| trusted(&File::from(fd)).is_ok())
+}
 fn anchored(dir: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
 }
@@ -182,6 +205,9 @@ impl Entry {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let a = apps::parse_entry(&self.text, &self.path)?;
+        if !a.dbus_activatable && !a.program().is_some_and(local_program) {
+            return Err("untrusted-executable");
+        }
         self.name = a.name;
         self.description = a.description;
         self.icon = a.icon_name;
@@ -222,6 +248,15 @@ impl Entry {
         let app = gio::DesktopAppInfo::from_keyfile(&k).ok_or("invalid-entry")?;
         launch::submit_child(&app, |pid| children.track(&self.id, pid))
     }
+    fn bare_mask(&self) -> bool {
+        self.text == MASK
+            || self
+                .text
+                .lines()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .eq(["[Desktop Entry]", "Hidden=true"])
+    }
     pub fn can_toggle(&self) -> bool {
         matches!(
             self.decision,
@@ -230,7 +265,9 @@ impl Entry {
                 | "missing-exec"
                 | "missing-try-exec"
                 | "condition-false"
-        ) || self.user && self.decision == "hidden"
+        ) || self.user
+            && self.decision == "hidden"
+            && (self.bare_mask() || self.text.lines().any(|l| l.trim() == "Type=Application"))
     }
     pub fn removable(&self) -> bool {
         self.user && self.text.starts_with(ADDED)
@@ -266,7 +303,7 @@ impl Entry {
         if read_entry(&dir, &self.id)? != self.text {
             return Err(invalid());
         }
-        if self.text == MASK {
+        if self.bare_mask() {
             return fs::remove_file(path);
         }
         let k = glib::KeyFile::new();

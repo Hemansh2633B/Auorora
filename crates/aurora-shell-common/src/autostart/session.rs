@@ -1,7 +1,6 @@
 //! One supervisor invocation per login. A submitted application is not a live PID.
 use super::*;
 use futures_util::{stream, StreamExt};
-use gio::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const SD: &str = "org.freedesktop.systemd1";
@@ -12,6 +11,7 @@ const UNIT: &str = "org.freedesktop.systemd1.Unit";
 pub struct Report {
     pub entries: BTreeMap<String, Record>,
     pub enumeration_us: u128,
+    pub shell_ready_ms: Option<u128>,
     pub phase_ms: [u128; 3],
     pub complete: bool,
 }
@@ -19,12 +19,14 @@ pub struct Report {
 pub struct Record {
     pub backend: String,
     pub state: String,
+    pub dispatch_us: u128,
     pub timestamp_ms: u128,
 }
 fn record(backend: &str, state: &str) -> Record {
     Record {
         backend: backend.into(),
         state: state.into(),
+        dispatch_us: 0,
         timestamp_ms: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -287,7 +289,8 @@ async fn execute(
                 let capped = total >= 128;
                 total += 1;
                 async move {
-                    let r = match (bus, manager) {
+                    let start = Instant::now();
+                    let mut r = match (bus, manager) {
                         _ if external => record("systemd", "external-target"),
                         _ if bus.is_some() && !env_ready => {
                             record("none", "activation-environment-failed")
@@ -296,6 +299,7 @@ async fn execute(
                         (Some(b), Some(m)) => dispatch(b, m, e, children).await,
                         _ => record("none", "bus-unavailable"),
                     };
+                    r.dispatch_us = start.elapsed().as_micros();
                     (&e.id, r)
                 }
             }))
@@ -319,6 +323,17 @@ pub fn run() -> io::Result<()> {
     let entries = discover()?;
     let mut rep = Report {
         enumeration_us: t.elapsed().as_micros(),
+        shell_ready_ms: (|| {
+            let start = fs::metadata(dir.join("login.start"))
+                .ok()?
+                .modified()
+                .ok()?;
+            let end = fs::metadata(dir.join("shell.ready"))
+                .ok()?
+                .modified()
+                .ok()?;
+            end.duration_since(start).ok().map(|d| d.as_millis())
+        })(),
         ..Default::default()
     };
     for e in &entries {
@@ -438,6 +453,9 @@ async fn update_environment(bus: &gio::DBusConnection, manager: bool) -> Result<
         if let Ok(v) = env::var(key) {
             vars.insert(key.into(), v);
         }
+    }
+    for key in ["DISPLAY", "XAUTHORITY"] {
+        vars.entry(key.into()).or_default();
     }
     call(
         bus,

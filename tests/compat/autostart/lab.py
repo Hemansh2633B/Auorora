@@ -2,13 +2,13 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess as sp
 import sys
 import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+os.umask(0o077)
 
 
 def wait(predicate, seconds=12):
@@ -100,7 +100,7 @@ def main(ctl, root, gui):
         entry('later',exec_=recorder+' later');old=system/'long.desktop';new=old.with_suffix('.new');new.write_text(old.read_text());new.replace(old)
         assert 'later.desktop' not in status()['entries'] and json.loads(invoke('inspect','later.desktop').stdout)['decision']=='eligible'
         assert len([e for e in records() if e['kind']=='long'])==1
-        metrics=dict(count=len(listing),enumeration_us=r['enumeration_us'],phase_ms=r['phase_ms'],elapsed_ms=round(1000*(time.monotonic()-t)),
+        metrics=dict(activation_us=r['entries'][service+'.desktop']['dispatch_us'],count=len(listing),enumeration_us=r['enumeration_us'],phase_ms=r['phase_ms'],elapsed_ms=round(1000*(time.monotonic()-t)),
                      worker_rss_kib=int(next(l for l in Path(f'/proc/{worker.pid}/status').read_text().splitlines() if l.startswith('VmRSS:')).split()[1]), fixture_launches=len(records()))
     finally:
         t=time.monotonic();worker.terminate();worker.wait(timeout=4)

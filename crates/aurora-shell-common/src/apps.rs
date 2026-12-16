@@ -568,6 +568,9 @@ fn scan(roots: Vec<PathBuf>, mut observe: impl FnMut(&Path)) -> Vec<App> {
     apps
 }
 impl App {
+    pub(crate) fn program(&self) -> Option<&str> {
+        self.argv.first().map(String::as_str)
+    }
     pub fn desktop_info(&self) -> Option<gio::DesktopAppInfo> {
         self.desktop_info
             .get_or_init(|| gio::DesktopAppInfo::from_filename(&self.entry))
