@@ -34,12 +34,12 @@ def wait(message,test):
         time.sleep(.025)
     raise AssertionError(message)
 
-def node(text,modal=False):
+def node(text,modal=False,roles=(pyatspi.ROLE_PUSH_BUTTON,pyatspi.ROLE_TOGGLE_BUTTON)):
     for app in pyatspi.Registry.getDesktop(0):
         try:
             root=pyatspi.findDescendant(app,lambda n:n.getRole() in (pyatspi.ROLE_ALERT,pyatspi.ROLE_DIALOG)) if modal else app
             if root:
-                value=pyatspi.findDescendant(root,lambda n:n.name==text and n.getState().contains(pyatspi.STATE_SHOWING) and n.getRole() in (pyatspi.ROLE_PUSH_BUTTON,pyatspi.ROLE_TOGGLE_BUTTON))
+                value=pyatspi.findDescendant(root,lambda n:n.name==text and n.getState().contains(pyatspi.STATE_SHOWING) and n.getRole() in roles)
                 if value:return value
         except (RuntimeError,LookupError):pass
 
@@ -66,7 +66,16 @@ with ExitStack() as stack:
     stack.callback(conn.unregister_object,conn.register_object(path,info.interfaces[0],dispatch,None,None))
     def own():return Gio.bus_own_name_on_connection(conn,name,Gio.BusNameOwnerFlags.DO_NOT_QUEUE,None,None)
     token=own();child=sp.Popen([*json.loads(os.environ.get('AURORA_TEST_EXEC_PREFIX','[]')),os.environ['TEST_SETTINGS_BIN']],stdin=sp.DEVNULL);stack.callback(child.wait,4);stack.callback(child.terminate)
-    click('Keyboard');assert not writes;click('Full brightness');wait('authorized backlight level',lambda:writes==[4]);click('Turn backlight off');wait('restored dark level',lambda:writes==[4,0]);
+    click('Keyboard')
+    assert not writes
+    click('Full brightness')
+    wait('authorized backlight level',lambda:writes==[4])
+    # Recording the call isn't a completed round-trip: Settings refreshes its
+    # controls after the D-Bus reply. Don't activate the retiring preset row.
+    wait('full level displayed',lambda:node('Keyboard backlight: 4 of 4',roles=(pyatspi.ROLE_LABEL,)))
+    click('Turn backlight off')
+    wait('restored dark level',lambda:writes==[4,0])
+    wait('off level displayed',lambda:node('Keyboard backlight: 0 of 4',roles=(pyatspi.ROLE_LABEL,)))
     click('Session');click('Suspend');click('Cancel',True);assert not attempts and not node('Shut down') and not node('Restart')
     click('Suspend');click('Suspend',True);wait('interactive denial',lambda:attempts==[(True,)])
     click('Inhibit idle sleep while Settings is open');wait('returned fd',lambda:len(pipes)==1)

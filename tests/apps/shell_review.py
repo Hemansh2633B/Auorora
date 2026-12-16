@@ -170,10 +170,26 @@ def run(
     # Click blank space on the first output, outside the panel and grid rows.
     hx, hy, _, hh = host_box
     sp.run(["/usr/bin/xdotool", "mousemove", str(hx + 120), str(hy + hh // 2), "click", "3"], check=True, timeout=3)
-    def new_folder():
-        n = named("New Folder")
-        return n and n.queryAction().doAction(0)
-    wait(new_folder, "desktop background context action")
+    # A GTK menu may expose the text on a child of the actionable menu item.
+    # Don't repeatedly invoke it while waiting for the filesystem side effect.
+    try:
+        entry = wait(lambda: named("New Folder"), "visible New Folder menu entry after right-click")
+        for _ in range(4):
+            if not entry:
+                raise AssertionError("New Folder has no accessible action ancestor")
+            try:
+                action = entry.queryAction()
+                if action.nActions and action.doAction(0):
+                    break
+            except NotImplementedError:
+                pass
+            entry = entry.parent
+        else:
+            raise AssertionError("New Folder menu entry has no activatable action")
+    except Exception:
+        observe(areas, host_box)[0].save(out / "failed-context-menu.png")
+        print(compositor(), flush=True)
+        raise
     wait(lambda: (desktop / "New Folder").is_dir(), "menu created real directory")
     wait(lambda: named("New Folder"), "created folder announced")
     (desktop / "New Folder").rmdir()
